@@ -68,5 +68,26 @@ async function handle(req: NextRequest) {
   }
 }
 
-export const GET = handle;
+// GET is restricted to token/cron auth only — session-based auth on GET is a CSRF
+// risk because GET requests can be triggered by img/iframe/link prefetch.
+async function handleGet(req: NextRequest) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via === "session") {
+    return NextResponse.json(
+      { success: false, message: "GET requires CRON_SECRET or x-reminder-token. Use POST for session auth." },
+      { status: auth.ok ? 405 : 401 },
+    );
+  }
+
+  const limit = Number(req.nextUrl.searchParams.get("limit")) || 100;
+  try {
+    const report = await processReminders(limit, null);
+    return NextResponse.json({ success: true, ...report, via: auth.via }, { status: 200 });
+  } catch (err: any) {
+    console.error("[GET /api/reminders/process]", err);
+    return NextResponse.json({ success: false, message: err.message }, { status: 500 });
+  }
+}
+
+export const GET = handleGet;
 export const POST = handle;

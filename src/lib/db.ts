@@ -151,6 +151,30 @@ async function acquireClient(): Promise<{ client: PoolClient; connectMs: number;
 }
 
 /**
+ * Heuristic: is `err` a database/connection error (as opposed to application
+ * logic)? Used by API routes to distinguish 503 (DB unavailable) from 500
+ * (application bug).
+ *
+ * Checks for: pg error codes (5-char alphanumeric), connection failures,
+ * and pool-level errors. Returns false for null/undefined/non-object.
+ */
+export function isDbError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as Record<string, unknown>;
+  // pg protocol errors carry a 5-character SQLSTATE code
+  if (typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code)) return true;
+  const msg = String(e.message ?? "");
+  return (
+    isTransientConnectError(err) ||
+    msg.includes("ECONNREFUSED") ||
+    msg.includes("ENOTFOUND") ||
+    msg.includes("timeout expired") ||
+    msg.includes("Cannot use a pool after calling end") ||
+    msg.includes("Connection refused")
+  );
+}
+
+/**
  * Release a client back to the pool. If the query/transaction failed with a
  * connection-level error, destroy the client (`release(true)`) so a broken
  * socket is never handed to the next caller.
@@ -252,11 +276,15 @@ export async function recalculateSrNos(client?: PoolClient) {
     if (client) {
       settingRows = await client.query(SETTING_SQL, [organizationId]);
     } else {
-      const c = await getPool().connect();
+      const { client: c } = await acquireClient();
+      let err: unknown;
       try {
         settingRows = await c.query(SETTING_SQL, [organizationId]);
+      } catch (e) {
+        err = e;
+        throw e;
       } finally {
-        c.release();
+        safeRelease(c, err);
       }
     }
     backdatedMode = settingRows.rows?.[0]?.lead_number_sorting_enabled === true;

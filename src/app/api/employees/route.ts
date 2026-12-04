@@ -59,6 +59,17 @@ const APPROVED_ROLES = [
   "Human Resources",
 ];
 
+/**
+ * Map a Postgres 23505 unique_violation to a user-facing message.
+ * Never exposes raw SQL, constraint names, or database internals.
+ */
+function uniqueViolationMessage(err: { constraint?: string }): string {
+  const c = err.constraint ?? "";
+  if (c.includes("email")) return "Email already exists.";
+  if (c.includes("username")) return "Username already taken.";
+  return "A duplicate record already exists.";
+}
+
 function isApprovedRole(role: string | undefined | null): boolean {
   if (!role) return false;
   const normalized = role.trim().toLowerCase();
@@ -83,29 +94,37 @@ export async function POST(req: Request) {
       );
     }
 
-    // Check email conflict
-    const emailCheck = await query(
-      `SELECT id FROM users WHERE email = $1 LIMIT 1`,
-      [email?.trim().toLowerCase()]
-    );
-    if (emailCheck.length > 0) {
-      return NextResponse.json({ message: "Email already exists." }, { status: 400 });
-    }
-
-    // Check username conflict
-    const usernameCheck = await query(
-      `SELECT id FROM users WHERE username = $1 LIMIT 1`,
-      [username?.trim()]
-    );
-    if (usernameCheck.length > 0) {
-      return NextResponse.json({ message: "Username already taken." }, { status: 400 });
-    }
-
     // The organization is taken from the creating Admin's session and NOTHING
     // else. It is not destructured from the request body, so a browser cannot
     // supply one: an Admin of organization A physically cannot create a user in
     // organization B through this endpoint, whatever it sends.
     const orgId = await getOrganizationId();
+
+    // Check email conflict (org-scoped, case-insensitive)
+    if (email?.trim()) {
+      const emailCheck = await query(
+        `SELECT id FROM users
+         WHERE LOWER(email) = LOWER($1) AND organization_id = $2
+         LIMIT 1`,
+        [email.trim(), orgId]
+      );
+      if (emailCheck.length > 0) {
+        return NextResponse.json({ message: "Email already exists." }, { status: 409 });
+      }
+    }
+
+    // Check username conflict (org-scoped, case-insensitive)
+    if (username?.trim()) {
+      const usernameCheck = await query(
+        `SELECT id FROM users
+         WHERE LOWER(username) = LOWER($1) AND organization_id = $2
+         LIMIT 1`,
+        [username.trim(), orgId]
+      );
+      if (usernameCheck.length > 0) {
+        return NextResponse.json({ message: "Username already taken." }, { status: 409 });
+      }
+    }
 
     // Hash the password with scrypt before storing. This replaces the plaintext
     // storage that existed here and in every row created before this change.
@@ -148,6 +167,9 @@ export async function POST(req: Request) {
     );
 
   } catch (error: any) {
+    if (error?.code === "23505") {
+      return NextResponse.json({ message: uniqueViolationMessage(error) }, { status: 409 });
+    }
     // Logs the error only — never the request body, which holds the password.
     // `password` carries no unique constraint, so a Postgres constraint-violation
     // detail string cannot echo it either.
@@ -180,25 +202,31 @@ export async function PUT(req: Request) {
       const { name: rawName, username, email, role } = body.editData;
       const name = rawName?.trim();
 
-      // Username conflict check (exclude self)
+      const orgId = await getOrganizationId();
+
+      // Username conflict check (exclude self, org-scoped, case-insensitive)
       if (username) {
         const conflict = await query(
-          `SELECT id FROM users WHERE username = $1 AND id != $2 LIMIT 1`,
-          [username.trim(), userId]
+          `SELECT id FROM users
+           WHERE LOWER(username) = LOWER($1) AND id != $2 AND organization_id = $3
+           LIMIT 1`,
+          [username.trim(), userId, orgId]
         );
         if (conflict.length > 0) {
-          return NextResponse.json({ message: "Username already taken by another user." }, { status: 400 });
+          return NextResponse.json({ message: "Username already taken by another user." }, { status: 409 });
         }
       }
 
-      // Email conflict check (exclude self)
+      // Email conflict check (exclude self, org-scoped, case-insensitive)
       if (email) {
         const conflict = await query(
-          `SELECT id FROM users WHERE email = $1 AND id != $2 LIMIT 1`,
-          [email.trim().toLowerCase(), userId]
+          `SELECT id FROM users
+           WHERE LOWER(email) = LOWER($1) AND id != $2 AND organization_id = $3
+           LIMIT 1`,
+          [email.trim(), userId, orgId]
         );
         if (conflict.length > 0) {
-          return NextResponse.json({ message: "Email already in use by another user." }, { status: 400 });
+          return NextResponse.json({ message: "Email already in use by another user." }, { status: 409 });
         }
       }
 
@@ -228,7 +256,6 @@ export async function PUT(req: Request) {
       // part of the WHERE clause. Another organization's id matches 0 rows and the
       // handler below answers 404 — the same answer a nonexistent id gets, so this
       // cannot be used to probe which ids exist.
-      const orgId = await getOrganizationId();
 
       // Read old name before overwriting so rename propagation has a baseline.
       let oldName: string | null = null;
@@ -309,6 +336,9 @@ export async function PUT(req: Request) {
     return NextResponse.json({ message: "No valid update data provided." }, { status: 400 });
 
   } catch (error: any) {
+    if (error?.code === "23505") {
+      return NextResponse.json({ message: uniqueViolationMessage(error) }, { status: 409 });
+    }
     console.error("PUT /api/employees error:", error);
     return NextResponse.json({ message: "Error updating employee." }, { status: 500 });
   }
@@ -341,6 +371,12 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ message: "User deleted successfully." }, { status: 200 });
 
   } catch (error: any) {
+    if (error?.code === "23503") {
+      return NextResponse.json(
+        { message: "This employee has associated records (e.g. payroll, attendance, bookings) and cannot be permanently deleted. Deactivate the employee instead." },
+        { status: 409 }
+      );
+    }
     console.error("DELETE /api/employees error:", error);
     return NextResponse.json({ message: "Error deleting employee." }, { status: 500 });
   }

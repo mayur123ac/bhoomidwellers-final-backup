@@ -107,6 +107,7 @@ export default function AppHeader({
   isDark,
   context,
   role,
+  orgName,
   leading,
   children,
   logoSrc = "/assets/bhoomidwellers.png",
@@ -116,6 +117,7 @@ export default function AppHeader({
   isDark: boolean;
   context?: string;
   role?: string | null;
+  orgName?: string | null;
   leading?: React.ReactNode;
   children: React.ReactNode;
   logoSrc?: string;
@@ -156,6 +158,25 @@ export default function AppHeader({
           alt="Bhoomi Dwellers"
           className="hidden sm:block h-8 sm:h-14 w-auto max-w-[200px] object-contain flex-shrink-0 transition-opacity duration-200 hover:opacity-80"
         />
+
+        {/* 3. Organization name — tenant identity */}
+        {orgName && (
+          <>
+            <Divider isDark={isDark} />
+            <span
+              className="font-semibold truncate min-w-0 max-w-[140px] sm:max-w-[200px]"
+              style={{
+                fontSize: "clamp(12px, 3.5vw, 14px)",
+                letterSpacing: "-0.2px",
+                lineHeight: "20px",
+                color: isDark ? "rgba(235, 235, 245, 0.85)" : "#1D1D1F",
+              }}
+              title={orgName}
+            >
+              {orgName}
+            </span>
+          </>
+        )}
 
         {context && (
           <>

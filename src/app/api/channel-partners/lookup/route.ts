@@ -6,6 +6,7 @@
 // the three CP fields so auto-fill is on screen before submit. Four modes:
 //
 //   ?phone=<digits>   — last-10-digit normalized match on channel_partners.phone
+//   ?rera=<string>    — case/whitespace-insensitive exact match on cp.rera_registration_no
 //   ?name=<string>    — case/whitespace-insensitive exact match on cp.name
 //   ?company=<string> — case/whitespace-insensitive exact match on cp.company_name
 //   ?search=<string>  — partial prefix match on cp.name, returns up to 5 candidates
@@ -70,15 +71,17 @@ export async function GET(req: NextRequest) {
 
   const sp = req.nextUrl.searchParams;
   const phoneRaw = sp.get("phone");
+  const reraRaw   = (sp.get("rera")    ?? "").trim();
   const nameRaw  = (sp.get("name")    ?? "").trim();
   const companyRaw = (sp.get("company") ?? "").trim();
   const searchRaw = (sp.get("search")  ?? "").trim();
 
-  // Determine search mode (priority: phone > name > company > search).
+  // Determine search mode (priority: phone > rera > name > company > search).
   // For phone: the param must be present AND normalize to 10 digits.
+  // For rera: at least 3 characters (RERA numbers are long alphanumeric codes).
   // For name/company: at least 2 characters (prevents single-letter false matches).
   // For search: at least 2 characters; returns multiple candidates via prefix match.
-  let searchMode: "phone" | "name" | "company" | "search" | null = null;
+  let searchMode: "phone" | "rera" | "name" | "company" | "search" | null = null;
   if (phoneRaw !== null) {
     // Phone param was explicitly passed — guard against partial numbers.
     const phone = normalizeCpPhone(phoneRaw);
@@ -90,6 +93,8 @@ export async function GET(req: NextRequest) {
       );
     }
     searchMode = "phone";
+  } else if (reraRaw.length >= 3) {
+    searchMode = "rera";
   } else if (nameRaw.length >= 2) {
     searchMode = "name";
   } else if (companyRaw.length >= 2) {
@@ -109,14 +114,22 @@ export async function GET(req: NextRequest) {
     const orgId = await getOrganizationId();
 
     // ── Search mode: partial prefix match, returns multiple candidates ──
+    // Accepts an optional `field` param to search by name (default), company, or rera.
     if (searchMode === "search") {
+      const field = sp.get("field") || "name";
+      const colMap: Record<string, string> = {
+        name: "cp.name",
+        company: "cp.company_name",
+        rera: "cp.rera_registration_no",
+      };
+      const col = colMap[field] || colMap.name;
       const candidates = await query(
         `${PARTNER_SELECT}
-          WHERE LOWER(TRIM(cp.name)) LIKE $1
+          WHERE LOWER(TRIM(${col})) LIKE $1
             AND cp.organization_id = $2
             AND cp.status = 'active'
-          ORDER BY cp.name ASC
-          LIMIT 5`,
+          ORDER BY ${col} ASC
+          LIMIT 10`,
         [`${searchRaw.toLowerCase()}%`, orgId]
       );
       return NextResponse.json({
@@ -127,6 +140,7 @@ export async function GET(req: NextRequest) {
           name: p.name,
           company_name: p.company_name,
           phone: p.phone,
+          rera_registration_no: p.rera_registration_no,
           status: p.status,
           assigned_sourcing_manager_id: p.assigned_sourcing_manager_id,
           assigned_sourcing_manager_name: p.assigned_sourcing_manager_name,
@@ -150,6 +164,15 @@ export async function GET(req: NextRequest) {
           ORDER BY cp.id ASC
           LIMIT 1`,
         [phone, orgId]
+      );
+    } else if (searchMode === "rera") {
+      rows = await query(
+        `${PARTNER_SELECT}
+          WHERE LOWER(TRIM(cp.rera_registration_no)) = LOWER(TRIM($1))
+            AND cp.organization_id = $2
+          ORDER BY cp.id ASC
+          LIMIT 1`,
+        [reraRaw, orgId]
       );
     } else if (searchMode === "name") {
       rows = await query(

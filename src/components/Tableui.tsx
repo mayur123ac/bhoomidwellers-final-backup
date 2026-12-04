@@ -360,12 +360,14 @@ export function ActionMenu({
                 setOpen(false);
         };
         const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+        const onScroll = () => setOpen(false);
         document.addEventListener("mousedown", onDown);
         document.addEventListener("keydown", onKey);
-        window.addEventListener("scroll", () => setOpen(false), true);
+        window.addEventListener("scroll", onScroll, true);
         return () => {
             document.removeEventListener("mousedown", onDown);
             document.removeEventListener("keydown", onKey);
+            window.removeEventListener("scroll", onScroll, true);
         };
     }, [open]);
 

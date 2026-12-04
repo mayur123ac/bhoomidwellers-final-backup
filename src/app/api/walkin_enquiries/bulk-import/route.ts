@@ -38,7 +38,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const session = auth.session;
+    const session = auth.session!;
     const kind = classifyRole(session.role);
 
     // Sales managers can only upload when the org toggle is enabled.

@@ -18,6 +18,7 @@ import { clearCrmSession, getStoredCrmUser, installLoggedOutBackGuard } from "@/
 import { cleanupPushOnLogout } from "@/lib/pushNotifications";
 import { formatBudget, composeBudgetString } from "@/lib/formatBudget";
 import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
+import { useOrgName } from "@/lib/hooks/useOrgName";
 import { useDetailReturnView } from "@/lib/hooks/useDetailReturnView";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -164,12 +165,21 @@ function DraggableTableContainer({ children, className, isDark }: { children: Re
   const shadowColor = isDark ? "from-[#121218]" : "from-white";
 
   return (
-    <div className={`relative ${className || ""}`}>
+    <div className={`relative w-full overflow-hidden ${className || ""}`}>
       {/* 268px = the two frozen columns (96 + 172). Keep this in step with the
-          `left-[96px]` offset and the minWidth/maxWidth pairs on those cells, or
+          `left-[268px]` offset and the minWidth/maxWidth pairs on those cells, or
           the scroll shadow detaches from the freeze edge. */}
-      {showLeftShadow && <div className={`absolute top-0 bottom-0 left-[268px] w-8 bg-gradient-to-r ${shadowColor} to-transparent pointer-events-none z-[15] opacity-100`} />}
-      {showRightShadow && <div className={`absolute top-0 bottom-0 right-0 w-8 bg-gradient-to-l ${shadowColor} to-transparent pointer-events-none z-[15] opacity-100`} />}
+      {showLeftShadow && (
+        <div
+          className={`absolute p-4 top-0 bottom-0 left-[268px] w-6 bg-gradient-to-r ${shadowColor} to-transparent pointer-events-none z-[15] transition-opacity duration-300`}
+        />
+      )}
+      {showRightShadow && (
+        <div
+          className={`absolute top-0 bottom-0 right-0 w-6 bg-gradient-to-l ${shadowColor} to-transparent pointer-events-none z-[15] transition-opacity duration-300`}
+        />
+      )}
+
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -177,24 +187,80 @@ function DraggableTableContainer({ children, className, isDark }: { children: Re
         onMouseLeave={onMouseLeave}
         onMouseUp={onMouseUp}
         onMouseMove={onMouseMove}
-        className={`overflow-auto custom-scrollbar draggable-table-scroll ${isDragging ? "cursor-grabbing select-none" : "cursor-grab"} pb-2`}
-        style={{ maxHeight: "calc(200vh - 200px)" }}
+        className={`overflow-auto w-full draggable-table-scroll custom-scrollbar ${isDragging ? "cursor-grabbing select-none" : "cursor-grab"} pb-3`}
+        // Adjusted from 200vh to a sensible laptop viewport height, allowing it to fit nicely on 1366x768 screens
+        style={{ maxHeight: "calc(100vh - 180px)" }}
       >
         <style>{`
+          /* ── macOS Style Scrollbar ── */
           .draggable-table-scroll::-webkit-scrollbar {
-            height: 10px !important;
+            height: 8px !important;
+            width: 8px !important;
+          }
+          .draggable-table-scroll::-webkit-scrollbar-track {
+            background: transparent;
+            margin: 0px 4px;
           }
           .draggable-table-scroll::-webkit-scrollbar-thumb {
+            background-color: rgba(142, 142, 147, 0.3);
             border-radius: 10px;
+            border: 2px solid transparent;
+            background-clip: padding-box;
+          }
+          .draggable-table-scroll:hover::-webkit-scrollbar-thumb {
+            background-color: rgba(142, 142, 147, 0.6);
+          }
+
+          /* ── Automatic Table Densification (Laptop-First) ── */
+          .draggable-table-scroll table {
+            border-collapse: separate;
+            border-spacing: 0;
+            width: max-content;
+            min-width: 100%;
+          }
+          
+          /* Compact, legible headers */
+          .draggable-table-scroll th {
+            font-size: 11px !important;
+            font-weight: 600 !important;
+            letter-spacing: 0.03em;
+            padding: 4px 8px !important;
+            height: 36px !important;
+            white-space: nowrap;
+          }
+          
+          /* Dense body cells with strict height */
+          .draggable-table-scroll td {
+            font-size: 12px !important;
+            padding: 6px 8px !important;
+            height: 40px !important;
+            white-space: nowrap;
+            letter-spacing: -0.01em;
+          }
+
+          /* Force secondary/metadata text inside cells to be 11px */
+          .draggable-table-scroll td p:nth-child(2),
+          .draggable-table-scroll td span.text-muted,
+          .draggable-table-scroll td span.text-xs {
+            font-size: 11px !important;
+          }
+
+          /* Ensure inputs/buttons inside the table scale down smoothly */
+          .draggable-table-scroll td button,
+          .draggable-table-scroll td input {
+            font-size: 11px !important;
+            padding-top: 4px !important;
+            padding-bottom: 4px !important;
           }
         `}</style>
+
         {children}
       </div>
     </div>
   );
 }
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 35;
 const CARDS_PER_PAGE = 20;
 
 const MONTH_NAMES = [
@@ -710,6 +776,7 @@ export default function ReceptionistDashboard() {
   // reset to light on every navigation and was never stored anywhere; it now
   // reads the same value Preferences → Theme writes.
   const { isDark, toggleTheme } = useCrmTheme();
+  const { name: orgName, loading: orgLoading } = useOrgName();
   const cpEnquiryVisible = useCpEnquiryVisible("receptionist");
   const t = buildTheme(isDark);
 
@@ -1017,10 +1084,11 @@ export default function ReceptionistDashboard() {
   const [followUps, setFollowUps] = useState<any[]>([]);
   const [isFetchingEnquiries, setIsFetchingEnquiries] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [hasMore, setHasMore] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
   const [searchRecep, setSearchRecep] = useState("");
+
+  // Server-side stats for overview cards (independent of table pagination)
+  const [serverStats, setServerStats] = useState<{ total: number; today: number; thisMonth: number; returning: number } | null>(null);
 
   // ── Overview chart state ──
   const [chartMode1, setChartMode1] = useState<"today" | "monthly" | "3months" | "6months" | "yearly" | "inception">("today");
@@ -1279,16 +1347,8 @@ export default function ReceptionistDashboard() {
     return cleanupBackGuard;
   }, [router]);
 
-  // Infinite scroll: table
-  useEffect(() => {
-    const sentinel = tableSentinelRef.current;
-    if (!sentinel) return;
-    const obs = new IntersectionObserver(entries => {
-      if (entries[0].isIntersecting && hasMore && !isLoadingMore && !isFetchingEnquiries) loadMore();
-    }, { threshold: 0.1 });
-    obs.observe(sentinel);
-    return () => obs.disconnect();
-  }, [hasMore, isLoadingMore, isFetchingEnquiries, offset]);
+  // Table sentinel ref kept for layout but no longer drives infinite scroll.
+  // Pagination is now explicit via Previous/Next controls.
   // Assigned forms cards pagination
   useEffect(() => {
     const sentinel = assignedSentinelRef.current;
@@ -1331,26 +1391,21 @@ export default function ReceptionistDashboard() {
   // DATA FETCHING
   // ─────────────────────────────────────────────────────────────────────────
   /* `search` is sent to the server rather than applied to the loaded rows.
-     This queue is paginated 20 at a time, so the client-side filter below could
-     only ever match leads that had already been scrolled into memory: searching
-     for a lead by name or phone returned "nothing found" unless the receptionist
-     had happened to load far enough down the list first. searchColumn=basic
-     matches exactly the three fields this queue has always searched — name,
-     phone and lead number — so the results are the same set, just drawn from the
-     whole organization instead of the current page. */
-  const fetchPage = async (currentOffset: number, append: boolean, search = "") => {
+     Server-side pagination fetches only the requested 35 records per page.
+     searchColumn=basic matches name, phone and lead number — so the results
+     are the same set, just drawn from the whole organization. */
+  const fetchPage = async (page: number, search = "") => {
     try {
-      const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(currentOffset) });
+      const offset = (page - 1) * PAGE_SIZE;
+      const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (search.trim()) { qs.set("q", search.trim()); qs.set("searchColumn", "basic"); }
       const res = await fetch(`/api/walkin_enquiries?${qs.toString()}`);
       if (!res.ok) return;
       const json = await res.json();
       const dataArray: any[] = Array.isArray(json) ? json : (json.data ?? []);
-      const total: number = json.total ?? (append ? totalCount : dataArray.length);
+      const total: number = json.total ?? dataArray.length;
       const formatted = dataArray.map((item: any) => ({
         ...item,
-        // For queued leads assigned_to is NULL; surface the intended SM name
-        // from the queue so the receptionist can see who the lead is waiting for.
         assignedTo: item.assigned_to
           || (item.pending_sm_name ? `Pending — ${item.pending_sm_name}` : "Unassigned"),
         assignedReceptionist: item.assigned_receptionist || null,
@@ -1362,15 +1417,18 @@ export default function ReceptionistDashboard() {
         autoDateEnabled: item.auto_date_enabled ?? true,
         status: (item.status === "Routed" || item.status === "ROUTED" ? "Assigned" : item.status) || "Assigned",
       }));
-      setEnquiries(prev => {
-        const base = append ? prev : [];
-        const merged = [...base, ...formatted];
-        const seen = new Set<string>();
-        return merged.filter(e => { const k = String(e.id); if (seen.has(k)) return false; seen.add(k); return true; });
-      });
+      setEnquiries(formatted);
       setTotalCount(total);
-      setHasMore(formatted.length === PAGE_SIZE && (currentOffset + PAGE_SIZE) < total);
     } catch (e) { console.error("fetchPage error", e); }
+  };
+
+  const fetchStats = async () => {
+    try {
+      const res = await fetch("/api/walkin_enquiries/stats");
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.success) setServerStats(json.stats);
+    } catch (e) { console.error("fetchStats error", e); }
   };
 
   const fetchFollowUps = async () => {
@@ -1385,26 +1443,20 @@ export default function ReceptionistDashboard() {
 
   const initialLoad = async () => {
     setIsFetchingEnquiries(true);
-    setOffset(0); setHasMore(true);
-    // Do NOT clear enquiries before the fetch completes. fetchPage with
-    // append=false replaces the list atomically when the data arrives, so
-    // existingCPs stays populated during the round-trip and the CP Company
-    // autocomplete remains usable for a second enquiry opened immediately
-    // after the first one is submitted.
-    await fetchPage(0, false, searchRecep);
+    setCurrentPage(1);
+    await Promise.all([fetchPage(1, searchRecep), fetchStats()]);
     setIsFetchingEnquiries(false);
   };
 
-  const loadMore = useCallback(async () => {
-    if (isLoadingMore || !hasMore) return;
-    setIsLoadingMore(true);
-    const next = offset + PAGE_SIZE;
-    setOffset(next);
-    // The search term goes with every page, so "load more" keeps paging through
-    // the FILTERED set rather than reverting to the unfiltered list.
-    await fetchPage(next, true, searchRecep);
-    setIsLoadingMore(false);
-  }, [isLoadingMore, hasMore, offset, searchRecep]);
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+
+  const goToPage = useCallback(async (page: number) => {
+    const clamped = Math.max(1, Math.min(page, totalPages));
+    setCurrentPage(clamped);
+    setIsFetchingEnquiries(true);
+    await fetchPage(clamped, searchRecep);
+    setIsFetchingEnquiries(false);
+  }, [totalPages, searchRecep]);
 
   /* Re-query from the top when the search term settles. Debounced, because this
      runs on a keystroke and each pass is a round trip; 300 ms is below the point
@@ -1417,8 +1469,9 @@ export default function ReceptionistDashboard() {
   useEffect(() => {
     if (!didMountSearch.current) { didMountSearch.current = true; return; }
     const id = setTimeout(() => {
-      setOffset(0); setHasMore(true);
-      fetchPage(0, false, searchRecep);
+      setCurrentPage(1);
+      setIsFetchingEnquiries(true);
+      fetchPage(1, searchRecep).then(() => setIsFetchingEnquiries(false));
     }, 300);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1692,6 +1745,7 @@ export default function ReceptionistDashboard() {
           // Auto-select if only one candidate
           if (json.candidates.length === 1) {
             setSelectedCandidate(json.candidates[0]);
+            setIsRevisit(true);
           } else {
             setSelectedCandidate(null);
           }
@@ -1782,7 +1836,7 @@ export default function ReceptionistDashboard() {
   }, []);
 
   const refetchAll = async () => {
-    await Promise.all([initialLoad(), fetchFollowUps(), fetchMyAssignedLeads(user.name)]);
+    await Promise.all([initialLoad(), fetchFollowUps(), fetchMyAssignedLeads(user.name), fetchStats()]);
   };
 
   // ── Lost / restored leads, live ─────────────────────────────────────────────
@@ -2177,17 +2231,29 @@ export default function ReceptionistDashboard() {
     finally { setIsSubmitting(false); isSubmittingRef.current = false; }
   };
 
-  const existingCPs = useMemo(() => {
-    const map = new Map();
-    mergedLeads.forEach((l: any) => {
-      if (l.source === "Channel Partner" && l.cp_company && l.cp_company !== "N/A") {
-        if (!map.has(l.cp_company)) {
-          map.set(l.cp_company, { company: l.cp_company, phone: l.cp_phone || "" });
+  // CP company autocomplete — fetched from the master channel_partners table
+  // via the lookup API instead of deriving from the loaded leads page.
+  const [cpCompanyCandidates, setCpCompanyCandidates] = useState<{ company: string; phone: string }[]>([]);
+  useEffect(() => {
+    const term = (enquiryForm.cpDetails?.company ?? "").trim();
+    if (term.length < 2) { setCpCompanyCandidates([]); return; }
+    const id = setTimeout(async () => {
+      try {
+        const qs = new URLSearchParams({ search: term, field: "company" });
+        const res = await fetch(`/api/channel-partners/lookup?${qs.toString()}`);
+        if (!res.ok) return;
+        const json = await res.json();
+        if (json.success && Array.isArray(json.candidates)) {
+          setCpCompanyCandidates(json.candidates.map((c: any) => ({
+            company: c.company_name || "",
+            phone: c.phone || "",
+          })));
         }
-      }
-    });
-    return Array.from(map.values());
-  }, [mergedLeads]);
+      } catch { /* network error — keep existing list */ }
+    }, 300);
+    return () => clearTimeout(id);
+  }, [enquiryForm.cpDetails?.company]);
+  const existingCPs = cpCompanyCandidates;
 
   // ─────────────────────────────────────────────────────────────────────────
   // SALES WORKFLOW ACTIONS
@@ -2342,11 +2408,8 @@ export default function ReceptionistDashboard() {
   // ─────────────────────────────────────────────────────────────────────────
   // FILTERED SETS
   // ─────────────────────────────────────────────────────────────────────────
-  const receptionistLeadsBase = mergedLeads.filter((e: any) =>
-    (e.name || "").toLowerCase().includes(searchRecep.toLowerCase()) ||
-    String(e.sr_no || e.id).includes(searchRecep) ||
-    (e.phone || "").includes(searchRecep)
-  );
+  // Search is handled server-side via the `q` param — no client-side filter needed.
+  const receptionistLeadsBase = mergedLeads;
 
   // Apply column-header checkbox filters
   const receptionistLeadsFiltered = useMemo(() => {
@@ -2448,8 +2511,12 @@ export default function ReceptionistDashboard() {
   const config6MonthBarData = useMemo(() => buildMonthStackedData(6), [mergedLeads]);
   const configYearlyBarData = useMemo(() => buildMonthStackedData(12), [mergedLeads]);
 
-  const enquiriesToday = useMemo(() => mergedLeads.filter((e: any) => e.created_at && new Date(e.created_at) >= todayStart).length, [mergedLeads]);
-  const returningLeadsCount = useMemo(() => mergedLeads.filter((e: any) => e.lead_classification === "RETURNING_LEAD").length, [mergedLeads]);
+  // Overview card counts: "today", "returning", and "total" come from the
+  // dedicated stats API so they reflect the full database, not just the
+  // current page. Month/quarter/year filters still use mergedLeads for now
+  // (the analytics tab already navigates months via its own chart data).
+  const enquiriesToday = serverStats?.today ?? 0;
+  const returningLeadsCount = serverStats?.returning ?? 0;
   const monthlyEnquiriesSelected = useMemo(() => mergedLeads.filter((e: any) => { if (!e.created_at) return false; const d = new Date(e.created_at); return d.getMonth() === selectedMonthCard && d.getFullYear() === dateNow.getFullYear(); }).length, [mergedLeads, selectedMonthCard]);
   const enquiries3Months = useMemo(() => mergedLeads.filter((e: any) => e.created_at && new Date(e.created_at) >= threeMonthsAgo).length, [mergedLeads]);
   const enquiries6Months = useMemo(() => mergedLeads.filter((e: any) => e.created_at && new Date(e.created_at) >= sixMonthsAgo).length, [mergedLeads]);
@@ -2499,15 +2566,6 @@ export default function ReceptionistDashboard() {
   // ─────────────────────────────────────────────────────────────────────────
   // LOADERS
   // ─────────────────────────────────────────────────────────────────────────
-  const LoaderRow = () => (
-    <tr><td colSpan={9} className="p-6 text-center">
-      <div className={`flex items-center justify-center gap-3 text-sm ${t.textMuted}`}>
-        <div className="flex gap-1">{[0, 150, 300].map(d => <span key={d} className={`w-2 h-2 rounded-full animate-bounce ${isDark ? "bg-[#9E217B]" : "bg-[#00AEEF]"}`} style={{ animationDelay: `${d}ms` }} />)}</div>
-        Loading more…
-      </div>
-    </td></tr>
-  );
-
   const CardsLoader = () => (
     <div className={`col-span-full flex items-center justify-center gap-3 text-sm py-10 ${t.textMuted}`}>
       <div className="flex gap-1.5">{[0, 150, 300].map(d => <span key={d} className={`w-2 h-2 rounded-full animate-bounce ${isDark ? "bg-[#9E217B]" : "bg-[#00AEEF]"}`} style={{ animationDelay: `${d}ms` }} />)}</div>
@@ -2588,6 +2646,7 @@ export default function ReceptionistDashboard() {
           isDark={isDark}
           context={RECEPTIONIST_CONTEXT[activeTab]}
           role={user?.role}
+          orgName={orgLoading ? null : orgName}
         >
           <div className="flex items-center gap-4 flex-shrink-0 relative z-[50]" ref={topbarRef}>
             {/* Desktop-only controls: hidden on mobile */}
@@ -2775,7 +2834,7 @@ export default function ReceptionistDashboard() {
         {/* Content inset comes off the spacing scale (20 → 32) instead of the
             old 16/24, which matches the 20px the table toolbars already use and
             stops the page edge from shifting between tabs. */}
-        <main className={`flex-1 overflow-y-auto custom-scrollbar relative gap-4 overflow-hidden p-2 sm:p-6 font-sans antialiased  ${t.mainBg}`}>
+        <main className={`flex-1 overflow-y-auto custom-scrollbar relative gap-4 overflow-hidden p-2 sm:p-4 font-sans antialiased  ${t.mainBg}`}>
 
           {/* ────────────────────────────────────────────────────────────
               AI ASSISTANT
@@ -2838,7 +2897,7 @@ export default function ReceptionistDashboard() {
             <div
               className="relative overflow-hidden"
               style={{
-                backgroundImage: "url('/assets/header-building.png')",
+                backgroundImage: "",
                 backgroundSize: "50% auto",
                 backgroundPosition: "right center",
                 backgroundRepeat: "no-repeat",
@@ -3265,20 +3324,47 @@ export default function ReceptionistDashboard() {
                         </tr>
                       ))}
 
-                      {isLoadingMore && <LoaderRow />}
-
-                      {!hasMore && !isFetchingEnquiries && receptionistLeads.length > 0 && (
-                        <tr>
-                          <td colSpan={visibleAllLeadsCols.length} className={`px-4 py-8 text-center text-[13px] ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-                            All {totalCount} records loaded
-                          </td>
-                        </tr>
-                      )}
                     </tbody>
                   </table>
 
                   <div ref={tableSentinelRef} className="h-px w-full pointer-events-none" aria-hidden="true" />
                 </DraggableTableContainer>
+
+                {/* Pagination controls */}
+                {totalCount > 0 && (
+                  <div className={`flex items-center justify-between px-4 py-3 border-t ${isDark ? "border-white/[0.06]" : "border-black/[0.06]"}`}>
+                    <span className={`text-[12px] font-medium tabular-nums ${isDark ? "text-gray-500" : "text-gray-400"}`}>
+                      {((currentPage - 1) * PAGE_SIZE) + 1}–{Math.min(currentPage * PAGE_SIZE, totalCount)} of {totalCount}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        disabled={currentPage <= 1 || isFetchingEnquiries}
+                        onClick={() => goToPage(currentPage - 1)}
+                        className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${
+                          currentPage <= 1 || isFetchingEnquiries
+                            ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
+                            : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
+                        }`}
+                      >
+                        Previous
+                      </button>
+                      <span className={`text-[12px] font-semibold tabular-nums px-2 ${isDark ? "text-gray-400" : "text-gray-500"}`}>
+                        Page {currentPage} of {totalPages}
+                      </span>
+                      <button
+                        disabled={currentPage >= totalPages || isFetchingEnquiries}
+                        onClick={() => goToPage(currentPage + 1)}
+                        className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${
+                          currentPage >= totalPages || isFetchingEnquiries
+                            ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
+                            : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
+                        }`}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -3438,7 +3524,7 @@ export default function ReceptionistDashboard() {
                           card2Mode === "monthly" ? monthlyEnquiriesSelected :
                             card2Mode === "3months" ? enquiries3Months :
                               card2Mode === "6months" ? enquiries6Months :
-                                card2Mode === "yearly" ? enquiriesYear : totalCount
+                                card2Mode === "yearly" ? enquiriesYear : (serverStats?.total ?? totalCount)
                       }
                     </p>
                     <p className={`text-[13px] sm:text-sm mt-3 font-medium ${isDark ? "text-purple-300/80" : "text-[#B01A79]/80"}`}>
@@ -5641,7 +5727,7 @@ export default function ReceptionistDashboard() {
                             onClick={() => {
                               if (matchCandidates.length > 1) {
                                 setSelectedCandidate(isSelected ? null : c);
-                                if (isSelected) setIsRevisit(false);
+                                setIsRevisit(!isSelected);
                               }
                             }}
                             className={`rounded-xl border p-4 transition-all ${matchCandidates.length > 1 ? "cursor-pointer" : ""} ${isSelected

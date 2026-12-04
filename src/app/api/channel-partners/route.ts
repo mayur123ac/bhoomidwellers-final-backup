@@ -102,7 +102,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (scopedToSelf || assignedToMe) {
-      const selfId = Number(auth.session._id ?? auth.session.id);
+      const selfId = Number(auth.session._id ?? (auth.session as any).id);
       if (Number.isInteger(selfId)) {
         params.push(selfId);
         where.push(`cp.assigned_sourcing_manager_id = $${params.length}`);
@@ -270,7 +270,7 @@ export async function POST(req: NextRequest) {
     // different owner would be a way around both gates. Derived from the session
     // cookie, never the body.
     const selfIsSourcingManager = normalizeRole(auth.session.role) === "sourcing manager";
-    const selfId = Number(auth.session._id ?? auth.session.id);
+    const selfId = Number(auth.session._id ?? (auth.session as any).id);
     const assignee =
       selfIsSourcingManager && Number.isInteger(selfId)
         ? ({ kind: "id", id: selfId } as const)
@@ -523,7 +523,7 @@ export async function POST(req: NextRequest) {
       result.merged &&
       !canViewAllPartners(auth.session.role) &&
       String(result.row?.assigned_sourcing_manager_id ?? "") !==
-      String(auth.session._id ?? auth.session.id ?? "");
+      String(auth.session._id ?? (auth.session as any).id ?? "");
 
     const data = outOfScope
       ? { id: result.row.id, name: result.row.name, assigned_to_another_manager: true }
@@ -544,7 +544,7 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     if (err?.message === "DUPLICATE_PHONE" && err.duplicate) {
       const dup = err.duplicate;
-      const selfId = String(auth.session._id ?? auth.session.id ?? "");
+      const selfId = String(auth.session._id ?? (auth.session as any).id ?? "");
       // The partner's name is disclosed only to someone entitled to see that
       // partner. Everyone else is told the number is taken and nothing more —
       // enough to stop them retrying, without naming another manager's partner.

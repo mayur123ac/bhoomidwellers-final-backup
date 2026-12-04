@@ -21,6 +21,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 // Mock the database module
 vi.mock("@/lib/db", () => ({
   query: vi.fn(),
+  isDbError: vi.fn(() => false),
   getPool: vi.fn(() => ({ query: vi.fn() })),
 }));
 
@@ -35,6 +36,7 @@ vi.mock("@/lib/passwords", () => ({
   verifyPassword: vi.fn(async (plain: string, stored: string) => plain === stored),
   isHashed: vi.fn(() => false),
   needsRehash: vi.fn(() => false),
+  hashPassword: vi.fn(async () => "scrypt$mock"),
 }));
 
 // Mock audit log
@@ -51,6 +53,7 @@ vi.mock("@/lib/loginNotification", () => ({
 // Mock login security
 vi.mock("@/lib/loginSecurity", () => ({
   clearFailedLogins: vi.fn(async () => {}),
+  checkLoginRateLimit: vi.fn(async () => null),
 }));
 
 // Mock settings user

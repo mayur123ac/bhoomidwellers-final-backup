@@ -1072,6 +1072,7 @@ export default function EmployeesPage() {
               : activeSection === "notifications" ? "WhatsApp Alerts"
                 : activeSection === "creative_studio" ? "AI Creative Studio" : "Add Employee"}
           role={callerSubView === "control" ? "Admin Acting as Caller" : "Admin Root"}
+          orgName={sidebarOrgName}
         >
           <div className="flex items-center gap-4 flex-shrink-0 relative z-[50]" ref={topbarRef}>
             {/* Desktop-only controls: hidden on mobile */}

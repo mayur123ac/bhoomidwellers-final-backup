@@ -10,6 +10,7 @@ import {
   FaThermometerHalf, FaUserCheck, FaUserCircle,
   FaWallet, FaBuilding, FaBullseye, FaFlagCheckered,
   FaThumbsUp, FaThumbsDown, FaBan, FaCheckCircle,
+  FaCommentDots,
 } from "react-icons/fa";
 import { computeDealProgress, getScoreColors, type DealProgressResult } from "@/lib/dealProgressScore";
 import type { LeadPermissions, LeadDetailsTheme } from "./types";
@@ -38,6 +39,7 @@ interface Props extends LeadDetailsTheme {
   onOpenBookingView: () => void;
   onDeleteLead?: () => void;
   onFollowUps?: () => void;
+  onFeedbackToSM?: () => void;
   followUpCount?: number;
   formatDate: (d: string) => string;
   // Revisit
@@ -242,7 +244,7 @@ export default function LeadDetailsHeader({
   lead, permissions, bookingData, dealStageData, isDark, theme,
   onBack, onFillSalesform, onTrackLoan, onMarkClosing,
   onOpenLostModal, onRestore, onReopen, onOpenBookingView, onDeleteLead,
-  onFollowUps, followUpCount, formatDate,
+  onFollowUps, onFeedbackToSM, followUpCount, formatDate,
   isReturningLead, showPrevLead, onTogglePrevLead, isLoadingRevisit, revisitHistory,
 }: Props) {
   const [showMobileActions, setShowMobileActions] = useState(false);
@@ -255,6 +257,7 @@ export default function LeadDetailsHeader({
   const isActive = !lead.is_lost_lead && lead.status !== "Closing";
   const assignedTo = lead.assignedTo || lead.assigned_to;
   const createdBy = lead.created_by || lead.createdBy;
+  const isCpSourced = lead.source === "Channel Partner";
 
   const interestStatus = lead.leadInterestStatus;
   const isInterested = interestStatus === "Interested";
@@ -283,6 +286,8 @@ export default function LeadDetailsHeader({
         .lh-actions>*:nth-child(4){animation-delay:200ms}
         .lh-actions>*:nth-child(5){animation-delay:240ms}
         .lh-actions>*:nth-child(6){animation-delay:280ms}
+        .lh-actions>*:nth-child(7){animation-delay:320ms}
+        .lh-actions>*:nth-child(8){animation-delay:360ms}
         .lh-meta>*{animation:lh-rise 300ms ease-out backwards;will-change:transform,opacity}
         .lh-meta>*:nth-child(1){animation-delay:120ms}
         .lh-meta>*:nth-child(2){animation-delay:150ms}
@@ -433,6 +438,11 @@ export default function LeadDetailsHeader({
               </>
             )}
 
+            {isCpSourced && onFeedbackToSM && (
+              <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM}
+                className={isDark ? "bg-amber-500/15 text-amber-400 border-amber-500/25 hover:bg-amber-500/25" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"} />
+            )}
+
             {permissions.canDeleteLead && onDeleteLead && (
               <button
                 onClick={onDeleteLead}
@@ -497,6 +507,10 @@ export default function LeadDetailsHeader({
           )}
           {isLeadLocked && lead.status === "Closing" && permissions.canReopenLead && (
             <ActionBtn icon={<FaExchangeAlt />} label="Reopen" onClick={onReopen} className={theme.btnWarning} />
+          )}
+          {isCpSourced && onFeedbackToSM && (
+            <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM}
+              className={isDark ? "bg-amber-500/15 text-amber-400 border-amber-500/25 hover:bg-amber-500/25" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"} />
           )}
           {onFollowUps && (
             <button

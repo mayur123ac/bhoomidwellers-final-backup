@@ -55,7 +55,7 @@ async function columnExists(table: string, column: string): Promise<boolean> {
   return exists;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   // ── Auth: admin + site head only ────────────────────────────────────────
   const gate = await requireRoles(["admin", "site head", "site_head"]);
   if (!gate.ok) return gate.response;
@@ -63,6 +63,12 @@ export async function GET() {
   const role = (gate.session.role ?? "").toString().trim().toLowerCase().replace(/_/g, " ");
   const isAdmin = role === "admin";
   const orgId = await getOrganizationId();
+
+  // ── Optional date-range filter (left-panel scoping) ───────────────────
+  const { searchParams } = new URL(request.url);
+  const pStart = searchParams.get("startDate"); // YYYY-MM-DD
+  const pEnd = searchParams.get("endDate");     // YYYY-MM-DD
+  const hasDateFilter = !!(pStart && pEnd);
 
   try {
     // ── Pre-flight: check for tables/columns that may not be migrated yet ──
@@ -74,6 +80,30 @@ export async function GET() {
         columnExists("site_visits", "completed_at"),
         columnExists("site_visits", "created_by_id"),
       ]);
+
+    // ── Date-filter SQL helpers (operational / left-panel only) ─────────
+    const opsParams = hasDateFilter ? [orgId, pStart, pEnd] : [orgId];
+    // Enquiry-based: filter by walkin_enquiries.created_at
+    const enquiryDateW = hasDateFilter
+      ? `AND w.created_at >= ($2::date AT TIME ZONE 'Asia/Kolkata') AND w.created_at < (($3::date + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata')`
+      : "";
+    // Visit-based: replaces the today-only filter with the full range, or keeps today if no range
+    const visitDateW = hasDateFilter
+      ? `AND (sv.visit_date AT TIME ZONE 'Asia/Kolkata')::date >= $2::date AND (sv.visit_date AT TIME ZONE 'Asia/Kolkata')::date <= $3::date`
+      : `AND (sv.visit_date AT TIME ZONE 'Asia/Kolkata')::date = (${TS})::date`;
+    // Booking-based: filter by booking_date (or created_at fallback)
+    const bookingDateW = hasDateFilter
+      ? `AND COALESCE(ba.booking_date, ba.created_at) >= ($2::date AT TIME ZONE 'Asia/Kolkata') AND COALESCE(ba.booking_date, ba.created_at) < (($3::date + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata')`
+      : "";
+    // Site-visit completed: filter by completed_at or created_at
+    const svCompletedDateW = hasDateFilter
+      ? `AND ${hasSvCompletedAt ? "COALESCE(sv.completed_at, sv.created_at)" : "sv.created_at"} >= ($2::date AT TIME ZONE 'Asia/Kolkata') AND ${hasSvCompletedAt ? "COALESCE(sv.completed_at, sv.created_at)" : "sv.created_at"} < (($3::date + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata')`
+      : "";
+    // Revenue per-month FILTER expression — when date range is active the outer WHERE already
+    // scopes, so the inner filter is a no-op TRUE.
+    const revMonthExpr = hasDateFilter
+      ? "TRUE"
+      : `ba.booking_date >= ${MONTH_START} OR (ba.booking_date IS NULL AND ba.created_at >= ${MONTH_START})`;
 
     // ── Parallel queries ────────────────────────────────────────────────
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- dynamic SQL result shapes
@@ -87,6 +117,7 @@ export async function GET() {
            AND COALESCE(w.is_lost_lead, false) = false
            AND w.status NOT IN ('Closing', 'Closed')
            AND w.assigned_to_user_id IS NOT NULL
+           ${enquiryDateW}
            ${hasCallSessions
              ? `AND NOT EXISTS (
                   SELECT 1 FROM call_sessions cs
@@ -95,18 +126,18 @@ export async function GET() {
                     AND cs.recording_r2_key IS NOT NULL
                 )`
              : ""}`,
-        [orgId],
+        opsParams,
       ),
 
-      // 1. Visits today: site_visits scheduled for today (IST)
+      // 1. Visits today / in selected period
       hasSiteVisits
         ? query<{ count: string }>(
             `SELECT COUNT(*) AS count
              FROM site_visits sv
              WHERE sv.organization_id = $1
                AND sv.status NOT IN ('cancelled')
-               AND (sv.visit_date AT TIME ZONE 'Asia/Kolkata')::date = (${TS})::date`,
-            [orgId],
+               ${visitDateW}`,
+            opsParams,
           )
         : Promise.resolve([{ count: "0" }]),
 
@@ -115,37 +146,39 @@ export async function GET() {
         `SELECT COUNT(*) AS count
          FROM walkin_enquiries w
          WHERE w.organization_id = $1
-           AND w.status IN ('Closing', 'Closed')`,
-        [orgId],
+           AND w.status IN ('Closing', 'Closed')
+           ${enquiryDateW}`,
+        opsParams,
       ),
 
-      // 3. Confirmed bookings (overall + this month)
+      // 3. Confirmed bookings (overall + this month / in range)
       hasBookingApps
         ? query<{ total: string; this_month: string }>(
             `SELECT
                COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE ba.booking_date >= ${MONTH_START}
-                                OR (ba.booking_date IS NULL AND ba.created_at >= ${MONTH_START})) AS this_month
+               COUNT(*) FILTER (WHERE ${revMonthExpr}) AS this_month
              FROM booking_applications ba
              WHERE ba.organization_id = $1
-               AND LOWER(COALESCE(ba.booking_status, '')) IN ('confirmed', 'approved')`,
-            [orgId],
+               AND LOWER(COALESCE(ba.booking_status, '')) IN ('confirmed', 'approved')
+               ${bookingDateW}`,
+            opsParams,
           )
         : Promise.resolve([{ total: "0", this_month: "0" }]),
 
-      // 4. Site visits completed (overall + this month)
+      // 4. Site visits completed (overall + this month / in range)
       hasSiteVisits
         ? query<{ total: string; this_month: string }>(
             `SELECT
                COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE ${hasSvCompletedAt
+               COUNT(*) FILTER (WHERE ${hasDateFilter ? "TRUE" : (hasSvCompletedAt
                  ? `sv.completed_at >= ${MONTH_START} OR (sv.completed_at IS NULL AND sv.created_at >= ${MONTH_START})`
-                 : `sv.created_at >= ${MONTH_START}`
+                 : `sv.created_at >= ${MONTH_START}`)
                }) AS this_month
              FROM site_visits sv
              WHERE sv.organization_id = $1
-               AND sv.status = 'completed'`,
-            [orgId],
+               AND sv.status = 'completed'
+               ${svCompletedDateW}`,
+            opsParams,
           )
         : Promise.resolve([{ total: "0", this_month: "0" }]),
 
@@ -210,7 +243,29 @@ export async function GET() {
         : Promise.resolve([]),
     ];
 
-    // 9. Revenue summary — admin only, never fetched for site heads
+    // 9–11: Left-panel headline KPI counts (total enquiries, active, lost)
+    queries.push(
+      query<{ count: string }>(
+        `SELECT COUNT(*) AS count FROM walkin_enquiries w WHERE w.organization_id = $1 ${enquiryDateW}`,
+        opsParams,
+      ),
+      query<{ count: string }>(
+        `SELECT COUNT(*) AS count FROM walkin_enquiries w
+         WHERE w.organization_id = $1
+           AND COALESCE(w.is_lost_lead, false) = false
+           AND w.status NOT IN ('Closing', 'Closed')
+           ${enquiryDateW}`,
+        opsParams,
+      ),
+      query<{ count: string }>(
+        `SELECT COUNT(*) AS count FROM walkin_enquiries w
+         WHERE w.organization_id = $1 AND w.is_lost_lead = true
+           ${enquiryDateW}`,
+        opsParams,
+      ),
+    );
+
+    // 12. Revenue summary — admin only, never fetched for site heads
     if (isAdmin) {
       const hasFinancials = await tableExists("booking_financials");
       const hasLedger = await tableExists("customer_ledger_view");
@@ -220,15 +275,9 @@ export async function GET() {
           query<Record<string, string>>(
             `SELECT
                COALESCE(SUM(ba.agreement_value), 0)::numeric AS total_booked_value,
-               COALESCE(SUM(ba.agreement_value) FILTER (
-                 WHERE ba.booking_date >= ${MONTH_START}
-                    OR (ba.booking_date IS NULL AND ba.created_at >= ${MONTH_START})
-               ), 0)::numeric AS this_month_booked_value,
+               COALESCE(SUM(ba.agreement_value) FILTER (WHERE ${revMonthExpr}), 0)::numeric AS this_month_booked_value,
                COALESCE(SUM(bf.token_amount), 0)::numeric AS total_token,
-               COALESCE(SUM(bf.token_amount) FILTER (
-                 WHERE ba.booking_date >= ${MONTH_START}
-                    OR (ba.booking_date IS NULL AND ba.created_at >= ${MONTH_START})
-               ), 0)::numeric AS this_month_token,
+               COALESCE(SUM(bf.token_amount) FILTER (WHERE ${revMonthExpr}), 0)::numeric AS this_month_token,
                COALESCE(SUM(COALESCE(bf.ocr_amount, 0) + COALESCE(bf.cash_component, 0)), 0)::numeric AS total_ocr_cash,
                ${hasLedger
                  ? `COALESCE(SUM(clv.developer_revenue), 0)::numeric AS total_received,
@@ -244,8 +293,9 @@ export async function GET() {
              LEFT JOIN booking_financials bf ON bf.booking_id = ba.id
              ${hasLedger ? `LEFT JOIN customer_ledger_view clv ON clv.booking_id = ba.id` : ""}
              WHERE ba.organization_id = $1
-               AND LOWER(COALESCE(ba.booking_status, '')) IN ('confirmed', 'approved')`,
-            [orgId],
+               AND LOWER(COALESCE(ba.booking_status, '')) IN ('confirmed', 'approved')
+               ${bookingDateW}`,
+            opsParams,
           ),
         );
       } else {
@@ -272,6 +322,25 @@ export async function GET() {
       } else {
         queries.push(Promise.resolve([]));
       }
+
+      // 14. Per-employee earned (agreement_value from confirmed bookings) — admin only
+      if (hasBookingApps) {
+        queries.push(
+          query<{ user_id: string; earned: string }>(
+            `SELECT
+               ba.created_by_id AS user_id,
+               SUM(COALESCE(ba.agreement_value, 0))::numeric AS earned
+             FROM booking_applications ba
+             WHERE ba.organization_id = $1
+               AND LOWER(COALESCE(ba.booking_status, '')) IN ('confirmed', 'approved')
+               AND ba.created_by_id IS NOT NULL
+             GROUP BY ba.created_by_id`,
+            [orgId],
+          ),
+        );
+      } else {
+        queries.push(Promise.resolve([]));
+      }
     }
 
     const results = await Promise.all(queries);
@@ -286,6 +355,11 @@ export async function GET() {
     const visitStats: Array<{ user_id: string; total: string; this_month: string }> = results[7] || [];
     const bookingStats: Array<{ user_id: string; total: string; this_month: string }> = results[8] || [];
 
+    // Left-panel headline KPIs (indices 9-11)
+    const totalEnquiries = Number(results[9]?.[0]?.count || 0);
+    const activeLeads = Number(results[10]?.[0]?.count || 0);
+    const lostLeads = Number(results[11]?.[0]?.count || 0);
+
     // Index per-employee stats by user_id
     const leadMap = new Map(leadStats.map(r => [Number(r.user_id), r]));
     const visitMap = new Map(visitStats.map(r => [Number(r.user_id), r]));
@@ -293,12 +367,20 @@ export async function GET() {
 
     // Payroll map (admin only)
     const payrollMap = new Map<number, { gross: number; incentive: number }>();
-    if (isAdmin && results[10]) {
-      for (const r of results[10]) {
+    if (isAdmin && results[13]) {
+      for (const r of results[13]) {
         payrollMap.set(Number(r.user_id), {
           gross: Number(r.total_gross || 0),
           incentive: Number(r.total_incentive || 0),
         });
+      }
+    }
+
+    // Earned map (admin only — agreement_value per employee)
+    const earnedMap = new Map<number, number>();
+    if (isAdmin && results[14]) {
+      for (const r of results[14]) {
+        earnedMap.set(Number(r.user_id), Number(r.earned || 0));
       }
     }
 
@@ -329,7 +411,10 @@ export async function GET() {
         emp.spent = 0;
         emp.spentBreakdown = { salary: 0, incentives: 0 };
       }
-      // Site heads get NO spent data — fields are simply absent
+      if (isAdmin) {
+        emp.earned = earnedMap.get(u.id) || 0;
+      }
+      // Site heads get NO spent/earned data — fields are simply absent
 
       return emp;
     });
@@ -352,12 +437,13 @@ export async function GET() {
         salary: employees.reduce((s, e) => s + (e.spentBreakdown?.salary || 0), 0),
         incentives: employees.reduce((s, e) => s + (e.spentBreakdown?.incentives || 0), 0),
       };
+      allTeam.earned = employees.reduce((s, e) => s + (e.earned || 0), 0);
     }
 
     // Revenue summary — admin only
     let revenue = null;
-    if (isAdmin && results[9]) {
-      const r = Array.isArray(results[9]) ? results[9][0] : results[9];
+    if (isAdmin && results[12]) {
+      const r = Array.isArray(results[12]) ? results[12][0] : results[12];
       if (r) {
         const totalBookedValue = Number(r.total_booked_value || 0);
         const totalReceived = Number(r.total_received || 0);
@@ -382,6 +468,9 @@ export async function GET() {
           confirmedBookings: Number(confirmedBookingsRow.total || 0),
           siteVisitsCompleted: Number(siteVisitsCompletedRow.total || 0),
           siteVisitsCompletedThisMonth: Number(siteVisitsCompletedRow.this_month || 0),
+          totalEnquiries,
+          activeLeads,
+          lostLeads,
         },
         employees,
         allTeam,

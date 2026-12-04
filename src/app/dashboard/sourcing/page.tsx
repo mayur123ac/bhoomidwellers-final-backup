@@ -267,7 +267,7 @@ export default function SourcingManagerDashboard() {
             isDark={isDark}
             context={NAV_ITEMS.find(n => n.id === activeTab)?.title || "Settings"}
             role={user?.role || "Sourcing Manager"}
-
+            orgName={sidebarOrgName}
           >
             {/* Removed the redundant extra logo and fixed the duplicated wrapper div */}
             <div className="flex items-center gap-1.5 md:gap-2 relative" ref={topbarRef}>

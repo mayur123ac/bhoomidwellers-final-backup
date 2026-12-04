@@ -63,6 +63,9 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
   const optimisticRef = useRef<{ employeeId: number | null; at: number } | null>(null);
   // Guards against out-of-order responses: only the newest request may write state.
   const requestSeqRef = useRef(0);
+  // After a 401, suppress further polling until a login event clears this.
+  // Prevents repeated 401s during the login flow from wasting connections.
+  const suppressUntilRef = useRef(0);
 
   const applyUnmarked = useCallback(() => {
     setIsMarkedPresent(false);
@@ -86,12 +89,20 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
   }, [applyUnmarked]);
 
   const fetchStatus = useCallback(async () => {
+    // After a 401, suppress polling for 30s to avoid spamming the server
+    // during the login flow. Cleared on login-success events.
+    if (Date.now() < suppressUntilRef.current) {
+      log("suppressed (unauthenticated backoff)");
+      return;
+    }
+
     const seq = ++requestSeqRef.current;
     try {
       const res = await fetch(`/api/attendance/status?t=${Date.now()}`, { cache: "no-store" });
 
       if (res.status === 401 || res.status === 403) {
         // No valid session — never keep showing the previous user's badge.
+        suppressUntilRef.current = Date.now() + 30_000;
         if (seq === requestSeqRef.current) reset();
         return;
       }
@@ -102,6 +113,9 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
 
       const data = await res.json();
       log("GET /api/attendance/status →", data);
+
+      // Successful response means the session is valid; clear any 401-backoff.
+      suppressUntilRef.current = 0;
 
       if (seq !== requestSeqRef.current) {
         log("discarded stale status response", { seq, latest: requestSeqRef.current });
@@ -164,6 +178,7 @@ export function AttendanceProvider({ children }: { children: React.ReactNode }) 
     // Cross-component broadcast (any page can fire this after marking).
     const handleMarked = () => {
       log("received 'attendance-marked' event → refetching");
+      suppressUntilRef.current = 0; // clear 401-backoff on login/mark
       fetchStatus();
     };
     // Fired by clearCrmSession() so the badge clears the moment someone logs out.

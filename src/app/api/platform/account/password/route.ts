@@ -15,6 +15,7 @@ import { query } from "@/lib/db";
 import { requireSuperAdmin } from "@/lib/superAdmin";
 import { verifyPassword, hashPassword, passwordMeetsRules } from "@/lib/passwords";
 import { sessionRevocationNow } from "@/lib/passwordReset";
+import { invalidateRevocationCache } from "@/lib/serverAuth";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +71,10 @@ export async function POST(req: NextRequest) {
       [gate.admin.id, hashed, sessionRevocationNow()]
     );
     if (updated.length === 0) return bad("Could not update the account.", 409);
+
+    // Clear the in-memory revocation cache on this instance so the new timestamp
+    // takes effect immediately rather than after the 15s TTL.
+    invalidateRevocationCache(gate.admin.id);
 
     // The caller's own cookie is now stale by the rule above. Clearing it here
     // means the browser is not left holding a token every request will reject.

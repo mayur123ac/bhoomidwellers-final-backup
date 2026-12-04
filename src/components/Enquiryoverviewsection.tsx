@@ -736,7 +736,7 @@ function EnquiryTableRow({
                 ? "rgba(34, 197, 94, 0.08)"
                 : "rgba(34, 197, 94, 0.07)";
     } else if (hovered) {
-        bgStyle.backgroundColor = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.025)";
+        bgStyle.backgroundColor = isDark ? "rgba(255,255,255,0.03)" : "rgba(147,51,234,0.04)";
     }
 
     if (lead.is_lost_lead) {
@@ -757,7 +757,7 @@ function EnquiryTableRow({
             {selectMode && (
                 <td
                     onClick={(e) => e.stopPropagation()}
-                    className={`px-2 py-2 sm:px-4 sm:py-3.5 border-b ${isDark ? "border-white/[0.04]" : "border-gray-100/80"
+                    className={`px-2 py-2 sm:px-4 sm:py-2.5 border-b ${isDark ? "border-white/[0.04]" : "border-gray-100"
                         }`}
                 >
                     <Checkbox checked={isSelected} onChange={() => toggleSelectOne(id)} />
@@ -1180,10 +1180,10 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
             <style>{`@keyframes barIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}`}</style>
 
             {/* ── Table card ── */}
-            <div className={`rounded-2xl sm:rounded-3xl overflow-hidden`}>
+            <div className={`rounded-2xl overflow-hidden border shadow-sm ${isDark ? "bg-[#1C1C1E] border-white/5" : "bg-white border-gray-200"}`}>
                 {/* ═══ Toolbar row 1: title + search + actions ═══ */}
                 <div
-                    className={`px-3 sm:px-5 pt-4 sm:pt-4 pb-2 sm:pb-3 flex flex-wrap items-center justify-between sm:justify-start gap-2 sm:gap-3`}
+                    className={`px-3 sm:px-4 pt-3 sm:pt-3.5 pb-2 sm:pb-2.5 flex flex-wrap items-center justify-between sm:justify-start gap-2 sm:gap-3`}
                 >
                     {/* left */}
                     <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
@@ -1312,7 +1312,7 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
 
                 {/* ═══ Toolbar row 2: filters ═══ */}
                 <div
-                    className={`px-3 sm:px-5 pb-2.5 sm:pb-3.5 pt-2.5 sm:pt-3.5 flex flex-wrap items-center gap-x-2.5 sm:gap-x-5 gap-y-2 border-b mobile-compact-filters ${isDark ? "border-white/[0.06]" : "border-indigo-300"
+                    className={`px-3 sm:px-4 pb-2 sm:pb-2.5 pt-2 sm:pt-2.5 flex flex-wrap items-center gap-x-2.5 sm:gap-x-4 gap-y-2 border-b mobile-compact-filters ${isDark ? "border-white/[0.06]" : "border-gray-200"
                         }`}
                 >
                     <span className="hidden sm:inline crm-eyebrow opacity-40">
@@ -1372,7 +1372,7 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                 {/* ═══ Bulk action bar ═══ */}
                 {selectMode && selectedIds.size > 0 && (
                     <div
-                        className={`flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5 py-2 sm:py-2.5 border-b animate-[barIn_180ms_ease-out] ${isDark ? "bg-red-950/25 border-red-900/40" : "bg-red-50 border-red-100"
+                        className={`flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2 sm:py-2 border-b animate-[barIn_180ms_ease-out] ${isDark ? "bg-red-950/20 border-red-900/30" : "bg-red-50/80 border-red-100"
                             }`}
                     >
                         <div className="flex items-center gap-2 sm:gap-3">
@@ -1415,7 +1415,7 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
 
                 {/* ═══ Table ═══ */}
                 <DraggableTableContainer isDark={isDark}>
-                    <table className="w-full text-left text-[13px] sm:text-sm border-collapse">
+                    <table className="w-full text-left text-[12px] sm:text-[13px] border-collapse">
                         {/* No backdrop-filter here, deliberately.
                             theme.tableHead is bg-[#1A1A28] / bg-[#F1F5F9] — fully
                             opaque, no alpha. A blur behind an opaque layer is
@@ -1425,12 +1425,12 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                             it. That was the source of the scroll frame drops.
                             If tableHead is ever made translucent, reinstate it. */}
                         <thead
-                            className={`sticky top-0 z-20 ${theme.tableHead} ${theme.textHeader}`}
+                            className={`sticky top-0 z-20 ${isDark ? "bg-[#1C1C1E]" : "bg-gray-50/80"} text-[10px] font-semibold uppercase tracking-wider ${isDark ? "text-gray-500" : "text-gray-500"}`}
                         >
                             <tr>
                                 {selectMode && (
                                     <th
-                                        className={`w-[36px] sm:w-[46px] px-2 py-2 sm:px-4 sm:py-3 border-b ${isDark ? "border-white/[0.08]" : "border-indigo-500"
+                                        className={`w-[36px] sm:w-[46px] px-2 py-2 sm:px-4 sm:py-2.5 border-b ${isDark ? "border-white/[0.06]" : "border-gray-200"
                                             }`}
                                     >
                                         <Checkbox
@@ -1478,10 +1478,10 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                                                 if (isCustomizing) e.stopPropagation(); // Prevent DraggableTableContainer from horizontal scrolling
                                             }}
                                             className={`
-                        group px-2 py-2 sm:px-3 sm:py-3 whitespace-nowrap border-b transition-all duration-150
-                        text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.05em] sm:tracking-[0.09em]
+                        group px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap border-b transition-all duration-150
+                        text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider
                         ${col.minWidth}
-                        ${isDark ? "border-white/[0.08]" : "border-gray-300"}
+                        ${isDark ? "border-white/[0.06]" : "border-gray-200"}
                         ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"}
                         ${isCustomizing ? "cursor-grab active:cursor-grabbing touch-none select-none hover:bg-black/5 dark:hover:bg-white/5" : ""}
                         ${isBeingDragged ? "opacity-30 bg-black/10 dark:bg-white/10" : ""}
@@ -1606,8 +1606,8 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                                             ? "" // green tint applied via style below
                                             : rowIdx % 2 === 1
                                                 ? isDark
-                                                    ? "bg-white/[0.013]"
-                                                    : "bg-gray-50/70"
+                                                    ? "bg-white/[0.015]"
+                                                    : "bg-gray-50/50"
                                                 : "";
 
                                     return (
@@ -1629,8 +1629,8 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                                                 <td
                                                     key={col.key}
                                                     className={`
-                            px-3 py-2.5 sm:px-4 sm:py-3.5 whitespace-nowrap border-b
-                            ${isDark ? "border-white/[0.04]" : "border-gray-100/80"}
+                            px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap border-b text-[12px] sm:text-[13px]
+                            ${isDark ? "border-white/[0.04]" : "border-gray-100"}
                             ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"}
                             ${colIdx === 0 && isDuplicate
                                                             ? "relative before:absolute before:left-0 before:top-0 before:bottom-0 before:w-[3px] before:bg-amber-500"

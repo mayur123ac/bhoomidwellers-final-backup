@@ -15,7 +15,7 @@
 // single place to revise if a lockout policy is later adopted.
 
 import crypto from "node:crypto";
-import { query } from "@/lib/db";
+import { query, transaction } from "@/lib/db";
 
 export const FAILED_LOGIN_THRESHOLD = 5;
 export const FAILED_LOGIN_WINDOW_MINUTES = 15;
@@ -59,9 +59,20 @@ export async function recordFailedLogin(params: {
   const identifier = params.identifier.trim().toLowerCase().slice(0, 255);
 
   try {
-    await query(
-      `INSERT INTO failed_login_attempts (user_id, identifier, ip_address, user_agent)
-       VALUES ($1, $2, $3, $4)`,
+    // Upgrade the probe row inserted by checkLoginRateLimit() rather than
+    // inserting a duplicate. The probe has user_agent='__rate_limit_probe__'
+    // and user_id=NULL. If no probe exists (e.g. rate limiting was skipped),
+    // fall back to a fresh INSERT.
+    const upgraded = await query<{ id: number }>(
+      `UPDATE failed_login_attempts
+          SET user_id = $1, user_agent = $4, ip_address = $3
+        WHERE id = (
+          SELECT id FROM failed_login_attempts
+           WHERE identifier = $2
+             AND user_agent = '__rate_limit_probe__'
+           ORDER BY created_at DESC LIMIT 1
+        )
+        RETURNING id`,
       [
         params.userId,
         identifier,
@@ -69,6 +80,20 @@ export async function recordFailedLogin(params: {
         params.userAgent || null,
       ]
     );
+
+    if (upgraded.length === 0) {
+      // No probe to upgrade — insert fresh (rate limiting may have been skipped)
+      await query(
+        `INSERT INTO failed_login_attempts (user_id, identifier, ip_address, user_agent)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          params.userId,
+          identifier,
+          (params.ip || "").split(",")[0].trim().slice(0, 64) || null,
+          params.userAgent || null,
+        ]
+      );
+    }
 
     const rows = await query<FailedAttemptRecord & { alerted_at: string | null }>(
       `SELECT created_at, ip_address, user_agent, alerted_at
@@ -117,6 +142,191 @@ export async function recordFailedLogin(params: {
       err instanceof Error ? err.message : String(err)
     );
     return { count: 0, thresholdCrossed: false, recent: [] };
+  }
+}
+
+/**
+ * Per-IP threshold. Intentionally higher than per-identifier (which is 5)
+ * because NAT / corporate egress can legitimately share an IP among many users.
+ * This catches a single source spraying passwords across many accounts.
+ */
+export const FAILED_LOGIN_IP_THRESHOLD = 20;
+
+/**
+ * Rate-limit failure policy.
+ *
+ * "fail-open" — a DB outage lets the login attempt proceed.
+ * Rationale: if the DB is unreachable, the user lookup in the login route
+ * will fail anyway, so blocking here would add no security while producing
+ * a misleading "rate limited" error for a system-level outage.
+ *
+ * "fail-closed" — a DB outage blocks the login attempt.
+ * Safer if the DB can be down while user lookup uses a cache or fallback.
+ *
+ * This is an explicit, documented policy. Changing it is a one-line edit.
+ */
+const RATE_LIMIT_FAILURE_POLICY: "fail-open" | "fail-closed" = "fail-open";
+
+/**
+ * Advisory lock namespaces for the two-argument form of pg_advisory_xact_lock.
+ * Namespace 0 = identifier, Namespace 1 = IP. Separate namespaces guarantee
+ * that hashtext("admin@test.com") and hashtext("10.0.0.1") never collide.
+ */
+const LOCK_NS_IDENTIFIER = 0;
+const LOCK_NS_IP = 1;
+
+/**
+ * Check whether a login attempt should be blocked due to rate limiting.
+ *
+ * Two independent thresholds are evaluated:
+ *   1. Per-identifier: >= 5 failures in 15 minutes for the same username/email.
+ *   2. Per-IP: >= 20 failures in 15 minutes from the same source IP.
+ *
+ * Either threshold triggers a 429. The two are independent: a locked-out
+ * identifier does not punish other users behind the same NAT, and a
+ * locked-out IP does not punish other identifiers from other IPs.
+ *
+ * ── Serialization via dual advisory locks ────────────────────────────────
+ * The INSERT and COUNT run as separate statements inside a transaction with
+ * two advisory locks acquired in a fixed order:
+ *
+ *   1. `pg_advisory_xact_lock(0, hashtext(identifier))` — serializes all
+ *      concurrent rate checks for the same username/email.
+ *   2. `pg_advisory_xact_lock(1, hashtext(ip))` — serializes all concurrent
+ *      rate checks from the same source IP. Acquired only when IP is known.
+ *
+ * Fixed order (identifier first, IP second) prevents deadlocks: no
+ * transaction ever holds an IP lock while waiting for an identifier lock.
+ *
+ * This guarantees:
+ *   - The COUNT (a separate statement) sees the just-inserted row, because
+ *     READ COMMITTED takes a fresh snapshot per statement within a txn.
+ *   - Concurrent rate checks for the same identifier OR the same IP
+ *     serialize: while txn A holds the lock, txn B waits. When B acquires
+ *     the lock, its COUNT snapshot includes A's committed insert.
+ *
+ * Trade-off: the IP lock serializes all logins from the same source (e.g.
+ * a corporate NAT). With ~33 users this costs ~250ms × concurrent logins.
+ * If this becomes a bottleneck, the IP lock can be removed without breaking
+ * the per-identifier threshold, which is the primary defense.
+ *
+ * The previous CTE-based approach (`WITH ins AS (INSERT) SELECT COUNT(*)`)
+ * had a snapshot flaw: PostgreSQL data-modifying CTEs share one snapshot for
+ * the entire statement, so the subqueries could not see the CTE's own INSERT
+ * (off-by-one), and concurrent CTEs all saw the same stale committed count.
+ *
+ * Called BEFORE password verification so a brute-force attacker cannot use
+ * timing to distinguish valid from invalid credentials.
+ *
+ * ── Future: organization-aware keys ──────────────────────────────────────
+ * When the login identity architecture adds multi-org support, the per-
+ * identifier lock key should become `hashtext(organization_id || '/' || email)`
+ * so that the same email at two different organizations has independent rate
+ * limits. The IP lock stays org-agnostic (a spray attack from one IP targets
+ * infrastructure, not a single tenant).
+ *
+ * IP extraction: Vercel sets `x-real-ip` as the definitive client IP. The
+ * login route reads that header first, with `x-forwarded-for` as fallback.
+ * The IP passed here should already be the first (leftmost) value.
+ */
+export async function checkLoginRateLimit(
+  identifier: string,
+  ip?: string,
+): Promise<{ blocked: true; retryAfterSeconds: number; reason: "identifier" | "ip" } | null> {
+  const clean = identifier.trim().toLowerCase().slice(0, 255);
+  const cleanIp = ip ? ip.split(",")[0].trim().slice(0, 64) : null;
+
+  try {
+    const result = await transaction(async (client) => {
+      // ── Lock 1: identifier (always acquired) ──────────────────────────
+      // Serializes all concurrent rate-limit checks for the same
+      // username/email. The two-argument form uses namespace 0 so
+      // identifier hashes never collide with IP hashes.
+      await client.query(
+        `SELECT pg_advisory_xact_lock($1, hashtext($2))`,
+        [LOCK_NS_IDENTIFIER, clean]
+      );
+
+      // ── Lock 2: IP (acquired only when IP is known) ──────────────────
+      // Serializes all concurrent rate-limit checks from the same source
+      // IP, regardless of identifier. Namespace 1 keeps it in a separate
+      // lock space. Acquired AFTER the identifier lock — fixed order
+      // prevents deadlocks.
+      if (cleanIp) {
+        await client.query(
+          `SELECT pg_advisory_xact_lock($1, hashtext($2))`,
+          [LOCK_NS_IP, cleanIp]
+        );
+      }
+
+      // Insert provisional probe row (user_id=NULL since we haven't verified
+      // identity yet). On successful login, clearFailedLogins() deletes all
+      // rows for the identifier. On failed login, recordFailedLogin() upgrades
+      // this probe with the real user_id.
+      await client.query(
+        `INSERT INTO failed_login_attempts (user_id, identifier, ip_address, user_agent)
+         VALUES (NULL, $1, $2, '__rate_limit_probe__')`,
+        [clean, cleanIp]
+      );
+
+      // Count all attempts in the window. This is a SEPARATE statement in the
+      // same transaction, so READ COMMITTED gives it a fresh snapshot that
+      // includes the INSERT above. Both advisory locks ensure all prior
+      // transactions' inserts are also visible.
+      const counts = await client.query(
+        `SELECT
+           (SELECT COUNT(*)::text FROM failed_login_attempts
+             WHERE identifier = $1
+               AND created_at >= NOW() - ($3 || ' minutes')::interval) AS id_cnt,
+           (SELECT MIN(created_at)::text FROM failed_login_attempts
+             WHERE identifier = $1
+               AND created_at >= NOW() - ($3 || ' minutes')::interval) AS id_oldest,
+           (SELECT COUNT(*)::text FROM failed_login_attempts
+             WHERE ip_address = $2 AND $2 IS NOT NULL
+               AND created_at >= NOW() - ($3 || ' minutes')::interval) AS ip_cnt,
+           (SELECT MIN(created_at)::text FROM failed_login_attempts
+             WHERE ip_address = $2 AND $2 IS NOT NULL
+               AND created_at >= NOW() - ($3 || ' minutes')::interval) AS ip_oldest`,
+        [clean, cleanIp, String(FAILED_LOGIN_WINDOW_MINUTES)]
+      );
+
+      return {
+        idCount: parseInt(counts.rows[0]?.id_cnt ?? "0", 10),
+        ipCount: parseInt(counts.rows[0]?.ip_cnt ?? "0", 10),
+        idOldest: counts.rows[0]?.id_oldest as string | null,
+        ipOldest: counts.rows[0]?.ip_oldest as string | null,
+      };
+    });
+
+    // Check per-identifier first (more specific)
+    if (result.idCount >= FAILED_LOGIN_THRESHOLD) {
+      const oldest = result.idOldest ? new Date(result.idOldest) : new Date();
+      const windowEnd = new Date(oldest.getTime() + FAILED_LOGIN_WINDOW_MINUTES * 60_000);
+      const retryAfterSeconds = Math.max(1, Math.ceil((windowEnd.getTime() - Date.now()) / 1000));
+      return { blocked: true, retryAfterSeconds, reason: "identifier" };
+    }
+
+    // Check per-IP (broader, higher threshold)
+    if (cleanIp && result.ipCount >= FAILED_LOGIN_IP_THRESHOLD) {
+      const oldest = result.ipOldest ? new Date(result.ipOldest) : new Date();
+      const windowEnd = new Date(oldest.getTime() + FAILED_LOGIN_WINDOW_MINUTES * 60_000);
+      const retryAfterSeconds = Math.max(1, Math.ceil((windowEnd.getTime() - Date.now()) / 1000));
+      return { blocked: true, retryAfterSeconds, reason: "ip" };
+    }
+
+    return null;
+  } catch (err) {
+    console.error(
+      "[loginSecurity] rate limit check failed:",
+      err instanceof Error ? err.message : String(err)
+    );
+
+    if (RATE_LIMIT_FAILURE_POLICY === "fail-closed") {
+      return { blocked: true, retryAfterSeconds: 60, reason: "identifier" };
+    }
+
+    // fail-open: a tracking-table outage must not lock everyone out.
+    return null;
   }
 }
 

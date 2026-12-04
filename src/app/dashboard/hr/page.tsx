@@ -450,7 +450,7 @@ export default function HRDashboard() {
           </div>
         </button>
 
-        <AppHeader isDark={isDark} context={activeTab === "settings" ? "Settings" : activeNavItem?.title ?? "HR Panel"} role={user?.role || "HR"}>
+        <AppHeader isDark={isDark} context={activeTab === "settings" ? "Settings" : activeNavItem?.title ?? "HR Panel"} role={user?.role || "HR"} orgName={sidebarOrgName}>
           <div className="flex items-center gap-1.5 md:gap-2 relative" ref={topbarRef}>
             <HeaderClock isDark={isDark} />
             <HeaderControl isDark={isDark} onClick={toggleTheme} label={isDark ? "Light mode" : "Dark mode"}>

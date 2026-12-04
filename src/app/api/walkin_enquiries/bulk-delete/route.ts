@@ -60,7 +60,7 @@ export async function POST(req: Request) {
         ? body.reason.trim().slice(0, 500)
         : null;
 
-    const adminId = String(auth.session._id || auth.session.id || "");
+    const adminId = String(auth.session._id || (auth.session as any).id || "");
     const adminName = auth.session.name || "Admin";
     // Tenant identity comes from the server, never from the session payload the
     // client round-trips. The old fallback to the literal 1 is gone: if the org

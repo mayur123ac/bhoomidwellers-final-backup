@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { requireRole } from "@/lib/serverAuth";
+import { requireRole, invalidateRevocationCache } from "@/lib/serverAuth";
+import { sessionRevocationNow } from "@/lib/passwordReset";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { broadcastEvent } from "@/lib/eventBus";
 import { broadcastToOrg, broadcastToUser } from "@/lib/supabase/broadcast";
@@ -24,6 +25,17 @@ export async function POST(req: Request) {
     // another simply by guessing their id. The organization comes from the signed
     // session, never from the body.
     const organizationId = await getOrganizationId();
+
+    // Stamp the revocation FIRST so the stateless cookie is refused on
+    // subsequent requests. Without this, only the tracked employee_sessions
+    // row is closed (cosmetic) and the SSE nudge is the only real eviction —
+    // but SSE is a client-side courtesy, not a server-side security control.
+    await query(
+      `UPDATE users SET sessions_revoked_at = $1
+       WHERE id = $2 AND organization_id = $3 AND deleted_at IS NULL`,
+      [sessionRevocationNow(), user_id, organizationId]
+    );
+    invalidateRevocationCache(user_id);
 
     await query(`
       UPDATE employee_sessions

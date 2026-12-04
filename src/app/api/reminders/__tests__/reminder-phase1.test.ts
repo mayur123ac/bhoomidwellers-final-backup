@@ -187,6 +187,7 @@ vi.mock("@/lib/whatsapp-client", () => ({
 
 describe("Cron endpoint auth", () => {
   let GET: (req: any) => Promise<Response>;
+  let POST: (req: any) => Promise<Response>;
 
   beforeEach(async () => {
     mockProcessReminders.mockReset();
@@ -198,6 +199,7 @@ describe("Cron endpoint auth", () => {
 
     const mod = await import("../process/route");
     GET = mod.GET as unknown as (req: any) => Promise<Response>;
+    POST = mod.POST as unknown as (req: any) => Promise<Response>;
   });
 
   // NextRequest requires a full URL and has .nextUrl.searchParams.
@@ -258,19 +260,31 @@ describe("Cron endpoint auth", () => {
     expect(res.status).toBe(401);
   });
 
-  it("accepts admin session", async () => {
+  it("rejects admin session on GET (CSRF protection — use POST for session auth)", async () => {
     mockGetServerSession.mockResolvedValue({ role: "admin", name: "Test Admin" });
     mockGetOrganizationId.mockResolvedValue("org-uuid-123");
     mockProcessReminders.mockResolvedValue({ processed: 1, failed: 0, errors: [] });
 
     const res = await GET(makeReq());
+    // GET no longer accepts session auth — returns 405 to indicate POST is required
+    expect(res.status).toBe(405);
+    const body = await res.json();
+    expect(body.message).toContain("POST");
+  });
+
+  it("accepts admin session on POST", async () => {
+    mockGetServerSession.mockResolvedValue({ role: "admin", name: "Test Admin" });
+    mockGetOrganizationId.mockResolvedValue("org-uuid-123");
+    mockProcessReminders.mockResolvedValue({ processed: 1, failed: 0, errors: [] });
+
+    const res = await POST(makeReq());
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(true);
     expect(body.via).toBe("session");
   });
 
-  it("rejects non-admin session", async () => {
+  it("rejects non-admin session on GET", async () => {
     mockGetServerSession.mockResolvedValue({ role: "sales_manager", name: "Test SM" });
 
     const res = await GET(makeReq());

@@ -27,6 +27,7 @@ import ColumnFilterDropdown, {
   type FilterableColumn,
 } from "@/components/ColumnFilterDropdown";
 import { APP_HEADER_HEIGHT, APP_HEADER_PADDING } from "@/components/AppHeader";
+import { useOrgName } from "@/lib/hooks/useOrgName";
 import dynamic from "next/dynamic";
 const SalaryTab = dynamic(() => import("@/components/hr/SalaryTab"), { ssr: false });
 import LogoutConfirmDialog from "@/components/LogoutConfirmDialog";
@@ -623,6 +624,7 @@ function InterestedSection({ leads, onOpenDetail }: { leads: SavedLead[]; onOpen
 // ─────────────────────────────────────────────
 export default function PresalesCallerPanel() {
   const router = useRouter();
+  const { name: orgName } = useOrgName();
   const [user, setUser] = useState({ name: "Caller", role: "Caller", email: "" });
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [section, setSection] = useState<SidebarSection>("dashboard");
@@ -1163,9 +1165,15 @@ export default function PresalesCallerPanel() {
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* HEADER */}
         <header className={`${APP_HEADER_HEIGHT} ${APP_HEADER_PADDING} bg-[#111111]/80 backdrop-blur-md border-b border-[#222] flex items-center justify-between z-30 flex-shrink-0`}>
-          <h1 className="text-white font-bold text-base tracking-wide flex items-center gap-2">
-            Presales — Caller Panel
-            <span className="bg-[#222] text-gray-400 px-2 py-0.5 rounded text-xs border border-[#333]">{section === "dashboard" ? "Overview" : section === "forms" ? "Forms" : section === "interested" ? "Interested" : "Not Interested"}</span>
+          <h1 className="text-white font-bold text-base tracking-wide flex items-center gap-2 min-w-0">
+            {orgName && (
+              <>
+                <span className="truncate max-w-[140px] sm:max-w-[200px] text-[rgba(235,235,245,0.85)] font-semibold text-sm" title={orgName}>{orgName}</span>
+                <span aria-hidden className="hidden sm:block h-4 w-[1px] flex-shrink-0 rounded-full bg-white/15" />
+              </>
+            )}
+            <span className="flex-shrink-0">Presales — Caller Panel</span>
+            <span className="bg-[#222] text-gray-400 px-2 py-0.5 rounded text-xs border border-[#333] flex-shrink-0">{section === "dashboard" ? "Overview" : section === "forms" ? "Forms" : section === "interested" ? "Interested" : "Not Interested"}</span>
           </h1>
           <div className="flex items-center gap-3">
             {/* The caller panel has no light theme — it is dark-only by design,

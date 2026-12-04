@@ -192,48 +192,67 @@ const ColumnFilterDropdown: React.FC<ColumnFilterDropdownProps> = ({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  // ── Stable reposition fn (ref-based so scroll/resize handlers never go stale) ─
+  const repositionRef = useRef<() => void>(() => {});
+  repositionRef.current = () => {
+    const anchor = anchorRef.current;
+    if (!anchor || !document.body.contains(anchor)) {
+      setCoords(null);
+      return;
+    }
+    const parentEl = anchor.closest("th") || anchor.parentElement;
+    const rect = parentEl ? parentEl.getBoundingClientRect() : anchor.getBoundingClientRect();
+
+    // Use the ACTUAL rendered height when the dropdown is in the DOM,
+    // otherwise fall back to the max estimate. Using the hardcoded estimate
+    // before the first render is unavoidable, but the RAF below immediately
+    // re-measures once the dropdown mounts.
+    const dropH = dropdownRef.current?.offsetHeight || DROPDOWN_MAX_H;
+
+    let top = rect.bottom + 4;
+    let left = rect.left;
+
+    // Flip up if not enough room below
+    if (top + dropH > window.innerHeight - 8) {
+      top = rect.top - dropH - 4;
+    }
+    // If flipped up goes above viewport, pin to top
+    if (top < 8) top = 8;
+
+    // Clamp horizontally
+    if (left + DROPDOWN_W > window.innerWidth - 8) {
+      left = window.innerWidth - DROPDOWN_W - 8;
+    }
+    if (left < 8) left = 8;
+
+    // Avoid unnecessary re-renders when position hasn't meaningfully changed
+    setCoords(prev => {
+      if (prev && Math.abs(prev.top - top) < 0.5 && Math.abs(prev.left - left) < 0.5) return prev;
+      return { top, left };
+    });
+  };
+
   // ── Position the dropdown relative to the invisible anchor marker ────────
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     if (!anchor) return;
 
-    const reposition = () => {
-      if (!anchor || !document.body.contains(anchor)) {
-        setCoords(null);
-        return;
-      }
-      // Use the parent <th> (or whatever positioned ancestor) as the anchor rect
-      const parentEl = anchor.closest("th") || anchor.parentElement;
-      const rect = parentEl ? parentEl.getBoundingClientRect() : anchor.getBoundingClientRect();
+    const reposition = () => repositionRef.current();
 
-      let top = rect.bottom + 4;
-      let left = rect.left;
-
-      // Flip up if not enough room below
-      if (top + DROPDOWN_MAX_H > window.innerHeight - 8) {
-        top = rect.top - DROPDOWN_MAX_H - 4;
-      }
-      // If flipped up goes above viewport, pin to top
-      if (top < 8) top = 8;
-
-      // Clamp horizontally
-      if (left + DROPDOWN_W > window.innerWidth - 8) {
-        left = window.innerWidth - DROPDOWN_W - 8;
-      }
-      if (left < 8) left = 8;
-
-      setCoords({ top, left });
-    };
-
+    // 1st pass: position with DROPDOWN_MAX_H estimate (dropdown not yet in DOM)
     reposition();
 
-    // Auto-focus search after positioning
+    // 2nd pass: after React commits the portal and the dropdown mounts,
+    // re-measure with the real offsetHeight so the flip-up calculation is exact.
+    const rafId = requestAnimationFrame(reposition);
+
     const focusTimer = setTimeout(() => searchRef.current?.focus(), 30);
 
-    // Reposition on scroll (capture phase to catch scrollable containers) and resize
+    // Reposition on scroll (capture phase to catch nested scrollable containers) and resize
     window.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", reposition);
     return () => {
+      cancelAnimationFrame(rafId);
       clearTimeout(focusTimer);
       window.removeEventListener("scroll", reposition, true);
       window.removeEventListener("resize", reposition);
@@ -290,6 +309,13 @@ const ColumnFilterDropdown: React.FC<ColumnFilterDropdownProps> = ({
     return uniqueValues.filter(v => v.toLowerCase().includes(search.toLowerCase()));
   }, [uniqueValues, search]);
 
+  // When search narrows the checkbox list, the dropdown height changes.
+  // Re-measure so the flip-up/down decision stays correct.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => repositionRef.current());
+    return () => cancelAnimationFrame(id);
+  }, [filteredValues.length]);
+
   const allFilteredSelected = filteredValues.length > 0 && filteredValues.every(v => tempSelected.has(v));
   const someFilteredSelected = filteredValues.some(v => tempSelected.has(v)) && !allFilteredSelected;
 
@@ -334,7 +360,7 @@ const ColumnFilterDropdown: React.FC<ColumnFilterDropdownProps> = ({
       role="dialog"
       aria-label={`Filter ${column.label}`}
       onClick={e => e.stopPropagation()}
-      style={{ position: "fixed", top: coords.top, left: coords.left, width: DROPDOWN_W, zIndex: 9999 }}
+      style={{ position: "fixed", top: coords.top, left: coords.left, width: DROPDOWN_W, maxHeight: DROPDOWN_MAX_H, zIndex: 9999 }}
       className={`shadow-2xl rounded-xl border overflow-hidden flex flex-col text-sm font-normal normal-case ${baseBg}`}
     >
       {/* Sort */}

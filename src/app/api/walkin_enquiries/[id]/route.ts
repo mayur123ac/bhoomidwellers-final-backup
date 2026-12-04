@@ -465,7 +465,7 @@ export async function DELETE(
 
       const leadNumber = lead.sr_no ? String(lead.sr_no) : String(lead.id);
       await insertLeadDeletionAudit(client, {
-        adminId: String(auth.session._id || auth.session.id || ""),
+        adminId: String(auth.session._id || (auth.session as any).id || ""),
         adminName: auth.session.name || "Admin",
         leadId,
         leadNumber,

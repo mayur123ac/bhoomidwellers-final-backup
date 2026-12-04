@@ -12,6 +12,7 @@ export type EmployeeKpi = {
   confirmedBookingsThisMonth: number;
   spent?: number;
   spentBreakdown?: { salary: number; incentives: number };
+  earned?: number;
 };
 
 export type AllTeamKpi = {
@@ -23,6 +24,7 @@ export type AllTeamKpi = {
   confirmedBookingsThisMonth: number;
   spent?: number;
   spentBreakdown?: { salary: number; incentives: number };
+  earned?: number;
 };
 
 export type OperationalKpi = {
@@ -32,6 +34,9 @@ export type OperationalKpi = {
   confirmedBookings: number;
   siteVisitsCompleted: number;
   siteVisitsCompletedThisMonth: number;
+  totalEnquiries: number;
+  activeLeads: number;
+  lostLeads: number;
 };
 
 export type RevenueKpi = {
@@ -53,6 +58,7 @@ export type DashboardKpiData = {
 const EMPTY_OPERATIONAL: OperationalKpi = {
   callsDue: 0, visitsToday: 0, inClosing: 0,
   confirmedBookings: 0, siteVisitsCompleted: 0, siteVisitsCompletedThisMonth: 0,
+  totalEnquiries: 0, activeLeads: 0, lostLeads: 0,
 };
 
 const EMPTY_ALL_TEAM: AllTeamKpi = {
@@ -61,7 +67,7 @@ const EMPTY_ALL_TEAM: AllTeamKpi = {
   confirmedBookings: 0, confirmedBookingsThisMonth: 0,
 };
 
-export function useDashboardKpis() {
+export function useDashboardKpis(startDate?: string, endDate?: string) {
   const [data, setData] = useState<DashboardKpiData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +79,11 @@ export function useDashboardKpis() {
     abortRef.current = ac;
 
     try {
-      const res = await fetch("/api/dashboard/overview-kpis", { signal: ac.signal });
+      let url = "/api/dashboard/overview-kpis";
+      if (startDate && endDate) {
+        url += `?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      }
+      const res = await fetch(url, { signal: ac.signal });
       if (!res.ok) {
         if (res.status === 403) {
           setError("Access denied");
@@ -94,7 +104,7 @@ export function useDashboardKpis() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [startDate, endDate]);
 
   useEffect(() => {
     fetchKpis();

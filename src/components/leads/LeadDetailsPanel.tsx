@@ -12,6 +12,7 @@ import type { DealScoreData } from "./LeadDetailsHeader";
 import LeadPersonalInfo from "./LeadPersonalInfo";
 import LeadDealStagePanel from "./LeadDealStagePanel";
 import LeadFollowUpPanel from "./LeadFollowUpPanel";
+import SourcingManagerChat from "./SourcingManagerChat";
 import type { LeadPermissions, LeadUser, LeadDetailsTheme } from "./types";
 
 const LoanDealView = dynamic(() => import("@/components/LoanDealView"), { ssr: false });
@@ -201,7 +202,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
   } = props;
 
   const [detailTab, setDetailTab] = useState<"personal" | "loan">("personal");
-  const [rightPanel, setRightPanel] = useState<"dealstage" | "followups">("dealstage");
+  const [rightPanel, setRightPanel] = useState<"dealstage" | "followups" | "smchat">("dealstage");
 
   // Derive a refresh signal for DealStageTimeline — increments when follow-ups
   // change (sales form submit, site visit schedule, etc.) so the pipeline re-fetches.
@@ -253,6 +254,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
         onOpenBookingView={onOpenBookingView}
         onDeleteLead={onDeleteLead}
         onFollowUps={() => setRightPanel(rightPanel === "followups" ? "dealstage" : "followups")}
+        onFeedbackToSM={() => setRightPanel(rightPanel === "smchat" ? "dealstage" : "smchat")}
         followUpCount={followUps.length}
         formatDate={formatDate}
         isReturningLead={isReturningLead}
@@ -485,7 +487,15 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
 
           {/* Right column content */}
           <div key={rightPanel} className="lp-fade flex-1 min-h-[500px] lg:min-h-full overflow-y-auto custom-scrollbar">
-            {rightPanel === "followups" ? (
+            {rightPanel === "smchat" ? (
+              <SourcingManagerChat
+                lead={lead}
+                currentUser={currentUser}
+                isDark={isDark}
+                theme={theme}
+                onBack={() => setRightPanel("dealstage")}
+              />
+            ) : rightPanel === "followups" ? (
               <LeadFollowUpPanel
                 lead={lead}
                 followUps={followUps}

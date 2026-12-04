@@ -1,9 +1,32 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { verifySession } from "@/lib/sessionCookie";
+import { validateOrigin } from "@/lib/csrf";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // ─── CSRF protection for API routes ────────────────────────────────────────
+  //
+  // All /api/* routes are checked for cross-origin request forgery. The check
+  // runs at the middleware level because this is the only place where both the
+  // HTTP method and cookies are available without a `req` parameter threaded
+  // through serverAuth.ts.
+  //
+  // Safe methods (GET/HEAD/OPTIONS) pass unconditionally. Webhook and cron
+  // paths are exempt (they authenticate via tokens/signatures, not cookies).
+  // Cookie-authenticated unsafe requests must present a matching Origin or
+  // Referer header. JSON Content-Type requests without Origin/Referer are
+  // allowed because they trigger CORS preflight which is itself a CSRF defence.
+  if (pathname.startsWith("/api/")) {
+    const csrfError = validateOrigin(request);
+    if (csrfError) {
+      return NextResponse.json(
+        { success: false, message: "Forbidden", code: "CSRF_REJECTED" },
+        { status: 403 },
+      );
+    }
+  }
 
   // ─── Super Admin — platform level, outside the tenant tree ────────────────
   //
@@ -170,7 +193,7 @@ export async function middleware(request: NextRequest) {
 
 // See "Matching Paths" below to learn more
 export const config = {
-  // /super-admin joins the matcher so the platform panel is gated at the edge
-  // too. Tenant matching is unchanged.
-  matcher: ["/dashboard/:path*", "/super-admin/:path*"],
+  // /api joins the matcher for CSRF protection on cookie-authenticated routes.
+  // /super-admin and /dashboard are gated for role-based access.
+  matcher: ["/api/:path*", "/dashboard/:path*", "/super-admin/:path*"],
 };

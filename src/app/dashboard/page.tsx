@@ -8,14 +8,15 @@ import { cleanupPushOnLogout } from "@/lib/pushNotifications";
 import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
 import { useOrgName } from "@/lib/hooks/useOrgName";
 import { motion, AnimatePresence } from "framer-motion";
-import { FaBuilding, FaRupeeSign } from "react-icons/fa";
+import { FaBaby, FaBuilding, FaRupeeSign, FaSuitcase } from "react-icons/fa";
 import {
   FaThLarge, FaClipboardList, FaUsers, FaIdCard,
   FaSearch, FaBell, FaChevronLeft, FaPhoneAlt, FaComments,
   FaCheckCircle, FaCalendarAlt, FaTimes, FaArrowLeft, FaChevronDown,
   FaFileInvoice, FaFileInvoiceDollar, FaMicrophone, FaWhatsapp, FaTable, FaChartPie, FaEyeSlash, FaUniversity, FaHandshake, FaExchangeAlt, FaBriefcase, FaDownload, FaCog, FaMapMarkerAlt, FaSignal, FaUserClock, FaTrashAlt, FaBoxes, FaUserTie,
   FaFilter, FaSortAlphaDown, FaSortAlphaUp, FaMoneyBillWave,
-  FaCalendarDay, FaHourglassHalf, FaChartBar, FaWallet
+  FaCalendarDay, FaHourglassHalf, FaChartBar, FaWallet,
+  FaTimesCircle, FaStar
 } from "react-icons/fa";
 import SharedColumnFilterDropdown from "@/components/ColumnFilterDropdown";
 import type { FilterableColumn } from "@/components/ColumnFilterDropdown";
@@ -1158,6 +1159,7 @@ function AdminAtlasDashboardContent() {
           isDark={isDark}
           onMarkComplete={markReminderComplete}
           onDismiss={dismissOverduePopup}
+          onOpenLead={(leadId) => { dismissOverduePopup(); openLeadFromNotification(leadId); }}
         />
       )}
 
@@ -1211,6 +1213,7 @@ function AdminAtlasDashboardContent() {
             isDark={isDark}
             context={menuItems.find(m => m.id === activeView)?.label || activeView.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase())}
             role={user?.role || "Admin"}
+            orgName={sidebarOrgName}
           >
             <div className="flex items-center gap-4 flex-shrink-0 relative z-[50]" ref={topbarRef}>
               {/* Desktop-only controls: hidden on mobile */}
@@ -1702,6 +1705,53 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
   const isAdmin = (user?.role || "").toLowerCase() === "admin";
   const isSiteHead = (user?.role || "").toLowerCase().replace(/_/g, " ") === "site head";
 
+  // ── Date range filter for left-panel KPIs ──────────────────────────────
+  const [dateRangeOption, setDateRangeOption] = useState<'this_month' | 'this_week' | 'this_year' | 'custom'>('this_month');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+
+  const { startDate: kpiStartDate, endDate: kpiEndDate } = useMemo(() => {
+    const now = new Date();
+    const ist = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    switch (dateRangeOption) {
+      case 'this_week': {
+        const day = ist.getDay();
+        const diff = day === 0 ? 6 : day - 1;
+        const mon = new Date(ist);
+        mon.setDate(ist.getDate() - diff);
+        return { startDate: fmt(mon), endDate: fmt(ist) };
+      }
+      case 'this_year':
+        return { startDate: `${ist.getFullYear()}-01-01`, endDate: fmt(ist) };
+      case 'custom':
+        return { startDate: customStart || fmt(ist), endDate: customEnd || fmt(ist) };
+      case 'this_month':
+      default: {
+        const start = new Date(ist.getFullYear(), ist.getMonth(), 1);
+        return { startDate: fmt(start), endDate: fmt(ist) };
+      }
+    }
+  }, [dateRangeOption, customStart, customEnd]);
+
+  const kpiPeriodLabel = useMemo(() => {
+    switch (dateRangeOption) {
+      case 'this_week': return 'this week';
+      case 'this_year': return 'this year';
+      case 'custom': return `${kpiStartDate} – ${kpiEndDate}`;
+      case 'this_month':
+      default: return 'this month';
+    }
+  }, [dateRangeOption, kpiStartDate, kpiEndDate]);
+
+  // Whether the selected range is exactly "today" (for Visits Today label)
+  const isKpiRangeToday = useMemo(() => {
+    const now = new Date();
+    const ist = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const today = `${ist.getFullYear()}-${String(ist.getMonth() + 1).padStart(2, '0')}-${String(ist.getDate()).padStart(2, '0')}`;
+    return kpiStartDate === today && kpiEndDate === today;
+  }, [kpiStartDate, kpiEndDate]);
+
   // ── New dashboard KPI data ──────────────────────────────────────────────
   const {
     operational: kpiOperational,
@@ -1709,7 +1759,7 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
     allTeam: kpiAllTeam,
     revenue: kpiRevenue,
     isLoading: kpiLoading,
-  } = useDashboardKpis();
+  } = useDashboardKpis(kpiStartDate, kpiEndDate);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | "all">("all");
   const [employeeRoleFilter, setEmployeeRoleFilter] = useState<string>("all");
 
@@ -1967,6 +2017,9 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
 
   // ── Quick Stats card → table filter ───────────────────────────────────────
   const [statCardFilter, setStatCardFilter] = useState<StatCardFilter>("all");
+  // Employee-scoped table filter: when a Team Performance KPI is clicked with
+  // an employee selected, the table filters to that employee's leads + the stat.
+  const [perfEmployeeFilter, setPerfEmployeeFilter] = useState<number | null>(null);
   const overviewTableRef = useRef<HTMLDivElement>(null);
 
   /**
@@ -1987,6 +2040,7 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
     // the sibling setState calls belong out here.
     const next: StatCardFilter = statCardFilter === id ? "all" : id;
     setStatCardFilter(next);
+    setPerfEmployeeFilter(null);
     setLostLeadFilter("all");
     setShowLostLeads(true);
     if (next === "lost") setShowNGDLeads(true);
@@ -1998,6 +2052,25 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
     // array the closure would keep the initial "all" forever and clicking the
     // active card would never toggle it off.
   }, [statCardFilter]);
+
+  /**
+   * Apply a Team Performance KPI click: sets both the stat filter AND the
+   * employee filter (if an individual employee is selected). Clicking the same
+   * combination again clears both filters.
+   */
+  const applyPerfFilter = useCallback((stat: StatCardFilter) => {
+    const empId = selectedEmployeeId === 'all' ? null : Number(selectedEmployeeId);
+    const isSame = statCardFilter === stat && perfEmployeeFilter === empId;
+    const nextStat: StatCardFilter = isSame ? "all" : stat;
+    setStatCardFilter(nextStat);
+    setPerfEmployeeFilter(isSame ? null : empId);
+    setLostLeadFilter("all");
+    setShowLostLeads(true);
+    if (nextStat === "lost") setShowNGDLeads(true);
+    requestAnimationFrame(() => {
+      overviewTableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [statCardFilter, perfEmployeeFilter, selectedEmployeeId]);
 
   // ── Reset search when switching perfMode ──────────────────────────────────
   useEffect(() => {
@@ -2151,6 +2224,29 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
     return counts;
   }, [allLeads]);
 
+  // Active-lead count for the Team Performance section, scoped to the
+  // selected employee (or all team).  Uses the same predicate as the
+  // lifecycle "Active Leads" card so the numbers always agree.
+  const activeLeadsForPerf = useMemo(() => {
+    if (selectedEmployeeId === 'all') {
+      return allLeads.filter(STAT_MATCHERS.active).length;
+    }
+    const empLeads = leadsByAssignedToUserId.get(Number(selectedEmployeeId)) ?? [];
+    return empLeads.filter(STAT_MATCHERS.active).length;
+  }, [selectedEmployeeId, allLeads, leadsByAssignedToUserId]);
+
+  const lostLeadsForPerf = useMemo(() => {
+    if (selectedEmployeeId === 'all') return allLeads.filter(STAT_MATCHERS.lost).length;
+    const empLeads = leadsByAssignedToUserId.get(Number(selectedEmployeeId)) ?? [];
+    return empLeads.filter(STAT_MATCHERS.lost).length;
+  }, [selectedEmployeeId, allLeads, leadsByAssignedToUserId]);
+
+  const interestedLeadsForPerf = useMemo(() => {
+    if (selectedEmployeeId === 'all') return allLeads.filter(STAT_MATCHERS.interested).length;
+    const empLeads = leadsByAssignedToUserId.get(Number(selectedEmployeeId)) ?? [];
+    return empLeads.filter(STAT_MATCHERS.interested).length;
+  }, [selectedEmployeeId, allLeads, leadsByAssignedToUserId]);
+
   const lifecycleAssignedCount = statCounts.assigned;
   const lifecycleContactedCount = statCounts.contacted;
   const lifecycleInterestedCount = statCounts.interested;
@@ -2204,6 +2300,10 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
   const filteredOverviewLeads = useMemo(() => {
     const activeAllLeads = allLeads.filter((l: any) => !deletedLeadIds.has(l.id));
     let leads = filterLeads(activeAllLeads, deferredOverviewSearch, overviewSearchColumn);
+    // Employee filter from Team Performance KPI clicks
+    if (perfEmployeeFilter != null) {
+      leads = leads.filter((l: any) => Number(l.assigned_to_user_id) === perfEmployeeFilter);
+    }
     // Applied first, using the same predicate the card counted with — so the
     // number on the card and the row count below it always agree.
     if (statCardFilter !== "all") {
@@ -2228,7 +2328,7 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
     // Sort numerically by sr_no descending so Lead No. order is always correct (#119, #118 ... #2, #1)
     leads = [...leads].sort((a: any, b: any) => (Number(b.sr_no) || 0) - (Number(a.sr_no) || 0));
     return leads;
-  }, [allLeads, deferredOverviewSearch, overviewSearchColumn, lostLeadFilter, showLostLeads, showNGDLeads, deletedLeadIds, showDuplicatesOnly, duplicateIds, statCardFilter]);
+  }, [allLeads, deferredOverviewSearch, overviewSearchColumn, lostLeadFilter, showLostLeads, showNGDLeads, deletedLeadIds, showDuplicatesOnly, duplicateIds, statCardFilter, perfEmployeeFilter]);
 
   // ── Site Head leads: column-filter → sort pipeline ─────────────────────────
   const shTextFiltered = useMemo(() => filterLeads(activeSiteHeadLeads, siteHeadLeadSearch), [activeSiteHeadLeads, siteHeadLeadSearch]);
@@ -2357,8 +2457,8 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
           transition={{ duration: 0.5, delay: 0.1, ease: [0.25, 0.1, 0.25, 1] }}
           className={`flex flex-col rounded-[24px] p-6 sm:p-8 shadow-[0_2px_12px_rgba(0,0,0,0.03)] border transition-colors ${isDark ? "bg-[#1C1C1E] border-white/5" : "bg-white border-black/5"}`}
         >
-          {/* Header */}
-          <div className="flex items-start gap-4 mb-8">
+          {/* Header + Date Range Selector */}
+          <div className="flex items-start gap-4 mb-6">
             <motion.div
               initial={{ scale: 0.5, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
@@ -2367,46 +2467,108 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
             >
               {user?.name?.charAt(0)?.toUpperCase() || "A"}
             </motion.div>
-            <div>
-              <h2 className="text-[22px] sm:text-[26px] font-bold tracking-tight leading-tight">
-                <span className="bg-gradient-to-r from-[#007AFF] via-[#5856D6] to-[#AF52DE] bg-clip-text text-transparent">
-                  {(() => {
-                    const hour = parseInt(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' }).format(new Date()), 10);
-                    return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-                  })()}, {user?.name?.split(' ')[0] || "Admin"}!
-                </span>
-              </h2>
-              <p className={`text-[13px] font-medium tracking-tight mt-1 mb-3 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-start justify-between gap-2">
+                <h2 className="text-[22px] sm:text-[26px] font-bold tracking-tight leading-tight">
+                  <span className="bg-gradient-to-r from-[#007AFF] via-[#5856D6] to-[#AF52DE] bg-clip-text text-transparent">
+                    {(() => {
+                      const hour = parseInt(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hourCycle: 'h23' }).format(new Date()), 10);
+                      return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+                    })()}, {user?.name?.split(' ')[0] || "Admin"}!
+                  </span>
+                </h2>
+                {/* Date Range Selector */}
+                <div className="relative shrink-0">
+                  <select
+                    value={dateRangeOption}
+                    onChange={e => setDateRangeOption(e.target.value as typeof dateRangeOption)}
+                    className={`appearance-none text-[12px] font-semibold tracking-tight rounded-[10px] pl-3 pr-7 py-1.5 outline-none cursor-pointer transition-colors border focus:ring-2 focus:ring-[#007AFF]/40 ${isDark ? "bg-[#2C2C2E] border-[#38383A] text-white" : "bg-[#F2F2F7] border-[#E5E5EA] text-black"
+                      }`}
+                  >
+                    <option value="this_month">This Month</option>
+                    <option value="this_week">This Week</option>
+                    <option value="this_year">This Year</option>
+                    <option value="custom">Custom Range</option>
+                  </select>
+                  <FaChevronDown className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-[8px] pointer-events-none ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`} />
+                </div>
+              </div>
+              <p className={`text-[13px] font-medium tracking-tight mt-1 mb-2 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
                 Welcome back · {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
               </p>
+              {dateRangeOption === 'custom' && (
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={e => setCustomStart(e.target.value)}
+                    className={`text-[12px] font-medium tracking-tight rounded-[8px] px-2.5 py-1.5 outline-none border transition-colors focus:ring-2 focus:ring-[#007AFF]/40 ${isDark ? "bg-[#2C2C2E] border-[#38383A] text-white" : "bg-[#F2F2F7] border-[#E5E5EA] text-black"
+                      }`}
+                  />
+                  <span className={`text-[11px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>to</span>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={e => setCustomEnd(e.target.value)}
+                    className={`text-[12px] font-medium tracking-tight rounded-[8px] px-2.5 py-1.5 outline-none border transition-colors focus:ring-2 focus:ring-[#007AFF]/40 ${isDark ? "bg-[#2C2C2E] border-[#38383A] text-white" : "bg-[#F2F2F7] border-[#E5E5EA] text-black"
+                      }`}
+                  />
+                </div>
+              )}
               <p className={`text-[14px] leading-relaxed tracking-tight ${isDark ? "text-[#EBEBF5]/90" : "text-[#333333]"}`}>
-                <b className={isDark ? "text-white" : "text-black"}>{kpiOperational?.inClosing || 0}</b> deals are in closing and <b className={isDark ? "text-white" : "text-black"}>{kpiOperational?.siteVisitsCompleted || 0}</b> site visits have been completed this month.
+                <b className={isDark ? "text-white" : "text-black"}>{kpiOperational?.inClosing || 0}</b> deals in closing and <b className={isDark ? "text-white" : "text-black"}>{kpiOperational?.siteVisitsCompleted || 0}</b> site visits completed {kpiPeriodLabel}.
               </p>
             </div>
           </div>
 
-          {/* Operational Metrics */}
-          <div className="grid grid-cols-3 gap-y-6 gap-x-4 mb-2">
-            {[
-              { icon: <FaPhoneAlt />, label: "Calls Due", value: kpiOperational?.callsDue || 0, color: isDark ? "text-[#0A84FF]" : "text-[#007AFF]" },
-              { icon: <FaCalendarDay />, label: "Visits Today", value: kpiOperational?.visitsToday || 0, color: isDark ? "text-[#FF9F0A]" : "text-[#FF9500]" },
-              { icon: <FaHourglassHalf />, label: "In Closing", value: kpiOperational?.inClosing || 0, color: isDark ? "text-[#BF5AF2]" : "text-[#AF52DE]" },
-              { icon: <FaMapMarkerAlt />, label: "Completed Visits", value: kpiOperational?.siteVisitsCompleted || 0, color: isDark ? "text-[#32D74B]" : "text-[#34C759]" },
-              { icon: <FaCheckCircle />, label: "Overall Closing", value: kpiOperational?.confirmedBookings || 0, color: isDark ? "text-[#FF453A]" : "text-[#FF3B30]" },
-            ].map((metric, i) => (
-              <motion.div
-                key={metric.label}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35, delay: 0.15 + i * 0.06 }}
-                className="flex flex-col"
+          {/* Headline KPIs */}
+          <div className={`grid grid-cols-3 gap-4 mb-6 pb-6 border-b ${isDark ? "border-[#38383A]" : "border-[#E5E5EA]"}`}>
+            {([
+              { label: "Total Enquiries", value: kpiOperational?.totalEnquiries || 0, color: isDark ? "text-[#0A84FF]" : "text-[#007AFF]", stat: "all" as StatCardFilter },
+              { label: "Active Leads", value: kpiOperational?.activeLeads || 0, color: isDark ? "text-[#32D74B]" : "text-[#34C759]", stat: "active" as StatCardFilter },
+              { label: "Lost / Ghosted", value: kpiOperational?.lostLeads || 0, color: isDark ? "text-[#FF453A]" : "text-[#FF3B30]", stat: "lost" as StatCardFilter },
+            ]).map((kpi) => (
+              <button
+                key={kpi.label}
+                type="button"
+                onClick={() => applyStatFilter(kpi.stat)}
+                className="flex flex-col text-left cursor-pointer transition-transform active:scale-95"
               >
-                <span className={`text-[11px] uppercase font-bold tracking-wider mb-1.5 flex items-center gap-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
-                  <span className={metric.color}>{metric.icon}</span> {metric.label}
-                </span>
-                <span className={`text-[24px] font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>{metric.value}</span>
-              </motion.div>
+                <span className={`text-[10px] sm:text-[11px] uppercase font-bold tracking-wider mb-1 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{kpi.label}</span>
+                <span className={`text-[22px] sm:text-[26px] font-bold tracking-tight ${kpi.color}`}>{kpiLoading ? "…" : kpi.value.toLocaleString("en-IN")}</span>
+              </button>
             ))}
+          </div>
+
+          {/* Operational Metrics */}
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-y-6 gap-x-4 mb-2">
+            {([
+              { icon: <FaPhoneAlt />, label: "Calls Due", value: kpiOperational?.callsDue || 0, color: isDark ? "text-[#0A84FF]" : "text-[#007AFF]" },
+              { icon: <FaCalendarDay />, label: isKpiRangeToday ? "Visits Today" : "Total Visits", value: kpiOperational?.visitsToday || 0, color: isDark ? "text-[#FF9F0A]" : "text-[#FF9500]" },
+              { icon: <FaMapMarkerAlt />, label: "Visited", value: kpiOperational?.siteVisitsCompleted || 0, color: isDark ? "text-[#32D74B]" : "text-[#34C759]" },
+              { icon: <FaHourglassHalf />, label: "In Closing", value: kpiOperational?.inClosing || 0, color: isDark ? "text-[#BF5AF2]" : "text-[#AF52DE]", stat: "closing" as StatCardFilter },
+              { icon: <FaCheckCircle />, label: "Bookings ", value: kpiOperational?.confirmedBookings || 0, color: isDark ? "text-[#FF453A]" : "text-[#FF3B30]", stat: "closing" as StatCardFilter },
+            ] as Array<{ icon: React.ReactNode; label: string; value: number; color: string; stat?: StatCardFilter }>).map((metric, i) => {
+              const Wrapper = metric.stat ? "button" : "div";
+              return (
+                <motion.div
+                  key={metric.label}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: 0.15 + i * 0.06 }}
+                >
+                  <Wrapper
+                    {...(metric.stat ? { type: "button" as const, onClick: () => applyStatFilter(metric.stat!) } : {})}
+                    className={`flex flex-col ${metric.stat ? "cursor-pointer transition-transform active:scale-95" : ""}`}
+                  >
+                    <span className={`text-[11px] uppercase font-bold tracking-wider mb-1.5 flex items-center gap-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                      <span className={metric.color}>{metric.icon}</span> {metric.label}
+                    </span>
+                    <span className={`text-[24px] font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>{metric.value}</span>
+                  </Wrapper>
+                </motion.div>
+              );
+            })}
           </div>
 
           {/* Revenue Intelligence (Admin Only) */}
@@ -2527,10 +2689,10 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
           {/* ── Performance Bar Chart ── */}
           {(() => {
             const chartKpi = selectedEmployeeId === 'all' ? kpiAllTeam : (kpiEmployees?.find((e: any) => e.id === selectedEmployeeId) || kpiAllTeam);
-            const bars = [
-              { label: "Enquiries", value: chartKpi?.totalLeads || 0, thisMonth: chartKpi?.totalLeadsThisMonth || 0, color: isDark ? "#0A84FF" : "#007AFF" },
+            const bars: Array<{ label: string; value: number; thisMonth: number; color: string; stat?: StatCardFilter }> = [
+              { label: "Enquiries", value: chartKpi?.totalLeads || 0, thisMonth: chartKpi?.totalLeadsThisMonth || 0, color: isDark ? "#0A84FF" : "#007AFF", stat: "all" },
               { label: "Site Visits", value: chartKpi?.siteVisitsCompleted || 0, thisMonth: chartKpi?.siteVisitsCompletedThisMonth || 0, color: isDark ? "#32D74B" : "#34C759" },
-              { label: "Sales", value: chartKpi?.confirmedBookings || 0, thisMonth: chartKpi?.confirmedBookingsThisMonth || 0, color: isDark ? "#FF453A" : "#FF3B30" },
+              { label: "Sales", value: chartKpi?.confirmedBookings || 0, thisMonth: chartKpi?.confirmedBookingsThisMonth || 0, color: isDark ? "#FF453A" : "#FF3B30", stat: "closing" },
             ];
             const maxVal = Math.max(...bars.map(b => b.value), 1);
             return (
@@ -2543,7 +2705,12 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
               >
                 <div className="flex items-end justify-around gap-3 h-[100px] px-4">
                   {bars.map((bar, i) => (
-                    <div key={bar.label} className="flex flex-col items-center gap-1.5 flex-1">
+                    <button
+                      key={bar.label}
+                      type="button"
+                      onClick={bar.stat ? () => applyPerfFilter(bar.stat!) : undefined}
+                      className={`flex flex-col items-center gap-1.5 flex-1 ${bar.stat ? "cursor-pointer transition-transform active:scale-95" : ""}`}
+                    >
                       <span className={`text-[18px] font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>{bar.value}</span>
                       <div className="w-full flex justify-center">
                         <motion.div
@@ -2558,29 +2725,27 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                       <span className={`text-[9px] font-medium tracking-tight ${isDark ? "text-[#636366]" : "text-[#AEAEB2]"}`}>
                         {bar.thisMonth} this mo.
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </motion.div>
             );
           })()}
 
-          {/* KPIs */}
-          <div className={`pt-5 border-t grid grid-cols-2 sm:grid-cols-4 gap-6 ${isDark ? "border-[#38383A]" : "border-[#E5E5EA]"}`}>
+          {/* KPIs — Active Leads (all roles) + admin-only metrics */}
+          <div className={`pt-5 border-t grid ${isAdmin ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-1"} gap-6 ${isDark ? "border-[#38383A]" : "border-[#E5E5EA]"}`}>
             {(() => {
               const selectedKpi = selectedEmployeeId === 'all' ? kpiAllTeam : (kpiEmployees?.find((e: any) => e.id === selectedEmployeeId) || kpiAllTeam);
-              const kpiItems = [
-                { icon: <FaBriefcase />, label: "Enquiries", value: selectedKpi?.totalLeads || 0, color: isDark ? "text-[#0A84FF]" : "text-[#007AFF]" },
-                { icon: <FaMapMarkerAlt />, label: "Site Visits", value: selectedKpi?.siteVisitsCompleted || 0, color: isDark ? "text-[#32D74B]" : "text-[#34C759]" },
-                { icon: <FaCheckCircle />, label: "Sales", value: selectedKpi?.confirmedBookings || 0, color: isDark ? "text-[#FF453A]" : "text-[#FF3B30]" },
+              const kpiItems: { icon: React.ReactNode; label: string; value: number; color: string; fmt?: "currency"; stat?: StatCardFilter }[] = [
+                { icon: <FaSignal />, label: "Active Leads", value: activeLeadsForPerf, color: isDark ? "text-[#32D74B]" : "text-[#34C759]", stat: "active" },
               ];
               if (isAdmin) {
-                kpiItems.push({
-                  icon: <FaWallet />,
-                  label: "Spent",
-                  value: selectedKpi?.spent || 0,
-                  color: isDark ? "text-[#FF9F0A]" : "text-[#FF9500]",
-                });
+                kpiItems.push(
+                  { icon: <FaTimesCircle />, label: "Lost Leads", value: lostLeadsForPerf, color: isDark ? "text-[#FF453A]" : "text-[#FF3B30]", stat: "lost" },
+                  { icon: <FaStar />, label: "Interested", value: interestedLeadsForPerf, color: isDark ? "text-[#FFD60A]" : "text-[#FF9500]", stat: "interested" },
+                  // { icon: <FaRupeeSign />, label: "Earned", value: selectedKpi?.earned || 0, color: isDark ? "text-[#30D158]" : "text-[#34C759]", fmt: "currency", stat: "closing" },
+                  // { icon: <FaWallet />, label: "Spent", value: selectedKpi?.spent || 0, color: isDark ? "text-[#FF9F0A]" : "text-[#FF9500]", fmt: "currency" },
+                );
               }
               return kpiItems.map((kpi, i) => (
                 <motion.div
@@ -2588,14 +2753,30 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3, delay: 0.3 + i * 0.06 }}
-                  className="flex flex-col"
                 >
-                  <span className={`text-[11px] uppercase font-bold tracking-wider mb-1.5 flex items-center gap-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
-                    <span className={kpi.color}>{kpi.icon}</span> {kpi.label}
-                  </span>
-                  <span className={`${kpi.label === "Spent" ? "text-[22px]" : "text-[26px]"} font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>
-                    {kpi.label === "Spent" ? (kpi.value ? `₹${(kpi.value / 100000).toFixed(2)}L` : "₹0") : kpi.value}
-                  </span>
+                  {kpi.stat ? (
+                    <button
+                      type="button"
+                      onClick={() => applyPerfFilter(kpi.stat!)}
+                      className="flex flex-col cursor-pointer transition-transform active:scale-95 text-left"
+                    >
+                      <span className={`text-[11px] uppercase font-bold tracking-wider mb-1.5 flex items-center gap-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                        <span className={kpi.color}>{kpi.icon}</span> {kpi.label}
+                      </span>
+                      <span className={`${kpi.fmt === "currency" ? "text-[22px]" : "text-[26px]"} font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>
+                        {kpi.fmt === "currency" ? (kpi.value ? `₹${(kpi.value / 100000).toFixed(2)}L` : "₹0") : kpi.value}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex flex-col">
+                      <span className={`text-[11px] uppercase font-bold tracking-wider mb-1.5 flex items-center gap-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                        <span className={kpi.color}>{kpi.icon}</span> {kpi.label}
+                      </span>
+                      <span className={`${kpi.fmt === "currency" ? "text-[22px]" : "text-[26px]"} font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>
+                        {kpi.fmt === "currency" ? (kpi.value ? `₹${(kpi.value / 100000).toFixed(2)}L` : "₹0") : kpi.value}
+                      </span>
+                    </div>
+                  )}
                 </motion.div>
               ));
             })()}
@@ -2608,14 +2789,9 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
       ═══════════════════════════════════════════════════════════════════ */}
 
       {/* ── Quick Stats (lead lifecycle widgets) ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 sm:gap-4 mb-6 lg:mb-8">
+      {/* <div className="grid grid-cols-2 gap-3 sm:gap-4 mb-6 lg:mb-8 max-w-md">
         {([
-          { id: "all", valueCls: isDark ? "text-white" : "text-black" },
-          { id: "active", valueCls: isDark ? "text-[#32D74B]" : "text-[#34C759]" },
-          { id: "closing", valueCls: isDark ? "text-[#FF9F0A]" : "text-[#FF9500]" },
           { id: "lost", valueCls: isDark ? "text-[#FF453A]" : "text-[#FF3B30]" },
-          { id: "assigned", valueCls: isDark ? "text-[#BF5AF2]" : "text-[#AF52DE]" },
-          { id: "contacted", valueCls: isDark ? "text-[#64D2FF]" : "text-[#32ADE6]" },
           { id: "interested", valueCls: isDark ? "text-[#32D74B]" : "text-[#34C759]" },
         ] as Array<{ id: StatCardFilter; valueCls: string }>).map(({ id, valueCls }) => {
           const isActive = statCardFilter === id;
@@ -2639,50 +2815,11 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
             </button>
           );
         })}
-      </div>
+      </div> */}
 
       {/* ── Table Section Card ── */}
       <div className={`rounded-[24px] p-6 sm:p-8 mb-6 lg:mb-8 shadow-[0_2px_12px_rgba(0,0,0,0.03)] border transition-colors ${isDark ? "bg-[#1C1C1E] border-white/5" : "bg-white border-black/5"}`}>
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-5 mb-6">
-          <div className="w-full lg:w-auto">
-            <h2 className={`text-[19px] font-bold flex items-center gap-2 tracking-tight ${isDark ? "text-white" : "text-black"}`}>
-              <FaTable className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"} />
-              <span className="truncate">{perfMode === "overall" ? "Team Database" : "Individual Database"}</span>
-            </h2>
-            <p className={`text-[13px] font-medium tracking-tight mt-1 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
-              {perfMode === "overall"
-                ? "Viewing analytics and data for all logged in enquiries."
-                : perfMode === "manager"
-                  ? "Select a sales manager to view their real-time data."
-                  : perfMode === "site_head"
-                    ? "Select a site head to view their real-time data."
-                    : "Select a receptionist to view their real-time data."}
-            </p>
-          </div>
 
-          {/* iOS-Style Segmented Control for Table View Modes */}
-          <div className="w-full lg:w-auto overflow-x-auto custom-scrollbar">
-            <div className={`flex p-0.5 rounded-[10px] w-max lg:w-auto ${isDark ? "bg-[#2C2C2E]" : "bg-[#E5E5EA]"}`}>
-              {[
-                { id: "overall", label: "Team" },
-                { id: "manager", label: "Managers" },
-                { id: "site_head", label: "Site Heads" },
-                { id: "receptionist", label: "Receptionists" }
-              ].map(mode => (
-                <button
-                  key={mode.id}
-                  onClick={() => setPerfMode(mode.id as any)}
-                  className={`py-1.5 px-4 text-[12px] font-medium tracking-tight rounded-[8px] transition-all whitespace-nowrap outline-none cursor-pointer ${perfMode === mode.id
-                    ? (isDark ? "bg-[#3A3A3C] text-white shadow-[0_1px_2px_rgba(0,0,0,0.12)]" : "bg-white text-black shadow-[0_1px_2px_rgba(0,0,0,0.12)]")
-                    : (isDark ? "text-[#8E8E93] hover:text-white" : "text-[#8E8E93] hover:text-black")
-                    }`}
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
 
         {/* Dynamic Selectors based on perfMode */}
         {perfMode === "manager" && (
@@ -2721,17 +2858,24 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
         ════════════════════════════════════════════════ */}
         <div ref={overviewTableRef} className="scroll-mt-20 sm:scroll-mt-24" />
 
-        {statCardFilter !== "all" && (
+        {(statCardFilter !== "all" || perfEmployeeFilter != null) && (
           <div className={`mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-[14px] border px-4 py-3 ${isDark ? "border-[#0A84FF]/20 bg-[#0A84FF]/10" : "border-[#007AFF]/20 bg-[#E5F1FF]"}`}>
             <p className={`text-[13px] font-semibold tracking-tight ${isDark ? "text-white" : "text-black"}`}>
-              Filtered to <span className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>{STAT_LABELS[statCardFilter]}</span>
+              {perfEmployeeFilter != null && (
+                <><span className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>{kpiEmployees?.find((e: any) => e.id === perfEmployeeFilter)?.name || "Employee"}</span> · </>
+              )}
+              {statCardFilter !== "all" ? (
+                <>Filtered to <span className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>{STAT_LABELS[statCardFilter]}</span></>
+              ) : (
+                <>All leads</>
+              )}
               <span className={`block sm:inline sm:ml-2 mt-1 sm:mt-0 font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
                 {filteredOverviewLeads.length} of {allLeads.length} leads
               </span>
             </p>
             <button
               type="button"
-              onClick={() => setStatCardFilter("all")}
+              onClick={() => { setStatCardFilter("all"); setPerfEmployeeFilter(null); }}
               className={`w-full sm:w-auto text-[12px] font-bold px-4 py-2 rounded-full text-white transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1.5 ${isDark ? "bg-[#0A84FF]" : "bg-[#007AFF]"}`}
             >
               <FaTimes className="w-3 h-3" /> Clear filter
@@ -2791,7 +2935,7 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
           </div>
         ) : perfMode === "site_head" ? (
           <div className="animate-fadeIn space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-lg">
               <div className={`rounded-[20px] p-5 border ${isDark ? "bg-[#1C1C1E] border-white/5" : "bg-white border-black/5 shadow-sm"}`}>
                 <p className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Total Assigned</p>
                 <p className={`text-[24px] font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>{activeSiteHeadLeads.length}</p>
@@ -2799,12 +2943,6 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
               <div className={`rounded-[20px] p-5 border ${isDark ? "bg-[#1C1C1E] border-white/5" : "bg-white border-black/5 shadow-sm"}`}>
                 <p className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Site Visits</p>
                 <p className={`text-[24px] font-bold tracking-tight ${isDark ? "text-[#32D74B]" : "text-[#34C759]"}`}>{siteHeadVisitCount}</p>
-              </div>
-              <div className={`rounded-[20px] p-5 border ${isDark ? "bg-[#1C1C1E] border-white/5" : "bg-white border-black/5 shadow-sm"}`}>
-                <p className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Loans Active</p>
-                <p className={`text-[24px] font-bold tracking-tight ${isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}`}>
-                  {activeSiteHeadLeads.filter((l: any) => l.loanPlanned === "Yes").length}
-                </p>
               </div>
             </div>
 

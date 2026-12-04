@@ -104,7 +104,7 @@ export async function GET(
 
     if (
       !canViewAllPartners(auth.session.role) &&
-      String(rows[0].assigned_sourcing_manager_id ?? "") !== String(auth.session._id ?? auth.session.id ?? "")
+      String(rows[0].assigned_sourcing_manager_id ?? "") !== String(auth.session._id ?? (auth.session as any).id ?? "")
     ) {
       return outOfScope(id);
     }

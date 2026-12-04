@@ -17,6 +17,7 @@ import { cleanupPushOnLogout } from "@/lib/pushNotifications";
 import { formatBudget } from "@/lib/formatBudget";
 import { useCpEnquiryVisible } from "@/lib/hooks/useCpEnquiryVisible";
 import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
+import { useOrgName } from "@/lib/hooks/useOrgName";
 import { useShiftTiming } from "@/hooks/useShiftTiming";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -591,6 +592,7 @@ export default function SalesDashboard() {
   // reset to light on every navigation and was never stored anywhere; it now
   // reads the same value Preferences → Theme writes.
   const { isDark, toggleTheme } = useCrmTheme();
+  const { name: orgName, loading: orgLoading } = useOrgName();
   const cpEnquiryVisible = useCpEnquiryVisible("sales_manager");
   const t = buildTheme(isDark);
   const getStatusStyle = (status: string) => {
@@ -839,6 +841,11 @@ export default function SalesDashboard() {
           isDark={isDark}
           onMarkComplete={markReminderComplete}
           onDismiss={dismissOverduePopup}
+          onOpenLead={async (leadId) => {
+            dismissOverduePopup();
+            const lead = await openNotificationLead(leadId);
+            if (lead) { setPendingLeadOpen({ id: lead.id }); setActiveView("forms"); }
+          }}
         />
       )}
 
@@ -868,6 +875,7 @@ export default function SalesDashboard() {
           isDark={isDark}
           context={SALES_CONTEXT[activeView] ?? SALES_CONTEXT.overview}
           role={user?.role || "Sales Manager"}
+          orgName={orgLoading ? null : orgName}
           logoSrc="/assets/bhoomidwellers.png"
         >
           <div className="flex items-center gap-4 flex-shrink-0 relative z-[50]" ref={topbarRef}>

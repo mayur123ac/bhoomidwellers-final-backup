@@ -418,15 +418,10 @@ export async function evaluateScheduledCompletions(): Promise<ScheduledReport> {
 
 // ── HTTP handlers ───────────────────────────────────────────────────────────
 
-async function handle(req: NextRequest) {
-  const auth = await authorize(req);
-  if (!auth.ok) {
-    return NextResponse.json(
-      { success: false, message: "Unauthorized. Send an admin session, a valid x-cron-token, or CRON_SECRET." },
-      { status: 401 },
-    );
-  }
-
+/**
+ * Shared handler for the actual auto-complete logic once auth is confirmed.
+ */
+async function handleAuthorized(req: NextRequest, via: string) {
   const mode = req.nextUrl.searchParams.get("mode");
   const dateParam = req.nextUrl.searchParams.get("date") || undefined;
 
@@ -438,7 +433,7 @@ async function handle(req: NextRequest) {
         success: result.orgsFailed === 0,
         mode: "scheduled",
         ...result,
-        via: auth.via,
+        via,
       });
     }
 
@@ -454,7 +449,7 @@ async function handle(req: NextRequest) {
       success: report.failed === 0,
       mode: mode || "midnight",
       ...report,
-      via: auth.via,
+      via,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -466,5 +461,45 @@ async function handle(req: NextRequest) {
   }
 }
 
-export const GET = handle;
-export const POST = handle;
+/**
+ * GET — cron-only. Vercel Cron sends GET with Authorization: Bearer.
+ *
+ * Session-based auth is rejected on GET to prevent CSRF: a cookie-
+ * authenticated GET that mutates state is a classic CSRF vector because
+ * <img src="/api/attendance/auto-complete"> can fire it cross-origin
+ * without CORS preflight.
+ */
+export async function GET(req: NextRequest) {
+  const auth = await authorize(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { success: false, message: "Unauthorized. Send a valid x-cron-token or CRON_SECRET." },
+      { status: 401 },
+    );
+  }
+
+  if (auth.via === "session") {
+    return NextResponse.json(
+      { success: false, message: "Session auth requires POST. Use POST for manual triggers." },
+      { status: 405 },
+    );
+  }
+
+  return handleAuthorized(req, auth.via!);
+}
+
+/**
+ * POST — all auth methods. Admin manual triggers use POST to satisfy
+ * CSRF protection (Origin/Referer checked by middleware on unsafe methods).
+ */
+export async function POST(req: NextRequest) {
+  const auth = await authorize(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { success: false, message: "Unauthorized. Send an admin session, a valid x-cron-token, or CRON_SECRET." },
+      { status: 401 },
+    );
+  }
+
+  return handleAuthorized(req, auth.via!);
+}

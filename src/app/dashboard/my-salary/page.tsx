@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getStoredCrmUser, installLoggedOutBackGuard } from "@/lib/authSession";
 import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
+import { useOrgName } from "@/lib/hooks/useOrgName";
 import dynamic from "next/dynamic";
 import AppHeader from "@/components/AppHeader";
 import HeaderClock from "@/components/HeaderClock";
@@ -15,6 +16,7 @@ const SalaryTab = dynamic(() => import("@/components/hr/SalaryTab"), { ssr: fals
 export default function MySalaryPage() {
   const router = useRouter();
   const { isDark, toggleTheme } = useCrmTheme();
+  const { name: orgName, loading: orgLoading } = useOrgName();
   const [user, setUser] = useState<any>(null);
 
   useEffect(() => {
@@ -32,7 +34,7 @@ export default function MySalaryPage() {
 
   return (
     <div className={`min-h-[100dvh] font-sans transition-colors duration-300 ${isDark ? "bg-[#000000] text-white" : "bg-[#F5F5F7] text-[#1D1D1F]"}`}>
-      <AppHeader isDark={isDark} context="My Salary" role={user.role || ""}>
+      <AppHeader isDark={isDark} context="My Salary" role={user.role || ""} orgName={orgLoading ? null : orgName}>
         <div className="flex items-center gap-1.5 md:gap-2">
           <HeaderClock isDark={isDark} />
           <HeaderControl isDark={isDark} onClick={toggleTheme} label={isDark ? "Light mode" : "Dark mode"}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { FaClock, FaTimes, FaCheckCircle, FaPhoneAlt, FaUser, FaRupeeSign, FaBuilding } from "react-icons/fa";
 
 export type OverdueReminder = {
@@ -53,23 +53,24 @@ function timeAgoLabel(iso: string) {
 
 export default function ReminderDuePopup({ reminders, isDark, onMarkComplete, onDismiss, onOpenLead }: Props) {
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [completing, setCompleting] = useState(false);
+
+  // Clamp index when parent removes a completed reminder from the array
+  useEffect(() => {
+    if (reminders.length > 0 && currentIdx >= reminders.length) {
+      setCurrentIdx(reminders.length - 1);
+    }
+  }, [reminders.length, currentIdx]);
 
   if (reminders.length === 0) return null;
 
-  const r = reminders[currentIdx] || reminders[0];
+  const safeIdx = Math.min(currentIdx, reminders.length - 1);
+  const r = reminders[safeIdx];
   const total = reminders.length;
   const overdue = timeAgoLabel(r.remindAt);
 
-  const handleComplete = async () => {
-    setCompleting(true);
+  const handleComplete = () => {
     onMarkComplete(r.id);
-    // Move to next or close
-    if (currentIdx < total - 1) {
-      setCurrentIdx(prev => prev);
-      // The parent will remove this from the array, so currentIdx stays
-    }
-    setCompleting(false);
+    // Parent removes this reminder from the array; useEffect clamps the index
   };
 
   const handleNext = () => {
@@ -218,11 +219,10 @@ export default function ReminderDuePopup({ reminders, isDark, onMarkComplete, on
             }`}>
             <button
               onClick={handleComplete}
-              disabled={completing}
               className="flex-1 py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer transition-all bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-500 hover:to-emerald-500 text-white shadow-lg shadow-green-600/20"
             >
               <FaCheckCircle className="w-4 h-4" />
-              {completing ? "Completing..." : "Mark Complete"}
+              Mark Complete
             </button>
             {onOpenLead && (
               <button

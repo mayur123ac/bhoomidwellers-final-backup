@@ -83,6 +83,21 @@ export function isHashed(stored: string | null | undefined): boolean {
 }
 
 /**
+ * True when the stored value looks like the legacy accept-invite format:
+ * `<32-hex-salt>:<128-hex-hash>` (scryptSync with inline parameters).
+ *
+ * These rows cannot be verified without knowing the original scrypt params
+ * (N, r, p, keylen) used by the old code — which were the Node defaults at
+ * the time, not the canonical values in this module. They are classified as
+ * "unknown" by the password-audit endpoint and are NOT auto-upgraded.
+ * Users with this format must reset their password.
+ */
+export function isLegacySaltHash(stored: string | null | undefined): boolean {
+  if (!stored) return false;
+  return /^[0-9a-f]{32}:[0-9a-f]{128}$/.test(stored);
+}
+
+/**
  * True when the stored value should be replaced with a fresh hash — i.e. it is
  * still plaintext. Callers that hold the verified plaintext can upgrade the row
  * in place.

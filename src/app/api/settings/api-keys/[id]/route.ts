@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRoles } from "@/lib/serverAuth";
+import { getOrganizationId } from "@/lib/tenantContext";
 import { query } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +12,8 @@ export async function PATCH(
 ) {
   const gate = await requireRoles(["admin", "super_admin"]);
   if (!gate.ok) return gate.response;
+
+  const orgId = await getOrganizationId();
 
   const { id } = await params;
   const keyId = parseInt(id, 10);
@@ -50,9 +53,9 @@ export async function PATCH(
       return NextResponse.json({ success: false, message: "Nothing to update." }, { status: 400 });
     }
 
-    vals.push(keyId);
+    vals.push(keyId, orgId);
     await query(
-      `UPDATE api_keys SET ${sets.join(", ")} WHERE id = $${idx} AND revoked_at IS NULL`,
+      `UPDATE api_keys SET ${sets.join(", ")} WHERE id = $${idx} AND organization_id = $${idx + 1} AND revoked_at IS NULL`,
       vals
     );
 
@@ -71,6 +74,8 @@ export async function DELETE(
   const gate = await requireRoles(["admin", "super_admin"]);
   if (!gate.ok) return gate.response;
 
+  const orgId = await getOrganizationId();
+
   const { id } = await params;
   const keyId = parseInt(id, 10);
   if (!Number.isFinite(keyId)) {
@@ -82,8 +87,8 @@ export async function DELETE(
     const reason = url.searchParams.get("reason") || "Manual revocation";
 
     await query(
-      `UPDATE api_keys SET revoked_at = NOW(), revoke_reason = $1 WHERE id = $2`,
-      [reason, keyId]
+      `UPDATE api_keys SET revoked_at = NOW(), revoke_reason = $1 WHERE id = $2 AND organization_id = $3`,
+      [reason, keyId, orgId]
     );
 
     return NextResponse.json({ success: true, message: "API key revoked." });

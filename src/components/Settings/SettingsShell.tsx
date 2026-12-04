@@ -512,6 +512,7 @@ export default function SettingsShell({ children }: { children: React.ReactNode 
               isDark={isDark}
               context={`Settings${currentSection ? ` · ${currentSection.label}` : ""}`}
               role={user?.role}
+              orgName={orgLoading ? null : orgName}
             /* Settings section selector moved to content area for Admin
                (matching the Sales Manager pattern — no filter icon in header) */
             >

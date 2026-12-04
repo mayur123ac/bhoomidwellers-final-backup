@@ -145,5 +145,6 @@ async function handler(req: NextRequest): Promise<NextResponse> {
   });
 }
 
-export const GET = handler;
+// GET removed: this endpoint mutates state (processes outbox events), so it must
+// not be reachable via GET to prevent CSRF via img/iframe/link prefetch.
 export const POST = handler;

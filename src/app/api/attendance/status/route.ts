@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { query } from "@/lib/db";
+import { query, isDbError } from "@/lib/db";
 import { requireRole, getSessionUserId } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 
@@ -121,6 +121,12 @@ export async function GET() {
         }, { status: 200 });
     } catch (err) {
         console.error("Attendance Status Error:", err);
+        if (isDbError(err)) {
+            return NextResponse.json(
+                { success: false, message: "Service temporarily unavailable." },
+                { status: 503 },
+            );
+        }
         return NextResponse.json({ success: false, message: "Internal Server Error" }, { status: 500 });
     }
 }

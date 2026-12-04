@@ -36,6 +36,11 @@ vi.mock("@/lib/serverAuth", () => ({
     }
     return { ok: true, session: mockSession, userId: mockUserId };
   }),
+  invalidateRevocationCache: vi.fn(),
+}));
+
+vi.mock("@/lib/passwordReset", () => ({
+  sessionRevocationNow: vi.fn(() => new Date("2026-11-28T12:00:01Z")),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -172,7 +177,7 @@ describe("POST /api/settings/employees — creation", () => {
     adminSession();
     // Mock: no duplicate, insert returns id
     mockQueryResults = vi.fn(async (sql: string) => {
-      if (sql.includes("SELECT id FROM users WHERE LOWER")) return [];
+      if (sql.includes("LOWER(email)") && sql.includes("organization_id")) return [];
       if (sql.includes("INSERT INTO users")) return [{ id: 50 }];
       return [];
     }) as any;
@@ -195,7 +200,7 @@ describe("POST /api/settings/employees — creation", () => {
   it("sends invite email and creates invitation token when sendInvite=true", async () => {
     adminSession();
     mockQueryResults = vi.fn(async (sql: string) => {
-      if (sql.includes("SELECT id FROM users WHERE LOWER")) return [];
+      if (sql.includes("LOWER(email)") && sql.includes("organization_id")) return [];
       if (sql.includes("INSERT INTO users")) return [{ id: 51 }];
       if (sql.includes("UPDATE employee_invitations")) return [];
       if (sql.includes("INSERT INTO employee_invitations")) return [];
@@ -229,7 +234,7 @@ describe("POST /api/settings/employees — creation", () => {
     adminSession();
     mockEmailDelivered = false;
     mockQueryResults = vi.fn(async (sql: string) => {
-      if (sql.includes("SELECT id FROM users WHERE LOWER")) return [];
+      if (sql.includes("LOWER(email)") && sql.includes("organization_id")) return [];
       if (sql.includes("INSERT INTO users")) return [{ id: 52 }];
       if (sql.includes("UPDATE employee_invitations")) return [];
       if (sql.includes("INSERT INTO employee_invitations")) return [];
@@ -257,7 +262,7 @@ describe("POST /api/settings/employees — creation", () => {
   it("validates reporting manager belongs to same org", async () => {
     adminSession();
     mockQueryResults = vi.fn(async (sql: string) => {
-      if (sql.includes("SELECT id FROM users WHERE LOWER")) return [];
+      if (sql.includes("LOWER(email)") && sql.includes("organization_id")) return [];
       // Manager ownership check — returns empty (not in org)
       if (sql.includes("AND organization_id =") && sql.includes("AND deleted_at IS NULL LIMIT 1"))
         return [];
@@ -281,7 +286,7 @@ describe("POST /api/settings/employees — creation", () => {
   it("prevents duplicate email", async () => {
     adminSession();
     mockQueryResults = vi.fn(async (sql: string) => {
-      if (sql.includes("SELECT id FROM users WHERE LOWER")) return [{ id: 1 }];
+      if (sql.includes("LOWER(email)") && sql.includes("organization_id")) return [{ id: 1 }];
       return [];
     }) as any;
 
@@ -653,7 +658,7 @@ describe("SMTP error handling", () => {
     mockEmailDelivered = false;
     mockQueryCalls = [];
     mockQueryResults = vi.fn(async (sql: string) => {
-      if (sql.includes("SELECT id FROM users WHERE LOWER")) return [];
+      if (sql.includes("LOWER(email)") && sql.includes("organization_id")) return [];
       if (sql.includes("INSERT INTO users")) return [{ id: 60 }];
       if (sql.includes("UPDATE employee_invitations")) return [];
       if (sql.includes("INSERT INTO employee_invitations")) return [];
@@ -683,7 +688,7 @@ describe("SMTP error handling", () => {
     mockEmailDelivered = true;
     mockQueryCalls = [];
     mockQueryResults = vi.fn(async (sql: string) => {
-      if (sql.includes("SELECT id FROM users WHERE LOWER")) return [];
+      if (sql.includes("LOWER(email)") && sql.includes("organization_id")) return [];
       if (sql.includes("INSERT INTO users")) return [{ id: 61 }];
       if (sql.includes("UPDATE employee_invitations")) return [];
       if (sql.includes("INSERT INTO employee_invitations")) return [];

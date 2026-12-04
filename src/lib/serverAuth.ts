@@ -264,35 +264,31 @@ export async function requireRoles(allowedRoles: string[]): Promise<SessionGate>
   return gate;
 }
 
+/**
+ * Legacy auth gate. Delegates to requireRoles() so that every caller gets the
+ * revocation check, deactivation check, and consistent role normalisation —
+ * without having to migrate all ~30 call sites to the new return shape at once.
+ *
+ * The return shape is preserved: { isAuthorized, session, error, status }.
+ */
 export async function requireRole(allowedRoles: string[]) {
-  const session = await getServerSession();
+  const gate = await requireRoles(allowedRoles);
 
-  if (!session || !session.role) {
+  if (!gate.ok) {
+    // Map the SessionGate denial back to the old shape.
+    const body = await gate.response.json();
+    const status = gate.response.status as 401 | 403;
     return {
       isAuthorized: false,
-      session: null,
-      error: "Unauthorized",
-      status: 401,
-    };
-  }
-
-  const role = session.role.toLowerCase();
-
-  // Normalize allowed roles for comparison
-  const normalizedAllowedRoles = allowedRoles.map((r) => r.toLowerCase());
-
-  if (!normalizedAllowedRoles.includes(role)) {
-    return {
-      isAuthorized: false,
-      session,
-      error: "Forbidden - Insufficient permissions",
-      status: 403,
+      session: status === 401 ? null : undefined,
+      error: body.message ?? (status === 401 ? "Unauthorized" : "Forbidden - Insufficient permissions"),
+      status,
     };
   }
 
   return {
     isAuthorized: true,
-    session,
+    session: gate.session,
     error: null,
     status: 200,
   };

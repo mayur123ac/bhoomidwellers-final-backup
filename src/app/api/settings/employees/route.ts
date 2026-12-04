@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireRoles } from "@/lib/serverAuth";
+import { requireRoles, invalidateRevocationCache } from "@/lib/serverAuth";
+import { sessionRevocationNow } from "@/lib/passwordReset";
 import { query } from "@/lib/db";
 import { joinName, avatarSrc, initialsFor } from "@/lib/settingsUser";
 import { propagateUserRename } from "@/lib/renameUserReferences";
@@ -59,6 +60,17 @@ function hashPassword(raw: string): string {
   const salt = randomBytes(16).toString("hex");
   const hash = scryptSync(raw, salt, 64).toString("hex");
   return `${salt}:${hash}`;
+}
+
+/**
+ * Map a Postgres 23505 unique_violation to a user-facing message.
+ * Never exposes raw SQL, constraint names, or database internals.
+ */
+function constraintToMessage(err: { constraint?: string }): string {
+  const c = err.constraint ?? "";
+  if (c.includes("email")) return "An employee with this email already exists.";
+  if (c.includes("username")) return "This username is already taken.";
+  return "A duplicate record already exists.";
 }
 
 /** Verify user belongs to this admin's org. Super admins bypass the org check. */
@@ -159,7 +171,7 @@ export async function GET(req: NextRequest) {
   const gate = await requireRoles(["admin", "super_admin"]);
   if (!gate.ok) return gate.response;
 
-  const orgId = gate.session.org;
+  const orgId: string | null = gate.session.org ?? null;
   const url = new URL(req.url);
   const search = url.searchParams.get("search") || "";
   const status = url.searchParams.get("status") || "all";
@@ -259,7 +271,7 @@ export async function POST(req: NextRequest) {
   const gate = await requireRoles(["admin", "super_admin"]);
   if (!gate.ok) return gate.response;
 
-  const orgId = gate.session.org;
+  const orgId: string | null = gate.session.org ?? null;
 
   try {
     const body = await req.json();
@@ -272,13 +284,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, message: "Email is required." }, { status: 400 });
     }
 
-    // Check duplicate email (platform-wide — email is the login identity)
-    const existing = await query<any>(
-      `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND deleted_at IS NULL LIMIT 1`,
-      [body.email.trim()]
-    );
-    if (existing.length > 0) {
-      return NextResponse.json({ success: false, message: "An employee with this email already exists." }, { status: 409 });
+    // Check duplicate email (org-scoped, case-insensitive).
+    // The same email may exist in a different organization.
+    if (orgId) {
+      const existing = await query<any>(
+        `SELECT id FROM users
+         WHERE LOWER(email) = LOWER($1) AND organization_id = $2 AND deleted_at IS NULL
+         LIMIT 1`,
+        [body.email.trim(), orgId]
+      );
+      if (existing.length > 0) {
+        return NextResponse.json({ success: false, message: "An employee with this email already exists." }, { status: 409 });
+      }
     }
 
     // Reporting manager must belong to the same org
@@ -366,6 +383,10 @@ export async function POST(req: NextRequest) {
       inviteDelivered,
     });
   } catch (err: any) {
+    if (err?.code === "23505") {
+      const msg = constraintToMessage(err);
+      return NextResponse.json({ success: false, message: msg }, { status: 409 });
+    }
     console.error("[POST /api/settings/employees]", err);
     return NextResponse.json({ success: false, message: err.message }, { status: 500 });
   }
@@ -376,7 +397,7 @@ export async function PATCH(req: NextRequest) {
   const gate = await requireRoles(["admin", "super_admin"]);
   if (!gate.ok) return gate.response;
 
-  const orgId = gate.session.org;
+  const orgId: string | null = gate.session.org ?? null;
 
   try {
     const body = await req.json();
@@ -409,6 +430,18 @@ export async function PATCH(req: NextRequest) {
          WHERE id = ANY($2::int[])${orgId ? ` AND organization_id = $3` : ""} AND deleted_at IS NULL`,
         orgId ? [Boolean(body.isActive), ids, orgId] : [Boolean(body.isActive), ids]
       );
+
+      // Revoke sessions for every deactivated user so their cookies are
+      // refused immediately rather than after the 15s cache TTL.
+      if (!body.isActive) {
+        await query(
+          `UPDATE users SET sessions_revoked_at = $1
+           WHERE id = ANY($2::int[]) AND deleted_at IS NULL`,
+          [sessionRevocationNow(), ids]
+        );
+        for (const id of ids) invalidateRevocationCache(id);
+      }
+
       return NextResponse.json({
         success: true,
         message: `${ids.length} employee(s) ${body.isActive ? "activated" : "deactivated"}.`,
@@ -422,11 +455,22 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ success: false, message: "Employee not found." }, { status: 404 });
       }
 
-      await query(
-        `UPDATE users SET is_active = $1, deactivated_at = CASE WHEN $1 THEN NULL ELSE NOW() END
-         WHERE id = $2`,
-        [Boolean(body.isActive), body.id]
-      );
+      if (!body.isActive) {
+        // Deactivating: also revoke sessions so the cookie is immediately refused.
+        await query(
+          `UPDATE users SET is_active = false, deactivated_at = NOW(),
+                  sessions_revoked_at = $2
+           WHERE id = $1`,
+          [body.id, sessionRevocationNow()]
+        );
+        invalidateRevocationCache(body.id);
+      } else {
+        await query(
+          `UPDATE users SET is_active = true, deactivated_at = NULL
+           WHERE id = $1`,
+          [body.id]
+        );
+      }
       return NextResponse.json({
         success: true,
         message: body.isActive ? "Employee activated." : "Employee deactivated.",
@@ -499,6 +543,20 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ success: false, message: "Name is required." }, { status: 400 });
       }
 
+      // Email conflict check (exclude self, org-scoped, case-insensitive)
+      if (body.email?.trim() && orgId) {
+        const emailConflict = await query<any>(
+          `SELECT id FROM users
+           WHERE LOWER(email) = LOWER($1) AND id != $2 AND organization_id = $3
+                 AND deleted_at IS NULL
+           LIMIT 1`,
+          [body.email.trim(), body.id, orgId]
+        );
+        if (emailConflict.length > 0) {
+          return NextResponse.json({ success: false, message: "Email already in use by another employee." }, { status: 409 });
+        }
+      }
+
       // Reporting manager must belong to the same org
       if (body.reportingManagerId && orgId) {
         const mgr = await verifyOwnership(body.reportingManagerId, orgId);
@@ -507,11 +565,12 @@ export async function PATCH(req: NextRequest) {
         }
       }
 
-      const existingRows = await query<{ name: string }>(
-        `SELECT name FROM users WHERE id = $1 LIMIT 1`,
+      const existingRows = await query<{ name: string; role: string }>(
+        `SELECT name, role FROM users WHERE id = $1 LIMIT 1`,
         [body.id]
       );
       const oldName = existingRows[0]?.name ?? null;
+      const oldRole = existingRows[0]?.role ?? null;
 
       const sets = [
         "name = $1", "email = $2", "phone = $3", "role = $4",
@@ -528,6 +587,8 @@ export async function PATCH(req: NextRequest) {
       if (body.password) {
         sets.push(`password = $${idx++}`);
         params.push(hashPassword(body.password));
+        sets.push(`password_changed_at = $${idx++}`);
+        params.push(sessionRevocationNow());
       }
 
       params.push(body.id);
@@ -542,11 +603,31 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
+      // If the role changed, the cookie still carries the old role claim.
+      // Revoke so the user must re-authenticate and get a fresh cookie.
+      const normalize = (r: string) => (r ?? "").trim().toLowerCase().replace(/_/g, " ");
+      const roleChanged = body.role && oldRole && normalize(body.role) !== normalize(oldRole);
+      const passwordChanged = Boolean(body.password);
+
+      if (roleChanged) {
+        await query(
+          `UPDATE users SET sessions_revoked_at = $2 WHERE id = $1`,
+          [body.id, sessionRevocationNow()]
+        );
+      }
+      if (roleChanged || passwordChanged) {
+        invalidateRevocationCache(body.id);
+      }
+
       return NextResponse.json({ success: true, message: "Employee updated." });
     }
 
     return NextResponse.json({ success: false, message: "Invalid request." }, { status: 400 });
   } catch (err: any) {
+    if (err?.code === "23505") {
+      const msg = constraintToMessage(err);
+      return NextResponse.json({ success: false, message: msg }, { status: 409 });
+    }
     console.error("[PATCH /api/settings/employees]", err);
     return NextResponse.json({ success: false, message: err.message }, { status: 500 });
   }
@@ -557,7 +638,7 @@ export async function DELETE(req: NextRequest) {
   const gate = await requireRoles(["admin", "super_admin"]);
   if (!gate.ok) return gate.response;
 
-  const orgId = gate.session.org;
+  const orgId: string | null = gate.session.org ?? null;
 
   try {
     const body = await req.json();
@@ -571,9 +652,13 @@ export async function DELETE(req: NextRequest) {
     }
 
     await query(
-      `UPDATE users SET deleted_at = NOW(), is_active = false, deactivated_at = NOW() WHERE id = $1`,
-      [body.id]
+      `UPDATE users
+          SET deleted_at = NOW(), is_active = false, deactivated_at = NOW(),
+              sessions_revoked_at = $2
+        WHERE id = $1`,
+      [body.id, sessionRevocationNow()]
     );
+    invalidateRevocationCache(body.id);
 
     return NextResponse.json({ success: true, message: "Employee removed." });
   } catch (err: any) {
