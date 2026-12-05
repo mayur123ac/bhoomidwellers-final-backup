@@ -15,7 +15,45 @@ import AttendanceReportButton from "@/components/AttendanceReportButton";
 import { useShiftTiming } from "@/hooks/useShiftTiming";
 import { useRealtimeOrg } from "@/lib/supabase/useRealtimeOrg";
 import { computeSessionSeconds, formatDurationHM, formatDurationHMS } from "@/lib/attendance/sessionDuration";
+const IST = "Asia/Kolkata";
+const fmtTimeSec = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: IST });
+const fmtTime = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", timeZone: IST });
+const fmtDateGB = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: IST });
 
+/** Ticks once a second, but only while `enabled`. */
+function useNow(enabled: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [enabled]);
+  return now;
+}
+
+const LiveTimerText = React.memo(function LiveTimerText(
+  { start, end, isActive }: { start: string; end: string; isActive: boolean }
+) {
+  const now = useNow(!!isActive);
+  const sec = computeSessionSeconds(start, end, isActive, now);
+  return <>{sec == null ? "Frozen" : formatDurationHMS(sec)}</>;
+});
+
+const WorkingHoursText = React.memo(function WorkingHoursText({ s, dim }: { s: any; dim: React.ReactNode }) {
+  const marked = s.attendance_marked_at;
+  const live = !!marked && !s.attendance_completed && !!s.is_today && !(Number(s.total_periods) > 1);
+  const now = useNow(live);
+  if (!marked) return <>{dim}</>;
+  if (!live) {
+    const span = Number(s.attendance_span_seconds);
+    return <span>{formatDurationHM(span >= 0 ? span : 0)}</span>;
+  }
+  const ms = new Date(marked).getTime();
+  if (isNaN(ms)) return <>{dim}</>;
+  const sec = Math.floor((now - ms) / 1000);
+  return <span>{formatDurationHM(sec >= 0 ? sec : 0)}</span>;
+});
 export default function LiveActivityView({ theme, isDark }: { theme: any; isDark: boolean }) {
   const [sessions, setSessions] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -27,7 +65,7 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
   const [smartAlerts, setSmartAlerts] = useState<any[]>([]);
   const [viewMode, setViewMode] = useState<"live" | "analytics">("live");
   const [globalAnalytics, setGlobalAnalytics] = useState<any>(null);
-  const [now, setNow] = useState(Date.now());
+
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
   const [historyCache, setHistoryCache] = useState<Record<string, any[]>>({});
   const [periodCache, setPeriodCache] = useState<Record<string, any[]>>({});
@@ -58,6 +96,14 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
 
   const adjustBtnRef = useRef<HTMLButtonElement>(null);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  // Header drag-and-drop is only live while the Adjust popover is open.
+  useEffect(() => { setIsCustomizing(adjustOpen); }, [adjustOpen, setIsCustomizing]);
+
+  // The hook prepends a virtual Sr. No. column; this table doesn't use one.
+  const visibleCols = useMemo(
+    () => orderedVisibleCols.filter(c => c.key !== SR_NO_KEY),
+    [orderedVisibleCols],
+  );
   // NEW STATES
   const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [showHoursConfig, setShowHoursConfig] = useState(false);
@@ -100,10 +146,7 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
     }
   };
 
-  useEffect(() => {
-    const interval = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, []);
+
 
   const ordinal = (n: number): string => {
     const s = ["th", "st", "nd", "rd"];
@@ -112,17 +155,16 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
   };
 
   const getLiveTimer = (start: string, end: string, isActive: boolean) => {
-    const sec = computeSessionSeconds(start, end, isActive, now);
+    const sec = computeSessionSeconds(start, end, isActive, Date.now());
     if (sec == null) return "Frozen";
     return formatDurationHMS(sec);
   };
 
   const getWorkingHours = (start: string, end: string, isActive: boolean) => {
-    const sec = computeSessionSeconds(start, end, isActive, now);
+    const sec = computeSessionSeconds(start, end, isActive, Date.now());
     if (sec == null) return "-";
     return formatDurationHM(sec);
   };
-
   const formatPunctualityDiff = (diffMinutes: number): string => {
     const abs = Math.abs(diffMinutes);
     const h = Math.floor(abs / 60);
@@ -351,8 +393,8 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
 
   const liveGetDisplayValue = useCallback((s: any, colKey: string): string => {
     if (colKey === "status") return s.status === 'ACTIVE' ? "Active" : s.status === 'IDLE' ? "Idle" : "Offline";
-    if (colKey === "login_date") return s.session_start ? new Date(s.session_start).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : "";
-    if (colKey === "login_time") return s.session_start ? new Date(s.session_start).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : "";
+    if (colKey === "login_date") return s.session_start ? fmtDateGB.format(new Date(s.session_start)) : "";
+    if (colKey === "login_time") return s.session_start ? fmtTime.format(new Date(s.session_start)) : "";
     if (colKey === "active_lead_name") return s.active_lead_id ? (s.active_lead_name || 'Lead') : "";
     if (colKey === "mark_attendance_time") return s.attendance_marked_at ? new Date(s.attendance_marked_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : "";
     if (colKey === "mark_day_complete_time") return s.attendance_completed_at ? new Date(s.attendance_completed_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : "";
@@ -367,7 +409,7 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
       if (totalLoginMins > totalStartMins) return "Cutting Close";
       return "On Time";
     }
-    if (colKey === "logout_time") return s.session_end ? new Date(s.session_end).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : "";
+    if (colKey === "logout_time") return s.session_end ? fmtTime.format(new Date(s.session_end)) : "";
     if (colKey === "risk_level") return s.risk_level || "low";
     const v = s[colKey];
     return v == null ? "" : String(v);
@@ -571,6 +613,32 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="relative">
+                <button
+                  ref={adjustBtnRef}
+                  onClick={() => setAdjustOpen(o => !o)}
+                  className={`px-4 py-2 rounded-full text-[13px] font-semibold tracking-wide flex items-center gap-2 shadow-sm transition-colors ${adjustOpen
+                    ? isDark ? "bg-[#3A3A3C] border border-white/10 text-white" : "bg-gray-100 border border-black/10 text-black"
+                    : isDark ? "bg-[#2C2C2E] border border-white/5 text-white hover:bg-[#3A3A3C]" : "bg-white border border-black/5 text-black hover:bg-gray-50"
+                    }`}
+                  title="Adjust columns"
+                >
+                  <FaSlidersH className="text-[11px]" />
+                  <span>Adjust</span>
+                </button>
+                <AdjustColumnsPopover
+                  open={adjustOpen}
+                  onClose={() => setAdjustOpen(false)}
+                  anchorRef={adjustBtnRef}
+                  allOrderedCols={allOrderedCols}
+                  hiddenCols={hiddenCols}
+                  mandatoryKeys={mandatoryKeys}
+                  toggleColumnVisibility={toggleColumnVisibility}
+                  moveColumn={moveColumn}
+                  resetToDefaults={resetToDefaults}
+                  isDark={isDark}
+                />
+              </div>
               <div className="relative isolate w-full sm:w-auto">
                 <AttendanceReportButton theme={theme} isDark={isDark} />
               </div>
@@ -644,51 +712,68 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
             <div className={`flex-1 rounded-[24px] border flex flex-col overflow-hidden shadow-sm shadow-[0_2px_12px_rgba(0,0,0,0.03)] min-h-[350px] ${isDark ? "bg-[#1C1C1E] border-white/5" : "bg-white border-black/5"}`}>
               <div className={`overflow-auto flex-1 p-0 custom-scrollbar`}>
                 <table className="w-full text-left border-collapse text-[12px] whitespace-nowrap">
-                  <thead className={`sticky top-0 z-10 backdrop-blur-xl ${isDark ? "bg-[#1C1C1E]/80 border-b border-[#38383A]" : "bg-white/80 border-b border-[#E5E5EA]"}`}>
+                  <thead className={`sticky top-0 z-10 ${isDark ? "bg-[#1C1C1E] border-b border-[#38383A]" : "bg-white border-b border-[#E5E5EA]"}`}>
                     <tr className="text-[#8E8E93] uppercase tracking-wider font-medium text-[10px]">
-                      {LIVE_FILTER_COLS.map((col) => {
+                      {visibleCols.map((col) => {
+                        const dragProps = getThDragProps(col.key);
+                        const dragSpread = dragProps.draggable ? {
+                          draggable: dragProps.draggable,
+                          "data-colkey": dragProps["data-colkey"],
+                          onDragStart: dragProps.onDragStart,
+                          onDragOver: dragProps.onDragOver,
+                          onDrop: dragProps.onDrop,
+                          onDragEnd: dragProps.onDragEnd,
+                          onTouchStart: dragProps.onTouchStart,
+                          onTouchMove: dragProps.onTouchMove,
+                          onTouchEnd: dragProps.onTouchEnd,
+                        } : {};
+
+                        // Plain header: Working Hours, Live Timer, Attendance
+                        if (NON_FILTERABLE_KEYS.has(col.key)) {
+                          return (
+                            <th key={col.key} className={`px-4 py-3 ${dragProps.className}`} {...dragSpread}>
+                              {col.label}
+                            </th>
+                          );
+                        }
+
                         const isFiltered = !!liveColFilters[col.key];
                         return (
-                          <React.Fragment key={col.key}>
-                            <FilterableColumnHeader
-                              column={col}
-                              isFiltered={isFiltered}
-                              colSort={liveColSort}
-                              isOpen={liveOpenFilterCol === col.key}
-                              onToggle={() => setLiveOpenFilterCol(prev => prev === col.key ? null : col.key)}
-                              isDark={isDark}
-                              accent="#007AFF"
-                              className="px-4 py-3"
-                            >
-                              {liveOpenFilterCol === col.key && (
-                                <ColumnFilterDropdown
-                                  column={col}
-                                  data={liveColFilterData}
-                                  activeFilter={liveColFilters[col.key] ?? null}
-                                  activeSort={liveColSort?.key === col.key ? liveColSort : null}
-                                  onApply={(vals) => liveApplyFilter(col.key, vals)}
-                                  onSort={(dir) => liveApplySort(col.key, dir)}
-                                  onClose={() => setLiveOpenFilterCol(null)}
-                                  isDark={isDark}
-                                  accent="#007AFF"
-                                />
-                              )}
-                            </FilterableColumnHeader>
-                            {col.key === "mark_day_complete_time" && visibleColumns.todayWorkingHours && (
-                              <th className="px-4 py-3">Working Hours</th>
+                          <FilterableColumnHeader
+                            key={col.key}
+                            column={col}
+                            isFiltered={isFiltered}
+                            colSort={liveColSort}
+                            isOpen={liveOpenFilterCol === col.key}
+                            onToggle={() => setLiveOpenFilterCol(prev => prev === col.key ? null : col.key)}
+                            isDark={isDark}
+                            accent="#007AFF"
+                            className={`px-4 py-3 ${dragProps.className}`}
+                            {...dragSpread}
+                          >
+                            {liveOpenFilterCol === col.key && (
+                              <ColumnFilterDropdown
+                                column={col}
+                                data={liveColFilterData}
+                                activeFilter={liveColFilters[col.key] ?? null}
+                                activeSort={liveColSort?.key === col.key ? liveColSort : null}
+                                onApply={(vals) => liveApplyFilter(col.key, vals)}
+                                onSort={(dir) => liveApplySort(col.key, dir)}
+                                onClose={() => setLiveOpenFilterCol(null)}
+                                isDark={isDark}
+                                accent="#007AFF"
+                              />
                             )}
-                          </React.Fragment>
+                          </FilterableColumnHeader>
                         );
                       })}
-                      {visibleColumns.liveTimer && <th className="px-4 py-3">Live Timer</th>}
-                      <th className="px-4 py-3">Attendance</th>
                     </tr>
                   </thead>
 
                   <tbody>
                     {isFutureDate ? (
                       <tr>
-                        <td colSpan={14} className="py-16 text-center">
+                        <td colSpan={visibleCols.length} className="py-16 text-center">
                           <div className="flex flex-col items-center gap-2">
                             <span className="text-4xl opacity-50">📅</span>
                             <p className={`text-[14px] font-semibold tracking-tight ${isDark ? "text-white" : "text-black"}`}>No Data Available</p>
@@ -699,151 +784,147 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
                         </td>
                       </tr>
                     ) : isLoading ? (
-                      <tr><td colSpan={14} className={`py-12 text-center text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Loading telemetry...</td></tr>
+                      <tr><td colSpan={visibleCols.length} className={`py-12 text-center text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Loading telemetry...</td></tr>
                     ) : sessions.length === 0 ? (
-                      <tr><td colSpan={14} className={`py-12 text-center text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>No operational data.</td></tr>
+                      <tr><td colSpan={visibleCols.length} className={`py-12 text-center text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>No operational data.</td></tr>
                     ) : (
                       filteredSessions.map((s, i) => {
                         const isSelected = selectedUser?.user_id === s.user_id;
                         return (
-                          <React.Fragment key={i}>
+                          <React.Fragment key={s.user_id}>
                             <tr
                               className={`cursor-pointer transition-colors border-b ${isDark ? "border-[#38383A]" : "border-[#E5E5EA]"} ${isSelected ? (isDark ? "bg-[#2C2C2E]" : "bg-[#F2F2F7]") : "hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"}`}
                               onClick={(e) => handleRowClick(e, s)}
                             >
-                              <td className="px-4 py-3 relative">
-                                {s.status === 'ACTIVE' && <div className={`absolute left-0 top-1/2 -translate-y-1/2 h-2/3 w-[3px] rounded-r-full ${isDark ? "bg-[#32D74B]" : "bg-[#34C759]"}`} />}
-                                <span className={`font-semibold tracking-tight text-[12px] ${s.status === 'ACTIVE' ? (isDark ? "text-[#32D74B]" : "text-[#34C759]") : (s.status === 'IDLE' ? (isDark ? "text-[#FF9F0A]" : "text-[#FF9500]") : (isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"))}`}>
-                                  {s.status === 'ACTIVE' ? "Active" : s.status === 'IDLE' ? "Idle" : "Offline"}
-                                </span>
-                              </td>
-                              <td className={`px-4 py-3 font-semibold tracking-tight text-[13px] ${isDark ? "text-white" : "text-black"}`}>{s.name}</td>
 
-                              {visibleColumns.activeLead && (
-                                <td className={`px-4 py-3 font-medium text-[12px] ${isDark ? "text-[#BF5AF2]" : "text-[#AF52DE]"}`}>
-                                  {s.active_lead_id ? `${s.active_lead_name || 'Lead'} (${s.active_lead_id})` : '-'}
-                                </td>
-                              )}
-                              {visibleColumns.markAttendanceTime && (
-                                <td className={`px-4 py-3 font-medium text-[12px] tracking-tight ${isDark ? "text-[#EBEBF5]/80" : "text-[#333333]"}`}>
-                                  {s.attendance_marked_at
-                                    ? new Date(s.attendance_marked_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Kolkata' })
-                                    : <span className={isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}>—</span>}
-                                </td>
-                              )}
-                              {visibleColumns.markDayCompleteTime && (
-                                <td className={`px-4 py-3 font-medium text-[12px] tracking-tight ${isDark ? "text-[#EBEBF5]/80" : "text-[#333333]"}`}>
-                                  {s.attendance_completed_at
-                                    ? new Date(s.attendance_completed_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Kolkata' })
-                                    : s.attendance_marked_at && !s.attendance_completed
-                                      ? (Number(s.total_periods) > 1
-                                        ? <span className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>In Progress</span>
-                                        : <span className={isDark ? "text-[#32D74B]" : "text-[#34C759]"}>Active</span>)
-                                      : <span className={isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}>—</span>}
-                                </td>
-                              )}
-                              {visibleColumns.todayWorkingHours && (
-                                <td className={`px-4 py-3 font-mono font-medium tracking-tight text-[13px] ${isDark ? "text-[#BF5AF2]" : "text-[#AF52DE]"}`}>
-                                  {(() => {
-                                    // Working Hours: uses period-based attendance_span_seconds
-                                    // from the server (sum of completed periods + active period
-                                    // elapsed). For active single-period days on TODAY, a
-                                    // client-side live timer ticks from attendance_marked_at.
-                                    // For PAST dates, always use the server-computed value
-                                    // (capped at end-of-day IST) to avoid multi-day spans.
-                                    if (s.attendance_marked_at) {
-                                      if (s.attendance_completed || !s.is_today) {
-                                        // Day complete OR past date — frozen span from server
-                                        // (server caps unclosed records at end-of-day IST)
-                                        const span = Number(s.attendance_span_seconds);
-                                        return <span>{formatDurationHM(span >= 0 ? span : 0)}</span>;
-                                      }
-                                      // Active attendance on TODAY
-                                      if (Number(s.total_periods) > 1) {
-                                        // Multi-period: use server-computed total (refreshed via realtime)
-                                        const span = Number(s.attendance_span_seconds);
-                                        return <span>{formatDurationHM(span >= 0 ? span : 0)}</span>;
-                                      }
-                                      // Single period today: live timer from mark time
-                                      const markedMs = new Date(s.attendance_marked_at).getTime();
-                                      if (!isNaN(markedMs)) {
-                                        const sec = Math.floor((now - markedMs) / 1000);
-                                        return <span>{formatDurationHM(sec >= 0 ? sec : 0)}</span>;
-                                      }
-                                    }
-                                    return <span className={isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}>—</span>;
-                                  })()}
-                                </td>
-                              )}
-                              {visibleColumns.loginDate && (
-                                <td className={`px-4 py-3 font-medium text-[12px] tracking-tight ${isDark ? "text-[#EBEBF5]/80" : "text-[#333333]"}`}>
-                                  {s.session_start ? new Date(s.session_start).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '-'}
-                                </td>
-                              )}
-                              {visibleColumns.loginTime && (
-                                <td className={`px-4 py-3 font-medium text-[12px] tracking-tight ${isDark ? "text-[#EBEBF5]/80" : "text-[#333333]"}`}>
-                                  {s.session_start ? new Date(s.session_start).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '-'}
-                                </td>
-                              )}
-                              {visibleColumns.location && (
-                                <td className={`px-4 py-3 font-medium text-[12px] tracking-tight ${isDark ? "text-[#EBEBF5]/80" : "text-[#333333]"}`}>
-                                  {s.login_location_name
-                                    ? <span title={s.login_latitude != null ? `${Number(s.login_latitude).toFixed(6)}, ${Number(s.login_longitude).toFixed(6)}` : undefined}>{s.login_location_name}</span>
-                                    : s.login_latitude != null && s.login_longitude != null
-                                      ? <span className="font-mono">{`${Number(s.login_latitude).toFixed(4)}, ${Number(s.login_longitude).toFixed(4)}`}</span>
-                                      : <span className={isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}>—</span>}
-                                </td>
-                              )}
-                              {visibleColumns.device && (
-                                <td className={`px-4 py-3 font-medium text-[12px] tracking-tight ${isDark ? "text-[#EBEBF5]/80" : "text-[#333333]"}`}>
-                                  {s.login_device_name ? (
-                                    <div className="leading-snug">
-                                      <span>{s.login_device_name}</span>
-                                      {s.login_os && <><br /><span className={`text-[10px] ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{s.login_os}</span></>}
-                                    </div>
-                                  ) : <span className={isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}>—</span>}
-                                </td>
-                              )}
-                              {visibleColumns.punctuality && (
-                                <td className={`px-4 py-3`}>
-                                  {s.session_start ? getPunctualityBadge(s.session_start) : <span className={isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}>-</span>}
-                                </td>
-                              )}
-                              {visibleColumns.logoutTime && (
-                                <td className={`px-4 py-3 font-medium tracking-tight text-[12px] ${s.session_is_active ? (isDark ? "text-[#32D74B]" : "text-[#34C759]") : (isDark ? "text-[#EBEBF5]/80" : "text-[#333333]")}`}>
-                                  {s.session_start ? (s.session_is_active ? "Active Session" : (s.session_end ? new Date(s.session_end).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : "N/A")) : "-"}
-                                </td>
-                              )}
-                              {visibleColumns.risk && (
-                                <td className={`px-4 py-3`}>
-                                  {s.idle_duration_seconds > 1800
-                                    ? <span className={`px-2 py-1 rounded-[6px] text-[10px] font-bold tracking-wide ${isDark ? "bg-[#FF453A]/15 text-[#FF453A]" : "bg-[#FFECEB] text-[#FF3B30]"} whitespace-nowrap`}>⚠ Long Idle</span>
-                                    : <span className={isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}>-</span>}
-                                </td>
-                              )}
-                              {visibleColumns.liveTimer && (
-                                <td className={`px-4 py-3`}>
-                                  <button className="w-full text-left group" onClick={(e) => toggleAccordion(e, s)} disabled={!s.session_start}>
-                                    <div className={`flex items-center gap-2 font-mono text-[13px] tracking-tight ${s.session_start ? (isDark ? "text-[#0A84FF]" : "text-[#007AFF]") : (isDark ? "text-[#8E8E93]" : "text-[#8E8E93]")}`}>
-                                      {s.session_start ? (s.status === 'OFFLINE' ? "Frozen" : getLiveTimer(s.session_start, s.session_end, s.session_is_active)) : "-"}
-                                      {s.session_start && <MdChevronDown className={`text-[16px] transition-transform ${expandedRows[s.user_id] ? 'rotate-180' : 'opacity-0 group-hover:opacity-100'}`} />}
-                                    </div>
-                                  </button>
-                                </td>
-                              )}
 
-                              <td className={`px-4 py-3 text-[12px] font-semibold tracking-tight`}>
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  {s.attendance_status === 'Present' && <span className={isDark ? "text-[#32D74B]" : "text-[#34C759]"}>Present</span>}
-                                  {s.attendance_status === 'Absent' && <span className={isDark ? "text-[#FF453A]" : "text-[#FF3B30]"}>Absent</span>}
-                                  {s.attendance_status === 'Pending' && <span className={isDark ? "text-[#FF9F0A]" : "text-[#FF9500]"}>Pending</span>}
-                                  {s.attendance_status === 'Present' && Number(s.total_periods) > 1 && (
-                                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide whitespace-nowrap ${isDark ? "bg-[#0A84FF]/15 text-[#0A84FF]" : "bg-[#E5F1FF] text-[#007AFF]"}`}>
-                                      Remarked · {ordinal(Number(s.total_periods))} period
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
+                              {visibleCols.map((col) => {
+                                const txt = `px-4 py-3 font-medium text-[12px] tracking-tight ${isDark ? "text-[#EBEBF5]/80" : "text-[#333333]"}`;
+                                const dim = <span className="text-[#8E8E93]">—</span>;
+
+                                switch (col.key) {
+                                  case "status":
+                                    return (
+                                      <td key={col.key} className="px-4 py-3 relative">
+                                        {s.status === 'ACTIVE' && <div className={`absolute left-0 top-1/2 -translate-y-1/2 h-2/3 w-[3px] rounded-r-full ${isDark ? "bg-[#32D74B]" : "bg-[#34C759]"}`} />}
+                                        <span className={`font-semibold tracking-tight text-[12px] ${s.status === 'ACTIVE' ? (isDark ? "text-[#32D74B]" : "text-[#34C759]") : (s.status === 'IDLE' ? (isDark ? "text-[#FF9F0A]" : "text-[#FF9500]") : "text-[#8E8E93]")}`}>
+                                          {s.status === 'ACTIVE' ? "Active" : s.status === 'IDLE' ? "Idle" : "Offline"}
+                                        </span>
+                                      </td>
+                                    );
+                                  case "name":
+                                    return <td key={col.key} className={`px-4 py-3 font-semibold tracking-tight text-[13px] ${isDark ? "text-white" : "text-black"}`}>{s.name}</td>;
+                                  case "active_lead_name":
+                                    return (
+                                      <td key={col.key} className={`px-4 py-3 font-medium text-[12px] ${isDark ? "text-[#BF5AF2]" : "text-[#AF52DE]"}`}>
+                                        {s.active_lead_id ? `${s.active_lead_name || 'Lead'} (${s.active_lead_id})` : '-'}
+                                      </td>
+                                    );
+                                  case "mark_attendance_time":
+                                    return (
+                                      <td key={col.key} className={txt}>
+                                        {s.attendance_marked_at ? fmtTimeSec.format(new Date(s.attendance_marked_at)) : dim}
+                                      </td>
+                                    );
+                                  case "mark_day_complete_time":
+                                    return (
+                                      <td key={col.key} className={txt}>
+                                        {s.attendance_completed_at
+                                          ? fmtTimeSec.format(new Date(s.attendance_completed_at))
+                                          : s.attendance_marked_at && !s.attendance_completed
+                                            ? (Number(s.total_periods) > 1
+                                              ? <span className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>In Progress</span>
+                                              : <span className={isDark ? "text-[#32D74B]" : "text-[#34C759]"}>Active</span>)
+                                            : dim}
+                                      </td>
+                                    );
+                                    <WorkingHoursText s={s} dim={dim} />
+
+                                  case "login_date":
+                                    return (
+                                      <td key={col.key} className={txt}>
+                                        {s.session_start ? new Date(s.session_start).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '-'}
+                                      </td>
+                                    );
+                                  case "login_time":
+                                    return (
+                                      <td key={col.key} className={txt}>
+                                        {s.session_start ? new Date(s.session_start).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '-'}
+                                      </td>
+                                    );
+                                  case "login_location_name":
+                                    return (
+                                      <td key={col.key} className={txt}>
+                                        {s.login_location_name
+                                          ? <span title={s.login_latitude != null ? `${Number(s.login_latitude).toFixed(6)}, ${Number(s.login_longitude).toFixed(6)}` : undefined}>{s.login_location_name}</span>
+                                          : s.login_latitude != null && s.login_longitude != null
+                                            ? <span className="font-mono">{`${Number(s.login_latitude).toFixed(4)}, ${Number(s.login_longitude).toFixed(4)}`}</span>
+                                            : dim}
+                                      </td>
+                                    );
+                                  case "login_device_name":
+                                    return (
+                                      <td key={col.key} className={txt}>
+                                        {s.login_device_name ? (
+                                          <div className="leading-snug">
+                                            <span>{s.login_device_name}</span>
+                                            {s.login_os && <><br /><span className="text-[10px] text-[#8E8E93]">{s.login_os}</span></>}
+                                          </div>
+                                        ) : dim}
+                                      </td>
+                                    );
+                                  case "punctuality":
+                                    return (
+                                      <td key={col.key} className="px-4 py-3">
+                                        {s.session_start ? getPunctualityBadge(s.session_start) : <span className="text-[#8E8E93]">-</span>}
+                                      </td>
+                                    );
+                                  case "logout_time":
+                                    return (
+                                      <td key={col.key} className={`px-4 py-3 font-medium tracking-tight text-[12px] ${s.session_is_active ? (isDark ? "text-[#32D74B]" : "text-[#34C759]") : (isDark ? "text-[#EBEBF5]/80" : "text-[#333333]")}`}>
+                                        {s.session_start ? (s.session_is_active ? "Active Session" : (s.session_end ? new Date(s.session_end).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : "N/A")) : "-"}
+                                      </td>
+                                    );
+                                  case "risk_level":
+                                    return (
+                                      <td key={col.key} className="px-4 py-3">
+                                        {s.idle_duration_seconds > 1800
+                                          ? <span className={`px-2 py-1 rounded-[6px] text-[10px] font-bold tracking-wide ${isDark ? "bg-[#FF453A]/15 text-[#FF453A]" : "bg-[#FFECEB] text-[#FF3B30]"} whitespace-nowrap`}>⚠ Long Idle</span>
+                                          : <span className="text-[#8E8E93]">-</span>}
+                                      </td>
+                                    );
+                                  case "live_timer":
+                                    return (
+                                      <td key={col.key} className="px-4 py-3">
+                                        <button className="w-full text-left group" onClick={(e) => toggleAccordion(e, s)} disabled={!s.session_start}>
+                                          <div className={`flex items-center gap-2 font-mono text-[13px] tracking-tight ${s.session_start ? (isDark ? "text-[#0A84FF]" : "text-[#007AFF]") : "text-[#8E8E93]"}`}>
+                                            {s.session_start ? (s.status === 'OFFLINE' ? "Frozen" : <LiveTimerText start={s.session_start} end={s.session_end} isActive={s.session_is_active} />) : "-"}
+                                            {s.session_start && <MdChevronDown className={`text-[16px] transition-transform ${expandedRows[s.user_id] ? 'rotate-180' : 'opacity-0 group-hover:opacity-100'}`} />}
+                                          </div>
+                                        </button>
+                                      </td>
+                                    );
+                                  case "attendance_col":
+                                    return (
+                                      <td key={col.key} className="px-4 py-3 text-[12px] font-semibold tracking-tight">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          {s.attendance_status === 'Present' && <span className={isDark ? "text-[#32D74B]" : "text-[#34C759]"}>Present</span>}
+                                          {s.attendance_status === 'Absent' && <span className={isDark ? "text-[#FF453A]" : "text-[#FF3B30]"}>Absent</span>}
+                                          {s.attendance_status === 'Pending' && <span className={isDark ? "text-[#FF9F0A]" : "text-[#FF9500]"}>Pending</span>}
+                                          {s.attendance_status === 'Present' && Number(s.total_periods) > 1 && (
+                                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide whitespace-nowrap ${isDark ? "bg-[#0A84FF]/15 text-[#0A84FF]" : "bg-[#E5F1FF] text-[#007AFF]"}`}>
+                                              Remarked · {ordinal(Number(s.total_periods))} period
+                                            </span>
+                                          )}
+                                        </div>
+                                      </td>
+                                    );
+                                  default:
+                                    return <td key={col.key} className={txt}>{dim}</td>;
+                                }
+                              })}
+
+
                             </tr>
 
                             {/* Accordion History */}
@@ -854,12 +935,12 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
                                   animate={{ opacity: 1, height: "auto" }}
                                   exit={{ opacity: 0, height: 0 }}
                                 >
-                                  <td colSpan={14} className={`p-4 border-b ${isDark ? "border-[#38383A] bg-[#2C2C2E]/40" : "border-[#E5E5EA] bg-[#F2F2F7]/50"}`}>
+                                  <td colSpan={visibleCols.length} className={`p-4 border-b ${isDark ? "border-[#38383A] bg-[#2C2C2E]/40" : "border-[#E5E5EA] bg-[#F2F2F7]/50"}`}>
                                     {/* ── Attendance Periods ── */}
                                     {(() => {
                                       const periods = periodCache[`${s.user_id}_${selectedDate}`];
                                       if (!periods || periods.length <= 1) return null;
-                                      const fmtTime = (v: string | null) => {
+                                      const fmtPeriodTime = (v: string | null) => {
                                         if (!v) return "—";
                                         try { return new Date(v.endsWith("Z") ? v : v + "+05:30").toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }); }
                                         catch { return v; }
@@ -875,7 +956,7 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
                                               <div key={p.period_number} className="text-[12px] flex items-center gap-4 flex-wrap">
                                                 <span className={`font-semibold w-16 ${isDark ? "text-white" : "text-black"}`}>Period {p.period_number}</span>
                                                 <span className={isDark ? "text-[#EBEBF5]/80" : "text-[#333]"}>
-                                                  {fmtTime(p.started_at_ist)}–{p.is_completed ? fmtTime(p.completed_at_ist) : <span className={isDark ? "text-[#32D74B]" : "text-[#34C759]"}>In Progress</span>}
+                                                  {fmtPeriodTime(p.started_at_ist)}–{p.is_completed ? fmtPeriodTime(p.completed_at_ist) : <span className={isDark ? "text-[#32D74B]" : "text-[#34C759]"}>In Progress</span>}
                                                 </span>
                                                 <span className={`font-mono ${isDark ? "text-[#BF5AF2]" : "text-[#AF52DE]"}`}>
                                                   {formatDurationHM(Math.max(0, Number(p.effective_seconds) || 0))}
@@ -1135,6 +1216,7 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
     </div>
   );
 }
+
 
 const MdChevronDown = ({ className }: { className?: string }) => (
   <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">

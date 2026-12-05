@@ -101,34 +101,39 @@ export function useTablePreferences({
 
   // ── State ──────────────────────────────────────────────────────────
 
-  const [colOrder, setColOrder] = useState<string[]>(() => {
-    if (!persistKey) return defaultOrder;
-    const saved = readPrefs(persistKey);
-    if (!saved?.order?.length) return defaultOrder;
-    // Validate: keep only keys that still exist, append any new columns
-    const validSaved = saved.order.filter(k => columns.some(c => c.key === k));
-    const missing = defaultOrder.filter(k => !validSaved.includes(k));
-    return [...validSaved, ...missing];
-  });
-
-  const [hiddenCols, setHiddenCols] = useState<Set<string>>(() => {
-    if (!persistKey) return new Set();
-    const saved = readPrefs(persistKey);
-    if (!saved?.hidden?.length) return new Set();
-    // Don't hide mandatory columns even if saved that way
-    return new Set(saved.hidden.filter(k => !mandatoryKeys.has(k) && columns.some(c => c.key === k)));
-  });
+  // Start from defaults so server and first client render match; the saved
+  // layout is applied after mount (see the load effect below).
+  const [colOrder, setColOrder] = useState<string[]>(defaultOrder);
+  const [hiddenCols, setHiddenCols] = useState<Set<string>>(() => new Set());
+  const [hydrated, setHydrated] = useState(false);
 
   const [isCustomizing, setIsCustomizing] = useState(false);
   const [draggedCol, setDraggedCol] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
   // ── Persist on change ──────────────────────────────────────────────
-
+  // Load saved layout once, after mount.
   useEffect(() => {
-    if (!persistKey) return;
+    if (persistKey) {
+      const saved = readPrefs(persistKey);
+      if (saved?.order?.length) {
+        const validSaved = saved.order.filter(k => columns.some(c => c.key === k));
+        const missing = defaultOrder.filter(k => !validSaved.includes(k));
+        setColOrder([...validSaved, ...missing]);
+      }
+      if (saved?.hidden?.length) {
+        setHiddenCols(new Set(saved.hidden.filter(k => !mandatoryKeys.has(k) && columns.some(c => c.key === k))));
+      }
+    }
+    setHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [persistKey]);
+
+  // Persist only after the load above, so defaults never overwrite a saved layout.
+  useEffect(() => {
+    if (!persistKey || !hydrated) return;
     writePrefs(persistKey, { order: colOrder, hidden: Array.from(hiddenCols) });
-  }, [persistKey, colOrder, hiddenCols]);
+  }, [persistKey, hydrated, colOrder, hiddenCols]);
 
   // ── Derived: ordered + visible columns (Sr. No. prepended) ─────────
 
