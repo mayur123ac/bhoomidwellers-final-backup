@@ -10,9 +10,11 @@ import {
   FaPlus, FaTable, FaThLarge, FaTimes, FaSort, FaSortUp, FaSortDown,
   FaHistory, FaExternalLinkAlt, FaChevronDown, FaLayerGroup, FaPen,
   FaTrash, FaExclamationTriangle, FaBuilding, FaLock, FaTags, FaHandshake, FaChartBar, FaUsers,
-  FaArrowLeft, FaArrowRight, FaExpand, FaCompress,
+  FaArrowLeft, FaArrowRight, FaExpand, FaCompress, FaSlidersH, FaGripVertical,
 } from "react-icons/fa";
 import ColumnFilterDropdown, { useColumnFilters, FilterableColumnHeader, type FilterableColumn } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import { formatCurrencyDisplay } from "@/lib/currency";
 import AddUnitModal from "./AddUnitModal";
 import BulkGenerateUnitsModal from "./BulkGenerateUnitsModal";

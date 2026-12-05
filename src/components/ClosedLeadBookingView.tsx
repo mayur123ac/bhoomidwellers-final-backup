@@ -148,6 +148,7 @@ export default function ClosedLeadBookingView({
           <table className="w-full text-sm">
             <thead>
               <tr className={isDark ? "bg-[#1A1A28]" : "bg-[#F8FAFC]"}>
+                <th className={`text-center px-3 py-3 text-xs font-bold ${textMuted} w-12`}>Sr.</th>
                 <th className={`text-left px-4 py-3 text-xs font-bold ${textMuted}`}>Date</th>
                 <th className={`text-left px-4 py-3 text-xs font-bold ${textMuted}`}>Transaction Detail</th>
                 <th className={`text-right px-4 py-3 text-xs font-bold ${textMuted}`}>Amount (₹)</th>
@@ -156,6 +157,7 @@ export default function ClosedLeadBookingView({
             <tbody>
               {payments.map((row: any, i: number) => (
                 <tr key={i} className={`border-t ${isDark ? "border-[#2A2A35]" : "border-[#F1F5F9]"}`}>
+                  <td className={`text-center px-3 py-3 text-xs font-semibold ${textMuted}`}>{i + 1}</td>
                   <td className={`px-4 py-3 text-sm ${textMain}`}>{row.date}</td>
                   <td className={`px-4 py-3 text-sm ${textMain}`}>{row.transaction_type}</td>
                   <td className={`px-4 py-3 text-right text-sm font-bold ${textMain}`}>₹{parseAmount(row.amount).toLocaleString("en-IN")}</td>
@@ -163,7 +165,7 @@ export default function ClosedLeadBookingView({
               ))}
               {totalAmount > 0 && (
                 <tr className={`border-t ${isDark ? "border-[#9E217B]/30 bg-[#9E217B]/10" : "border-[#9E217B]/20 bg-[#9E217B]/5"}`}>
-                  <td colSpan={2} className={`px-4 py-4 text-sm font-black text-right ${accent}`}>Total Amount Received</td>
+                  <td colSpan={3} className={`px-4 py-4 text-sm font-black text-right ${accent}`}>Total Amount Received</td>
                   <td className={`px-4 py-4 text-base font-black text-right ${accent}`}>₹{totalAmount.toLocaleString("en-IN")}</td>
                 </tr>
               )}

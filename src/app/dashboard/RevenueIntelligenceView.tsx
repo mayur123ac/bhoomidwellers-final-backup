@@ -23,6 +23,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import ColumnFilterDropdown, { useColumnFilters, FilterableColumnHeader, type FilterableColumn } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
+import { FaSlidersH } from "react-icons/fa";
 import {
   ArrowDown,
   ArrowUp,
@@ -311,19 +314,18 @@ export default function RevenueIntelligenceView({ isDark, theme, user }: Props) 
   const mayRecord = canRecordMoney(user?.role) && !!user?.name;
 
   // ── Excel-style column filter/sort ──
-  const REVENUE_FILTER_COLS: FilterableColumn[] = useMemo(() => [
-    { key: "srNo", label: "#", type: "number" },
-    { key: "customerName", label: "Customer name" },
+  const REVENUE_FILTER_COLS: TableColumnDef[] = useMemo(() => [
+    { key: "customerName", label: "Customer name", type: "text", mandatory: true },
     { key: "agreementValue", label: "AV", type: "number" },
     { key: "ocrReceived", label: "OCR received", type: "number" },
     { key: "sanctionedAmount", label: "Sanctioned amt.", type: "number" },
     { key: "disbursement", label: "Disbursement", type: "number" },
     { key: "registrationAmount", label: "Registration amt.", type: "number" },
     { key: "balance", label: "Balance", type: "number" },
-    { key: "salesManager", label: "Sales manager" },
-    { key: "flatNo", label: "Flat no." },
-    { key: "bankerDetails", label: "Banker details" },
-    { key: "statusText", label: "Sanction / regi. status" },
+    { key: "salesManager", label: "Sales manager", type: "text" },
+    { key: "flatNo", label: "Flat no.", type: "text" },
+    { key: "bankerDetails", label: "Banker details", type: "text" },
+    { key: "statusText", label: "Sanction / regi. status", type: "text" },
     { key: "sanctionedDate", label: "Sanction date", type: "date" },
   ], []);
 
@@ -332,6 +334,16 @@ export default function RevenueIntelligenceView({ isDark, theme, user }: Props) 
     setOpenFilterCol: setRevOpenFilterCol, applyFilter: revApplyFilter,
     applySort: revApplySort, filterRows: revFilterRows, sortRows: revSortRows,
   } = useColumnFilters();
+
+  // ── column preferences (order, visibility, drag-and-drop, Sr. No.) ──
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "revenue_intel", columns: REVENUE_FILTER_COLS, pageOffset: (page - 1) * PAGE_SIZE });
+
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
 
   // Wrap column-filter apply so it also resets pagination (same as search/manager/status)
   const revApplyFilterAndReset = useCallback(
@@ -604,6 +616,33 @@ export default function RevenueIntelligenceView({ isDark, theme, user }: Props) 
               <ChevronDownIcon className={`absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`} />
             </div>
 
+            <button
+              ref={adjustBtnRef}
+              type="button"
+              onClick={() => setAdjustOpen(!adjustOpen)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-medium tracking-tight cursor-pointer transition-colors ${adjustOpen
+                ? isDark ? "bg-white/15 text-white" : "bg-black/10 text-black"
+                : isDark
+                  ? "bg-[#2C2C2E] text-white hover:bg-[#3A3A3C]"
+                  : "bg-[#E5E5EA] text-black hover:bg-[#D1D1D6]"
+              }`}
+              title="Adjust columns"
+            >
+              <FaSlidersH className="text-[10px]" />
+              <span className="hidden sm:inline">Adjust</span>
+            </button>
+            <AdjustColumnsPopover
+              open={adjustOpen}
+              onClose={() => setAdjustOpen(false)}
+              anchorRef={adjustBtnRef}
+              allOrderedCols={allOrderedCols}
+              hiddenCols={hiddenCols}
+              mandatoryKeys={mandatoryKeys}
+              toggleColumnVisibility={toggleColumnVisibility}
+              moveColumn={moveColumn}
+              resetToDefaults={resetToDefaults}
+              isDark={isDark}
+            />
             <button onClick={exportCsv} className={`p-1.5 rounded-full transition-colors flex items-center justify-center ${isDark ? "bg-[#2C2C2E] text-white hover:bg-[#3A3A3C]" : "bg-[#E5E5EA] text-black hover:bg-[#D1D1D6]"}`} title="Download CSV">
               <Download className="w-4 h-4" />
             </button>
@@ -663,9 +702,23 @@ export default function RevenueIntelligenceView({ isDark, theme, user }: Props) 
             <table className="w-full text-left whitespace-nowrap">
               <thead className={`sticky top-0 z-10 backdrop-blur-xl shadow-sm ${isDark ? "bg-[#1C1C1E]/80 border-b border-[#38383A]" : "bg-[#F9F9F9]/80 border-b border-[#E5E5EA]"}`}>
                 <tr>
-                  {REVENUE_FILTER_COLS.map((col) => {
+                  {orderedVisibleCols.map((tpCol) => {
+                    /* Sr. No. — plain header, no filter/sort/drag */
+                    if (tpCol.key === SR_NO_KEY) {
+                      return (
+                        <th
+                          key={tpCol.key}
+                          className={`px-4 py-3.5 text-[11px] font-semibold uppercase tracking-wider text-left ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}
+                        >
+                          {tpCol.label}
+                        </th>
+                      );
+                    }
+
+                    const col = tpCol as TableColumnDef;
                     const align = ["agreementValue", "ocrReceived", "sanctionedAmount", "disbursement", "registrationAmount", "balance"].includes(col.key) ? "text-right" : "text-left";
                     const isFiltered = !!revColFilters[col.key];
+                    const dragProps = getThDragProps(col.key);
                     return (
                       <FilterableColumnHeader
                         key={col.key}
@@ -676,7 +729,16 @@ export default function RevenueIntelligenceView({ isDark, theme, user }: Props) 
                         onToggle={() => setRevOpenFilterCol(prev => prev === col.key ? null : col.key)}
                         isDark={isDark}
                         accent={ACCENT}
-                        className={`px-4 py-3.5 text-[11px] font-semibold uppercase tracking-wider ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"} ${align}`}
+                        className={`px-4 py-3.5 text-[11px] font-semibold uppercase tracking-wider ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"} ${align} ${dragProps.className}`}
+                        draggable={dragProps.draggable}
+                        data-colkey={dragProps["data-colkey"]}
+                        onDragStart={dragProps.onDragStart}
+                        onDragOver={dragProps.onDragOver}
+                        onDrop={dragProps.onDrop}
+                        onDragEnd={dragProps.onDragEnd}
+                        onTouchStart={dragProps.onTouchStart}
+                        onTouchMove={dragProps.onTouchMove}
+                        onTouchEnd={dragProps.onTouchEnd}
                       >
                         {revOpenFilterCol === col.key && (
                           <ColumnFilterDropdown

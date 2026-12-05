@@ -62,6 +62,8 @@ import { useOverdueReminders } from "@/hooks/useOverdueReminders";
 import PermanentLeadDeleteDialog from "@/components/PermanentLeadDeleteDialog";
 import LogoutConfirmDialog from "@/components/LogoutConfirmDialog";
 import SharedColumnFilterDropdown, { useColumnFilters, type FilterableColumn } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import PushNotificationInit from "@/components/PushNotificationInit";
 import LoanDealForm from "@/components/LoanDealForm";
 import LoanDealView from "@/components/LoanDealView";
@@ -1470,19 +1472,8 @@ function SalesManagerView({
   const [dbColSort, setDbColSort] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
   // Which column's filter popover is currently open
   const [openDbFilterCol, setOpenDbFilterCol] = useState<string | null>(null);
-  const [hiddenDbCols, setHiddenDbCols] = useState<Set<string>>(
-    () => new Set(SM_DB_COLUMNS.filter(c => c.defaultHidden).map(c => c.key))
-  );
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(SM_DB_COLS_KEY);
-      if (saved) setHiddenDbCols(new Set(JSON.parse(saved)));
-    } catch { /* ignore */ }
-  }, []);
-  const persistDbCols = (next: Set<string>) => {
-    setHiddenDbCols(next);
-    try { localStorage.setItem(SM_DB_COLS_KEY, JSON.stringify([...next])); } catch { /* ignore */ }
-  };
+  // Column visibility is now managed by useTablePreferences (smHiddenCols)
+  const hiddenDbCols = smHiddenCols;
   const downloadCSV = (data: any[], filename: string) => {
     if (!data?.length) return;
     const headers = Object.keys(data[0]);
@@ -2299,89 +2290,23 @@ function SalesManagerView({
   // ── Shared input class for forms ──
   const formInput = `w-full rounded-lg px-4 py-2 text-sm outline-none transition-colors border ${t.inputInner} ${t.text} ${t.inputFocus}`;
   const formSelect = `w-full rounded-lg px-4 py-2 text-sm sm:py-2.5 outline-none cursor-pointer border ${t.inputInner} ${t.text} ${t.inputFocus}`;
-  /* ── Column Reordering State & Persistence ── */
-  const defaultColOrder = useMemo(() => SM_DB_COLUMNS.map((c) => c.key), []);
-  const [colOrder, setColOrder] = useState<string[]>(defaultColOrder);
-  const [isCustomizing, setIsCustomizing] = useState(false);
+  /* ── Column preferences (order, visibility, drag-and-drop) ── */
+  const smTableCols: TableColumnDef[] = useMemo(() =>
+    SM_DB_COLUMNS.map(c => ({ ...c, mandatory: c.locked })),
+    []
+  );
+  const {
+    orderedVisibleCols: smVisibleCols, allOrderedCols: smAllOrderedCols,
+    hiddenCols: smHiddenCols, mandatoryKeys: smMandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility: smToggleVis,
+    moveColumn: smMoveCol, resetToDefaults: smResetDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "sm_leads_db", columns: smTableCols });
+  const [smAdjustOpen, setSmAdjustOpen] = useState(false);
+  const smAdjustRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("sm_db_colOrder:v1");
-      if (saved) {
-        const parsed = JSON.parse(saved) as string[];
-        const validSaved = parsed.filter((k) => SM_DB_COLUMNS.some((c) => c.key === k));
-        const missing = defaultColOrder.filter((k) => !validSaved.includes(k));
-        setColOrder([...validSaved, ...missing]);
-      }
-    } catch { /* ignore */ }
-  }, [defaultColOrder]);
-
-  const persistColOrder = (next: string[]) => {
-    setColOrder(next);
-    try {
-      localStorage.setItem("sm_db_colOrder:v1", JSON.stringify(next));
-    } catch { /* ignore */ }
-  };
-
-  /* ── Drag & Drop Handlers ── */
-  const [draggedCol, setDraggedCol] = useState<string | null>(null);
-  const [dragOverCol, setDragOverCol] = useState<string | null>(null);
-
-  const handleDragStart = (e: React.DragEvent | React.TouchEvent, colKey: string) => setDraggedCol(colKey);
-  const handleDragOver = (e: React.DragEvent, colKey: string) => {
-    e.preventDefault();
-    if (colKey !== dragOverCol) setDragOverCol(colKey);
-  };
-  const handleDrop = (e: React.DragEvent, targetKey: string) => {
-    e.preventDefault();
-    if (draggedCol && draggedCol !== targetKey) {
-      const oldIdx = colOrder.indexOf(draggedCol);
-      const newIdx = colOrder.indexOf(targetKey);
-      const newOrder = [...colOrder];
-      newOrder.splice(oldIdx, 1);
-      newOrder.splice(newIdx, 0, draggedCol);
-      persistColOrder(newOrder);
-    }
-    setDraggedCol(null);
-    setDragOverCol(null);
-  };
-  const handleDragEnd = () => { setDraggedCol(null); setDragOverCol(null); };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isCustomizing || !draggedCol) return;
-    const touch = e.touches[0];
-    const target = document.elementFromPoint(touch.clientX, touch.clientY);
-    const targetTh = target?.closest("th[data-colkey]");
-    if (targetTh) {
-      const targetKey = targetTh.getAttribute("data-colkey");
-      if (targetKey && targetKey !== dragOverCol) setDragOverCol(targetKey);
-    }
-  };
-  const handleTouchEnd = () => {
-    if (!isCustomizing) return;
-    if (draggedCol && dragOverCol && draggedCol !== dragOverCol) {
-      const oldIdx = colOrder.indexOf(draggedCol);
-      const newIdx = colOrder.indexOf(dragOverCol);
-      const newOrder = [...colOrder];
-      newOrder.splice(oldIdx, 1);
-      newOrder.splice(newIdx, 0, draggedCol);
-      persistColOrder(newOrder);
-    }
-    setDraggedCol(null);
-    setDragOverCol(null);
-  };
-
-  /* Replace your existing visibleDbCols with these two: */
-  // ✅ KEEP THIS NEW DEFINITION
-  const orderedDbCols = useMemo(() => {
-    return colOrder
-      .map((key) => SM_DB_COLUMNS.find((c) => c.key === key))
-      .filter(Boolean) as typeof SM_DB_COLUMNS;
-  }, [colOrder]);
-
-  const visibleDbCols = useMemo(() => {
-    return orderedDbCols.filter((c) => c.locked || !hiddenDbCols.has(c.key));
-  }, [orderedDbCols, hiddenDbCols]);
+  // Backward-compatible alias used throughout the render block
+  const visibleDbCols = useMemo(() => smVisibleCols.filter(c => c.key !== SR_NO_KEY), [smVisibleCols]);
   return (
     <div className="flex-1 flex flex-col min-h-0 relative">
       {/* Toast */}
@@ -2501,41 +2426,30 @@ function SalesManagerView({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap sm:ml-auto">
-                  <ToolbarButton
-                    onClick={() => setIsCustomizing(!isCustomizing)}
-                    icon={<FaSlidersH className="text-[11px]" />}
-                    isDark={isDark}
-                    active={isCustomizing}
-                    title="Customize column layout"
+                  <button
+                    ref={smAdjustRef}
+                    onClick={() => setSmAdjustOpen(!smAdjustOpen)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${smAdjustOpen
+                      ? "bg-[#B01A79]/15 text-[#B01A79]"
+                      : isDark ? "bg-white/5 text-slate-400 hover:bg-white/10" : "bg-black/5 text-slate-500 hover:bg-black/10"
+                    }`}
+                    title="Adjust columns"
                   >
-                    <span className="hidden sm:inline">{isCustomizing ? "Done" : "Customize"}</span>
-                  </ToolbarButton>
-
-                  {isCustomizing && (
-                    <ToolbarButton
-                      onClick={() => {
-                        setColOrder(defaultColOrder);
-                        persistColOrder(defaultColOrder);
-                        setIsCustomizing(false);
-                      }}
-                      icon={<FaUndo className="text-[11px]" />}
-                      isDark={isDark}
-                      title="Reset layout to default"
-                    >
-                      <span className="hidden sm:inline">Reset</span>
-                    </ToolbarButton>
-                  )}
-
-                  <ColumnSelector
-                    columns={SM_DB_COLUMNS.map(c => ({ key: c.key, label: c.label, locked: c.locked }))}
-                    hidden={hiddenDbCols}
-                    onToggle={key => {
-                      const next = new Set(hiddenDbCols);
-                      next.has(key) ? next.delete(key) : next.add(key);
-                      persistDbCols(next);
-                    }}
-                    onReset={() => persistDbCols(new Set(SM_DB_COLUMNS.filter(c => c.defaultHidden).map(c => c.key)))}
+                    <FaSlidersH className="text-[10px]" />
+                    <span className="hidden sm:inline">Adjust</span>
+                  </button>
+                  <AdjustColumnsPopover
+                    open={smAdjustOpen}
+                    onClose={() => setSmAdjustOpen(false)}
+                    anchorRef={smAdjustRef}
+                    allOrderedCols={smAllOrderedCols}
+                    hiddenCols={smHiddenCols}
+                    mandatoryKeys={smMandatoryKeys}
+                    toggleColumnVisibility={smToggleVis}
+                    moveColumn={smMoveCol}
+                    resetToDefaults={smResetDefaults}
                     isDark={isDark}
+                    accent="#B01A79"
                   />
                   <ToolbarButton
                     onClick={() => downloadCSV(filteredDatabaseLeads.map((l: any) => ({
@@ -2617,38 +2531,30 @@ function SalesManagerView({
                 <table className="w-full text-left text-xs sm:text-sm whitespace-nowrap">
                   <thead className={isDark ? "bg-slate-900/50" : "bg-slate-50/50"}>
                     <tr>
+                      {/* Sr. No. header */}
+                      <th className={`px-3 sm:px-4 py-3 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider border-b whitespace-nowrap ${isDark ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-[#475569]'}`}>
+                        Sr. No.
+                      </th>
                       {visibleDbCols.map(col => {
                         const isFiltered = !!(dbColFilters[col.key]);
                         const isSorted = dbColSort?.key === col.key;
-
-                        const isBeingDragged = draggedCol === col.key;
-                        const isDropTarget = dragOverCol === col.key && draggedCol !== col.key;
-                        const draggedIdx = draggedCol ? colOrder.indexOf(draggedCol) : -1;
-                        const dropIdx = colOrder.indexOf(col.key);
-
-                        const dropIndicatorClass = isDropTarget
-                          ? draggedIdx < dropIdx
-                            ? "shadow-[-2px_0_0_#B01A79_inset] bg-[#B01A79]/10"
-                            : "shadow-[2px_0_0_#B01A79_inset] bg-[#B01A79]/10"
-                          : "";
+                        const dragProps = getThDragProps(col.key);
 
                         return (
                           <th
                             key={col.key}
-                            data-colkey={col.key}
-                            draggable={isCustomizing}
-                            onDragStart={isCustomizing ? (e) => handleDragStart(e, col.key) : undefined}
-                            onDragOver={isCustomizing ? (e) => handleDragOver(e, col.key) : undefined}
-                            onDrop={isCustomizing ? (e) => handleDrop(e, col.key) : undefined}
-                            onDragEnd={isCustomizing ? handleDragEnd : undefined}
-                            onTouchStart={isCustomizing ? (e) => handleDragStart(e, col.key) : undefined}
-                            onTouchMove={isCustomizing ? handleTouchMove : undefined}
-                            onTouchEnd={isCustomizing ? handleTouchEnd : undefined}
-                            className={`px-3 sm:px-4 py-3 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider border-b relative transition-all duration-150
+                            data-colkey={dragProps["data-colkey"]}
+                            draggable={dragProps.draggable}
+                            onDragStart={dragProps.onDragStart}
+                            onDragOver={dragProps.onDragOver}
+                            onDrop={dragProps.onDrop}
+                            onDragEnd={dragProps.onDragEnd}
+                            onTouchStart={dragProps.onTouchStart}
+                            onTouchMove={dragProps.onTouchMove}
+                            onTouchEnd={dragProps.onTouchEnd}
+                            className={`px-3 sm:px-4 py-3 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider border-b relative
                   ${isDark ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-[#475569]'}
-                  ${isCustomizing ? "cursor-grab active:cursor-grabbing touch-none select-none hover:bg-black/5 dark:hover:bg-white/5" : ""}
-                  ${isBeingDragged ? "opacity-30 bg-black/10 dark:bg-white/10" : ""}
-                  ${dropIndicatorClass}
+                  ${dragProps.className}
                 `}
                           >
                             <div className={`flex items-center gap-1.5 ${isCustomizing ? "pointer-events-none" : ""}`}>
@@ -2715,10 +2621,10 @@ function SalesManagerView({
                   </thead>
                   <tbody className={`divide-y ${isDark ? 'divide-slate-800/60' : 'divide-slate-100'}`}>
                     {isLoading
-                      ? <tr><td colSpan={visibleDbCols.length + (isAdmin ? 1 : 0)} className={`text-center py-8 text-sm font-medium ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>Loading...</td></tr>
+                      ? <tr><td colSpan={visibleDbCols.length + 1 + (isAdmin ? 1 : 0)} className={`text-center py-8 text-sm font-medium ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>Loading...</td></tr>
                       : filteredDatabaseLeads.length === 0
-                        ? <tr><td colSpan={visibleDbCols.length + (isAdmin ? 1 : 0)} className={`text-center py-8 text-sm font-medium ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>No leads found.</td></tr>
-                        : filteredDatabaseLeads.map((lead: any) => {
+                        ? <tr><td colSpan={visibleDbCols.length + 1 + (isAdmin ? 1 : 0)} className={`text-center py-8 text-sm font-medium ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>No leads found.</td></tr>
+                        : filteredDatabaseLeads.map((lead: any, rowIdx: number) => {
                           const isClosed = lead.status === "Closing" || lead.status === "Completed" || lead.status === "Closed" || lead.closingDate;
                           const isLost = !!lead.is_lost_lead;
                           const isNGD = lead.status === "NON GENUINE DEMAND (NGD)" || lead.leadStatus === "NON GENUINE DEMAND (NGD)" || lead.leadInterestStatus === "NON GENUINE DEMAND (NGD)";
@@ -2740,8 +2646,9 @@ function SalesManagerView({
                                 setSubView("detail");
                               }}>
 
+                              {/* Sr. No. */}
+                              <td className={`px-3 sm:px-4 py-3 text-[11px] sm:text-xs font-semibold ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{getSrNo(rowIdx)}</td>
                               {visibleDbCols.map((col) => {
-                                // Refactored switch block mapping your exact hardcoded columns to the dynamic visibleDbCols loop
                                 switch (col.key) {
                                   case 'lead_no':
                                   case 'sr_no': // fallback in case your key is sr_no

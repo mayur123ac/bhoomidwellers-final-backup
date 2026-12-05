@@ -10,16 +10,14 @@
    ══════════════════════════════════════════════════════════════════════════ */
 
 import React, { useEffect, useMemo, useState, useRef } from "react";
-import {
-  ColumnSelector,
-  SortIcon,
-} from "./Tableui";
 import SharedColumnFilterDropdown, {
   useColumnFilters,
   FilterableColumnHeader,
   type FilterableColumn,
 } from "@/components/ColumnFilterDropdown";
-import { FaFilter, FaSortAlphaDown, FaSortAlphaUp } from "react-icons/fa";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
+import { FaFilter, FaSlidersH, FaSortAlphaDown, FaSortAlphaUp, FaGripVertical } from "react-icons/fa";
 
 /* ───────── types ───────── */
 
@@ -99,27 +97,26 @@ export default function AdminLeadTable({
   toolbarExtra,
   filteredRef,
 }: AdminLeadTableProps) {
-  /* ── column visibility ── */
-  const [hiddenCols, setHiddenCols] = useState<Set<string>>(
-    () => new Set(columns.filter((c) => c.defaultHidden).map((c) => c.key))
+  /* ── column definitions for useTablePreferences ── */
+  const tableColumnDefs: TableColumnDef[] = useMemo(
+    () => columns.map(c => ({
+      key: c.key,
+      label: c.label,
+      type: "text" as const,
+      mandatory: !!c.locked,
+    })),
+    [columns],
   );
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) setHiddenCols(new Set(JSON.parse(saved)));
-    } catch { /* ignore */ }
-  }, [storageKey]);
+  /* ── column preferences (order, visibility, drag-and-drop) ── */
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "admin_leads", columns: tableColumnDefs });
 
-  const persistCols = (next: Set<string>) => {
-    setHiddenCols(next);
-    try { localStorage.setItem(storageKey, JSON.stringify([...next])); } catch { /* ignore */ }
-  };
-
-  const visibleColumns = useMemo(
-    () => columns.filter((c) => c.locked || !hiddenCols.has(c.key)),
-    [hiddenCols, columns]
-  );
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
 
   /* ── sorting ── */
   const [sortKey, setSortKey] = useState<string | null>("lead_no");
@@ -198,17 +195,31 @@ export default function AdminLeadTable({
     <div className="flex flex-col gap-2">
       {/* ── toolbar ── */}
       <div className="flex items-center gap-2 flex-wrap">
-        <ColumnSelector
-          columns={columns.map((c) => ({ key: c.key, label: c.label, locked: c.locked }))}
-          hidden={hiddenCols}
-          onToggle={(key) => {
-            const next = new Set(hiddenCols);
-            next.has(key) ? next.delete(key) : next.add(key);
-            persistCols(next);
-          }}
-          onReset={() =>
-            persistCols(new Set(columns.filter((c) => c.defaultHidden).map((c) => c.key)))
-          }
+        <button
+          ref={adjustBtnRef}
+          type="button"
+          onClick={() => setAdjustOpen(!adjustOpen)}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${adjustOpen
+            ? isDark ? "bg-white/15 text-white" : "bg-black/10 text-black"
+            : isDark
+              ? "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+              : "bg-black/5 text-slate-500 hover:bg-black/10 hover:text-black"
+          }`}
+          title="Adjust columns"
+        >
+          <FaSlidersH className="text-[10px]" />
+          <span className="hidden sm:inline">Adjust</span>
+        </button>
+        <AdjustColumnsPopover
+          open={adjustOpen}
+          onClose={() => setAdjustOpen(false)}
+          anchorRef={adjustBtnRef}
+          allOrderedCols={allOrderedCols}
+          hiddenCols={hiddenCols}
+          mandatoryKeys={mandatoryKeys}
+          toggleColumnVisibility={toggleColumnVisibility}
+          moveColumn={moveColumn}
+          resetToDefaults={resetToDefaults}
           isDark={isDark}
         />
         {toolbarExtra}
@@ -246,10 +257,32 @@ export default function AdminLeadTable({
                   ${theme.tableHead} ${theme.textHeader}
                 `}
               >
-                {visibleColumns.map((col) => {
+                {orderedVisibleCols.map((tpCol) => {
+                  /* Sr. No. — plain header, no filter/sort/drag */
+                  if (tpCol.key === SR_NO_KEY) {
+                    return (
+                      <th
+                        key={tpCol.key}
+                        className={`
+                          px-3 py-2.5 sm:px-4 sm:py-3 whitespace-nowrap
+                          border-b border-b-[1px]
+                          ${isDark ? "border-white/[0.07]" : "border-gray-200/80"}
+                          text-left
+                        `}
+                      >
+                        {tpCol.label}
+                      </th>
+                    );
+                  }
+
+                  /* Resolve the ALTColumn definition from the original columns prop */
+                  const col = columns.find(c => c.key === tpCol.key);
+                  if (!col) return null;
+
                   const filterCol = filterableCols.find(fc => fc.key === col.key)!;
                   const isFiltered = colFilters[col.key] != null;
                   const isSorted = colSort?.key === col.key;
+                  const dragProps = getThDragProps(col.key);
 
                   return (
                     <th
@@ -260,13 +293,24 @@ export default function AdminLeadTable({
                         ${col.minWidth || ""}
                         ${isDark ? "border-white/[0.07]" : "border-gray-200/80"}
                         ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"}
+                        ${dragProps.className}
                       `}
                       style={{ position: "relative" }}
+                      draggable={dragProps.draggable}
+                      data-colkey={dragProps["data-colkey"]}
+                      onDragStart={dragProps.onDragStart}
+                      onDragOver={dragProps.onDragOver}
+                      onDrop={dragProps.onDrop}
+                      onDragEnd={dragProps.onDragEnd}
+                      onTouchStart={dragProps.onTouchStart}
+                      onTouchMove={dragProps.onTouchMove}
+                      onTouchEnd={dragProps.onTouchEnd}
                     >
                       <button
                         type="button"
                         onClick={e => {
                           e.stopPropagation();
+                          if (isCustomizing) return;
                           setOpenFilterCol(prev => prev === col.key ? null : col.key);
                         }}
                         className={`group flex items-center gap-1.5 whitespace-nowrap transition-colors ${isFiltered || isSorted
@@ -282,7 +326,12 @@ export default function AdminLeadTable({
                           }`}
                         title={`Filter / Sort by ${col.label}`}
                       >
-                        {col.label}
+                        {isCustomizing ? (
+                          <span className="flex items-center gap-1.5 pointer-events-none whitespace-nowrap">
+                            <FaGripVertical className="opacity-50 shrink-0" />
+                            <span>{col.label}</span>
+                          </span>
+                        ) : col.label}
                         <span
                           className={`inline-flex items-center justify-center w-4 h-4 rounded transition-colors ${isFiltered || isSorted
                             ? "bg-[#007AFF]/10"
@@ -306,7 +355,7 @@ export default function AdminLeadTable({
                         )}
                       </button>
 
-                      {openFilterCol === col.key && (
+                      {openFilterCol === col.key && !isCustomizing && (
                         <SharedColumnFilterDropdown
                           column={filterCol}
                           data={sorted.map(l => ({ [col.key]: getDisplayValue(l, col.key) }))}
@@ -329,7 +378,7 @@ export default function AdminLeadTable({
               {isLoading ? (
                 Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i}>
-                    {visibleColumns.map((col) => (
+                    {orderedVisibleCols.map((col) => (
                       <td
                         key={col.key}
                         className={`
@@ -339,7 +388,7 @@ export default function AdminLeadTable({
                       >
                         <div
                           className={`h-3 rounded-full ${isDark ? "bg-white/[0.06]" : "bg-gray-200/80"} animate-pulse`}
-                          style={{ width: "60%" }}
+                          style={{ width: col.key === SR_NO_KEY ? "30%" : "60%" }}
                         />
                       </td>
                     ))}
@@ -348,7 +397,7 @@ export default function AdminLeadTable({
               ) : colFiltered.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={visibleColumns.length}
+                    colSpan={orderedVisibleCols.length}
                     className={`text-center py-10 sm:py-14 text-xs sm:text-sm ${theme.textMuted}`}
                   >
                     No leads found.
@@ -397,18 +446,36 @@ export default function AdminLeadTable({
                       isDark={isDark}
                       onRowClick={onRowClick}
                     >
-                      {visibleColumns.map((col) => (
-                        <td
-                          key={col.key}
-                          className={`
-                            px-3 py-2.5 sm:px-4 sm:py-3 whitespace-nowrap border-b
-                            ${isDark ? "border-white/[0.04]" : "border-gray-100/80"}
-                            ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"}
-                          `}
-                        >
-                          {col.render(lead, ctx)}
-                        </td>
-                      ))}
+                      {orderedVisibleCols.map((tpCol) => {
+                        if (tpCol.key === SR_NO_KEY) {
+                          return (
+                            <td
+                              key={tpCol.key}
+                              className={`
+                                px-3 py-2.5 sm:px-4 sm:py-3 whitespace-nowrap border-b
+                                text-[11px] font-semibold
+                                ${isDark ? "border-white/[0.04] text-slate-400" : "border-gray-100/80 text-slate-500"}
+                              `}
+                            >
+                              {getSrNo(idx)}
+                            </td>
+                          );
+                        }
+                        const col = columns.find(c => c.key === tpCol.key);
+                        if (!col) return null;
+                        return (
+                          <td
+                            key={col.key}
+                            className={`
+                              px-3 py-2.5 sm:px-4 sm:py-3 whitespace-nowrap border-b
+                              ${isDark ? "border-white/[0.04]" : "border-gray-100/80"}
+                              ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"}
+                            `}
+                          >
+                            {col.render(lead, ctx)}
+                          </td>
+                        );
+                      })}
                     </RevisitAwareRow>
                   );
                 })

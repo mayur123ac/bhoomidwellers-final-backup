@@ -5,10 +5,12 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   FaCircle, FaUsers, FaWalking, FaExclamationTriangle, FaTimes, FaChartLine,
   FaShieldAlt, FaBriefcase, FaChartPie, FaInfoCircle, FaHistory, FaClock,
-  FaCog, FaSave, FaCalendarAlt
+  FaCog, FaSave, FaCalendarAlt, FaSlidersH, FaGripVertical
 } from "react-icons/fa";
 import { MdChevronLeft, MdChevronRight } from "react-icons/md";
 import ColumnFilterDropdown, { useColumnFilters, FilterableColumnHeader, type FilterableColumn } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import AttendanceReportButton from "@/components/AttendanceReportButton";
 import { useShiftTiming } from "@/hooks/useShiftTiming";
 import { useRealtimeOrg } from "@/lib/supabase/useRealtimeOrg";
@@ -29,21 +31,33 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
   const [historyCache, setHistoryCache] = useState<Record<string, any[]>>({});
   const [periodCache, setPeriodCache] = useState<Record<string, any[]>>({});
-  const [visibleColumns, setVisibleColumns] = useState({
-    activeLead: true,
-    markAttendanceTime: true,
-    markDayCompleteTime: true,
-    loginDate: true,
-    loginTime: true,
-    location: true,
-    device: true,
-    punctuality: true,
-    logoutTime: true,
-    liveTimer: true,
-    workingHours: true,
-    todayWorkingHours: true,
-    risk: true,
-  });
+  // ── Column definitions for useTablePreferences ──
+  const LIVE_COL_DEFS: TableColumnDef[] = useMemo(() => [
+    { key: "status", label: "Status", type: "text", mandatory: true },
+    { key: "name", label: "Employee", type: "text", mandatory: true },
+    { key: "active_lead_name", label: "Active Lead", type: "text" },
+    { key: "mark_attendance_time", label: "Mark Attendance Time", type: "text" },
+    { key: "mark_day_complete_time", label: "Mark Day Complete Time", type: "text" },
+    { key: "today_working_hours", label: "Working Hours", type: "text" },
+    { key: "login_date", label: "Login Date", type: "date" },
+    { key: "login_time", label: "Login Time", type: "text" },
+    { key: "login_location_name", label: "Location", type: "text" },
+    { key: "login_device_name", label: "Device", type: "text" },
+    { key: "punctuality", label: "Punctuality", type: "text" },
+    { key: "logout_time", label: "Logout Time", type: "text" },
+    { key: "risk_level", label: "Risk", type: "text" },
+    { key: "live_timer", label: "Live Timer", type: "text" },
+    { key: "attendance_col", label: "Attendance", type: "text", mandatory: true },
+  ], []);
+
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "live_activity", columns: LIVE_COL_DEFS });
+
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
+  const [adjustOpen, setAdjustOpen] = useState(false);
   // NEW STATES
   const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [showHoursConfig, setShowHoursConfig] = useState(false);
@@ -319,21 +333,15 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
   const activeCount = sessions.filter(s => s.status === 'ACTIVE').length;
   const idleCount = sessions.filter(s => s.status === 'IDLE').length;
 
+  // Keys that are non-filterable (rendered as plain <th> or special cells)
+  const NON_FILTERABLE_KEYS = useMemo(() => new Set([SR_NO_KEY, "today_working_hours", "live_timer", "attendance_col"]), []);
+
   // ── Excel-style column filter/sort ──
-  const LIVE_FILTER_COLS: FilterableColumn[] = useMemo(() => [
-    { key: "status", label: "Status" },
-    { key: "name", label: "Employee" },
-    ...(visibleColumns.activeLead ? [{ key: "active_lead_name", label: "Active Lead" }] : []),
-    ...(visibleColumns.markAttendanceTime ? [{ key: "mark_attendance_time", label: "Mark Attendance Time" }] : []),
-    ...(visibleColumns.markDayCompleteTime ? [{ key: "mark_day_complete_time", label: "Mark Day Complete Time" }] : []),
-    ...(visibleColumns.loginDate ? [{ key: "login_date", label: "Login Date", type: "date" as const }] : []),
-    ...(visibleColumns.loginTime ? [{ key: "login_time", label: "Login Time" }] : []),
-    ...(visibleColumns.location ? [{ key: "login_location_name", label: "Location" }] : []),
-    ...(visibleColumns.device ? [{ key: "login_device_name", label: "Device" }] : []),
-    ...(visibleColumns.punctuality ? [{ key: "punctuality", label: "Punctuality" }] : []),
-    ...(visibleColumns.logoutTime ? [{ key: "logout_time", label: "Logout Time" }] : []),
-    ...(visibleColumns.risk ? [{ key: "risk_level", label: "Risk" }] : []),
-  ], [visibleColumns]);
+  const LIVE_FILTER_COLS: FilterableColumn[] = useMemo(() =>
+    orderedVisibleCols
+      .filter(c => !NON_FILTERABLE_KEYS.has(c.key))
+      .map(c => ({ key: c.key, label: c.label as string, ...(c.type === "date" ? { type: "date" as const } : {}) })),
+    [orderedVisibleCols, NON_FILTERABLE_KEYS]);
 
   const {
     colFilters: liveColFilters, colSort: liveColSort, openFilterCol: liveOpenFilterCol,

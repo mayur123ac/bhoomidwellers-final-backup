@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FaSearch, FaTimes, FaUniversity, FaEllipsisV, FaTrash } from "react-icons/fa";
+import { FaSearch, FaTimes, FaUniversity, FaEllipsisV, FaTrash, FaSlidersH } from "react-icons/fa";
 import { normalizeRole } from "@/lib/cpRbac";
 import ColumnFilterDropdown, { useColumnFilters, FilterableColumnHeader, type FilterableColumn } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 
 interface Props {
   user: { name: string; role: string; _id?: string };
@@ -33,21 +35,8 @@ const fmtDate = (raw: any) => {
 
 const dash = (t: any) => <span className={t.textFaint}>&mdash;</span>;
 
-const BASE_COLUMNS = [
-  "Sr. No.",
-  "Banker Name",
-  "Contact Number",
-  "Bank Name",
-  "Branch Name",
-  "Designation",
-  "Reporting Manager",
-  "Sales Manager",
-  "Primary Contact",
-  "Date",
-];
-
-const FILTERABLE_COLS: FilterableColumn[] = [
-  { key: "banker_name", label: "Banker Name" },
+const COLUMN_DEFS: TableColumnDef[] = [
+  { key: "banker_name", label: "Banker Name", mandatory: true },
   { key: "contact_number", label: "Contact Number" },
   { key: "bank_name", label: "Bank Name" },
   { key: "branch_name", label: "Branch Name" },
@@ -74,16 +63,29 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const columns = useMemo(
-    () => (isAdmin ? [...BASE_COLUMNS, "Action"] : BASE_COLUMNS),
-    [isAdmin]
-  );
-
   // ── Column filter/sort ──
   const {
     colFilters, colSort, openFilterCol, setOpenFilterCol,
     applyFilter, applySort, clearAllFilters, filterRows, sortRows,
   } = useColumnFilters();
+
+  /* ── Column preferences (order, visibility, drag-and-drop) ── */
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "banker_visits", columns: COLUMN_DEFS });
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
+  // Header drag-and-drop is only live while the Adjust popover is open.
+  useEffect(() => { setIsCustomizing(adjustOpen); }, [adjustOpen, setIsCustomizing]);
+
+  /** Total column count including the trailing Action column for admins. */
+  const totalColSpan = useMemo(() => {
+    let n = orderedVisibleCols.length;
+    if (isAdmin) n += 1; // action column
+    return n;
+  }, [orderedVisibleCols.length, isAdmin]);
 
   const getDisplayValue = useCallback((row: BankerVisitRow, colKey: string): string => {
     if (colKey === "created_at") return fmtDate(row.created_at) || "";
@@ -178,7 +180,7 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
 
   /** Flat display-value map for the dropdown to extract unique values from */
   const colFilterData = useMemo(
-    () => rows.map(r => Object.fromEntries(FILTERABLE_COLS.map(c => [c.key, getDisplayValue(r, c.key)]))),
+    () => rows.map(r => Object.fromEntries(COLUMN_DEFS.map(c => [c.key, getDisplayValue(r, c.key)]))),
     [rows, getDisplayValue],
   );
 
@@ -227,6 +229,32 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
               className={`${inputCls} pl-8 w-full sm:w-56 text-[10px] sm:text-xs py-1.5 sm:py-2`}
             />
           </div>
+          <button
+            ref={adjustBtnRef}
+            onClick={() => setAdjustOpen(!adjustOpen)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${adjustOpen
+              ? isDark ? "bg-white/15 text-white" : "bg-black/10 text-black"
+              : isDark
+                ? "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                : "bg-black/5 text-slate-500 hover:bg-black/10 hover:text-black"
+              }`}
+            title="Adjust columns"
+          >
+            <FaSlidersH className="text-[10px]" />
+            <span className="hidden sm:inline">Adjust</span>
+          </button>
+          <AdjustColumnsPopover
+            open={adjustOpen}
+            onClose={() => setAdjustOpen(false)}
+            anchorRef={adjustBtnRef}
+            allOrderedCols={allOrderedCols}
+            hiddenCols={hiddenCols}
+            mandatoryKeys={mandatoryKeys}
+            toggleColumnVisibility={toggleColumnVisibility}
+            moveColumn={moveColumn}
+            resetToDefaults={resetToDefaults}
+            isDark={isDark}
+          />
         </div>
       </div>
 
@@ -250,20 +278,32 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
             <tr
               className={`text-[10px] uppercase tracking-wider border-b border-gray-400 ${t.textMuted}`}
             >
-              {/* Sr. No. — static */}
-              <th className="px-3 py-3 whitespace-nowrap font-semibold">Sr. No.</th>
-              {FILTERABLE_COLS.map((col) => {
-                const isFiltered = !!colFilters[col.key];
+              {orderedVisibleCols.map((col) => {
+                if (col.key === SR_NO_KEY) {
+                  return <th key={col.key} className="px-3 py-3 whitespace-nowrap font-semibold">Sr. No.</th>;
+                }
+                const dragProps = getThDragProps(col.key);
                 return (
                   <FilterableColumnHeader
                     key={col.key}
                     column={col}
-                    isFiltered={isFiltered}
+                    isFiltered={!!colFilters[col.key]}
                     colSort={colSort}
                     isOpen={openFilterCol === col.key}
                     onToggle={() => setOpenFilterCol(prev => prev === col.key ? null : col.key)}
                     isDark={isDark}
-                    className="px-3 py-3 whitespace-nowrap font-semibold"
+                    className={`px-3 py-3 whitespace-nowrap font-semibold ${dragProps.className}`}
+                    {...(dragProps.draggable ? {
+                      draggable: dragProps.draggable,
+                      "data-colkey": dragProps["data-colkey"],
+                      onDragStart: dragProps.onDragStart,
+                      onDragOver: dragProps.onDragOver,
+                      onDrop: dragProps.onDrop,
+                      onDragEnd: dragProps.onDragEnd,
+                      onTouchStart: dragProps.onTouchStart,
+                      onTouchMove: dragProps.onTouchMove,
+                      onTouchEnd: dragProps.onTouchEnd,
+                    } : {})}
                   >
                     {openFilterCol === col.key && (
                       <ColumnFilterDropdown
@@ -295,7 +335,7 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
                         : "border-b border-black/5"
                     }
                   >
-                    {columns.map((_, ci) => (
+                    {Array.from({ length: totalColSpan }).map((_, ci) => (
                       <td key={ci} className="px-3 py-3">
                         <div
                           className={`h-3 rounded-full animate-pulse ${isDark ? "bg-white/10" : "bg-black/10"
@@ -312,7 +352,7 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
             {!loading && rows.length === 0 && error && (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={totalColSpan}
                   className="px-4 py-16 text-center"
                 >
                   <FaTimes className="mx-auto mb-3 text-2xl text-red-500" />
@@ -337,7 +377,7 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
               visible.length === 0 && (
                 <tr>
                   <td
-                    colSpan={columns.length}
+                    colSpan={totalColSpan}
                     className="px-4 py-16 text-center"
                   >
                     <FaUniversity
@@ -368,38 +408,6 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
                     : "border-b border-black/5 hover:bg-black/5"
                     }`}
                 >
-                  <td
-                    className={`px-3 py-3 whitespace-nowrap ${t.textMuted}`}
-                  >
-                    {i + 1}
-                  </td>
-                  <td
-                    className={`px-3 py-3 font-medium whitespace-nowrap ${t.text}`}
-                  >
-                    {r.banker_name}
-                  </td>
-                  <td className={cell}>{r.contact_number || dash(t)}</td>
-                  <td className={cell}>{r.bank_name || dash(t)}</td>
-                  <td className={cell}>{r.branch_name || dash(t)}</td>
-                  <td className={cell}>{r.designation || dash(t)}</td>
-                  <td className={cell}>
-                    {r.reporting_manager || dash(t)}
-                  </td>
-                  <td className="px-3 py-3 whitespace-nowrap">
-                    {r.sales_manager_name ? (
-                      <span className={`font-medium ${t.text}`}>
-                        {r.sales_manager_name}
-                      </span>
-                    ) : (
-                      <span className={`text-[10px] ${t.textFaint}`}>
-                        Not Assigned
-                      </span>
-                    )}
-                  </td>
-                  <td className={cell}>
-                    {r.attended_by_name || dash(t)}
-                  </td>
-                  <td className={cell}>{fmtDate(r.created_at) || dash(t)}</td>
                   {isAdmin && (
                     <td className="px-2 py-3 whitespace-nowrap">
                       <div className="relative inline-block">
@@ -434,6 +442,34 @@ function BankerVisitsTable({ user, isDark, t, title, subtitle }: Props) {
                       </div>
                     </td>
                   )}
+                  {orderedVisibleCols.map((col) => {
+                    switch (col.key) {
+                      case SR_NO_KEY:
+                        return <td key={col.key} className={cell}>{getSrNo(i)}</td>;
+                      case "banker_name":
+                        return (
+                          <td key={col.key} className={`px-3 py-3 font-medium whitespace-nowrap ${t.text}`}>
+                            {r.banker_name || dash(t)}
+                          </td>
+                        );
+                      case "sales_manager_name":
+                        return (
+                          <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                            {r.sales_manager_name ? (
+                              <span className={`font-medium ${t.text}`}>{r.sales_manager_name}</span>
+                            ) : (
+                              <span className={`text-[10px] ${t.textFaint}`}>Not Assigned</span>
+                            )}
+                          </td>
+                        );
+                      case "created_at":
+                        return <td key={col.key} className={cell}>{fmtDate(r.created_at) || dash(t)}</td>;
+                      default:
+                        // contact_number, bank_name, branch_name, designation,
+                        // reporting_manager, attended_by_name
+                        return <td key={col.key} className={cell}>{r[col.key] || dash(t)}</td>;
+                    }
+                  })}
                 </tr>
               ))}
           </tbody>

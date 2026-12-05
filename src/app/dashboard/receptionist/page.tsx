@@ -21,6 +21,8 @@ import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
 import { useOrgName } from "@/lib/hooks/useOrgName";
 import { useDetailReturnView } from "@/lib/hooks/useDetailReturnView";
 import { motion, AnimatePresence } from "framer-motion";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import {
   FaThLarge, FaCog, FaBell, FaTimes, FaClipboardList,
   FaChevronLeft, FaRobot, FaPaperPlane, FaCalendarAlt, FaEye, FaEyeSlash,
@@ -3340,11 +3342,10 @@ export default function ReceptionistDashboard() {
                       <button
                         disabled={currentPage <= 1 || isFetchingEnquiries}
                         onClick={() => goToPage(currentPage - 1)}
-                        className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${
-                          currentPage <= 1 || isFetchingEnquiries
+                        className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${currentPage <= 1 || isFetchingEnquiries
                             ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
                             : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
-                        }`}
+                          }`}
                       >
                         Previous
                       </button>
@@ -3354,11 +3355,10 @@ export default function ReceptionistDashboard() {
                       <button
                         disabled={currentPage >= totalPages || isFetchingEnquiries}
                         onClick={() => goToPage(currentPage + 1)}
-                        className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${
-                          currentPage >= totalPages || isFetchingEnquiries
+                        className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${currentPage >= totalPages || isFetchingEnquiries
                             ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
                             : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
-                        }`}
+                          }`}
                       >
                         Next
                       </button>

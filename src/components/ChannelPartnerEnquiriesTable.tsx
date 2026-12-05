@@ -15,11 +15,13 @@
 // fields under bare labels ("Phone Number", "City", "Email"). Since both
 // walkin_enquiries and channel_partners now carry city/pin_code/phone/email, every
 // header here is prefixed CP / Client so a row can never be misread.
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FaSearch, FaTimes, FaUserTie, FaExchangeAlt, FaHandshake, FaEllipsisV, FaTrash, FaPen } from "react-icons/fa";
+import { FaSearch, FaTimes, FaUserTie, FaExchangeAlt, FaHandshake, FaEllipsisV, FaTrash, FaPen, FaSlidersH } from "react-icons/fa";
 import SearchableSelect, { SelectOption } from "./SearchableSelect";
 import ColumnFilterDropdown, { FilterableColumnHeader, useColumnFilters, type FilterableColumn } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import { normalizeRole } from "@/lib/cpRbac";
 import { useCpResource, invalidateCpCache } from "@/lib/hooks/useCpResource";
 import { CpTableSkeletonRows, CpHeaderSkeleton } from "./cp/CpSkeletons";
@@ -107,74 +109,74 @@ const requirementOf = (r: EnquiryRowData) => {
 // the shared ColumnFilterDropdown. "Sr. No." and the blank reassign column are
 // excluded — they are positional / action columns with no meaningful filter.
 
-const FILTERABLE_COLS_FULL: FilterableColumn[] = [
-  { key: "lead_no",              label: "Lead No." },
-  { key: "created_at",           label: "Created",            type: "date" },
-  { key: "cp_name",              label: "CP Name" },
-  { key: "cp_company",           label: "CP Company" },
-  { key: "cp_phone",             label: "CP Phone" },
-  { key: "office_address",       label: "Office Address" },
-  { key: "primary_contact",      label: "Primary Contact" },
-  { key: "gst",                  label: "GST" },
-  { key: "rera",                 label: "RERA" },
-  { key: "cp_city",              label: "CP City" },
-  { key: "cp_pin",               label: "CP Pin" },
-  { key: "client_name",          label: "Client Name" },
-  { key: "client_phone",         label: "Client Phone" },
-  { key: "alt_phone",            label: "Alt Phone" },
-  { key: "client_email",         label: "Client Email" },
-  { key: "preferred_location",   label: "Preferred Location" },
-  { key: "budget",               label: "Budget" },
-  { key: "requirement",          label: "Requirement" },
-  { key: "registered_by",        label: "Registered By" },
-  { key: "sourcing_manager",     label: "Sourcing Manager" },
-  { key: "sales_manager",        label: "Sales Manager" },
-  { key: "status",               label: "Status" },
+const FILTERABLE_COLS_FULL: TableColumnDef[] = [
+  { key: "lead_no", label: "Lead No.", mandatory: true },
+  { key: "created_at", label: "Created", type: "date" },
+  { key: "cp_name", label: "CP Name", mandatory: true },
+  { key: "cp_company", label: "CP Company" },
+  { key: "cp_phone", label: "CP Phone" },
+  { key: "office_address", label: "Office Address" },
+  { key: "primary_contact", label: "Primary Contact" },
+  { key: "gst", label: "GST" },
+  { key: "rera", label: "RERA" },
+  { key: "cp_city", label: "CP City" },
+  { key: "cp_pin", label: "CP Pin" },
+  { key: "client_name", label: "Client Name" },
+  { key: "client_phone", label: "Client Phone" },
+  { key: "alt_phone", label: "Alt Phone" },
+  { key: "client_email", label: "Client Email" },
+  { key: "preferred_location", label: "Preferred Location" },
+  { key: "budget", label: "Budget" },
+  { key: "requirement", label: "Requirement" },
+  { key: "registered_by", label: "Registered By" },
+  { key: "sourcing_manager", label: "Sourcing Manager" },
+  { key: "sales_manager", label: "Sales Manager" },
+  { key: "status", label: "Status" },
 ];
 
-const FILTERABLE_COLS_STANDALONE: FilterableColumn[] = [
-  { key: "created_at",           label: "Created",            type: "date" },
-  { key: "cp_name",              label: "CP Name" },
-  { key: "cp_company",           label: "CP Company" },
-  { key: "cp_phone",             label: "CP Phone" },
-  { key: "office_address",       label: "Office Address" },
-  { key: "primary_contact",      label: "Primary Contact" },
-  { key: "gst",                  label: "GST" },
-  { key: "rera",                 label: "RERA" },
-  { key: "cp_city",              label: "CP City" },
-  { key: "cp_pin",               label: "CP Pin" },
-  { key: "registered_by",        label: "Registered By" },
-  { key: "sourcing_manager",     label: "Sourcing Manager" },
-  { key: "sales_manager",        label: "Sales Manager" },
-  { key: "status",               label: "Status" },
+const FILTERABLE_COLS_STANDALONE: TableColumnDef[] = [
+  { key: "created_at", label: "Created", type: "date" },
+  { key: "cp_name", label: "CP Name", mandatory: true },
+  { key: "cp_company", label: "CP Company" },
+  { key: "cp_phone", label: "CP Phone" },
+  { key: "office_address", label: "Office Address" },
+  { key: "primary_contact", label: "Primary Contact" },
+  { key: "gst", label: "GST" },
+  { key: "rera", label: "RERA" },
+  { key: "cp_city", label: "CP City" },
+  { key: "cp_pin", label: "CP Pin" },
+  { key: "registered_by", label: "Registered By" },
+  { key: "sourcing_manager", label: "Sourcing Manager" },
+  { key: "sales_manager", label: "Sales Manager" },
+  { key: "status", label: "Status" },
 ];
 
 /** Map a row + column key to the display string shown in the filter dropdown. */
 const getDisplayValue = (row: EnquiryRowData, colKey: string): string => {
   switch (colKey) {
-    case "lead_no":            return row.sr_no || row.id ? `#${String(row.sr_no || row.id).padStart(3, "0")}` : "";
-    case "created_at":         return fmtDate(row.created_at) || "";
-    case "cp_name":            return cpField(row, "partner_name", "cp_name") || "";
-    case "cp_company":         return cpField(row, "partner_company", "cp_company") || "";
-    case "cp_phone":           return cpField(row, "partner_phone", "cp_phone") || "";
-    case "office_address":     return row.office_address || "";
-    case "primary_contact":    return row.owner_contact_person || "";
-    case "gst":                return row.gst_number || "";
-    case "rera":               return row.rera_registration_no || "";
-    case "cp_city":            return row.partner_city || "";
-    case "cp_pin":             return row.partner_pin_code || "";
-    case "client_name":        return row.client_name || "";
-    case "client_phone":       return row.client_phone || "";
-    case "alt_phone":          return row.alt_phone || "";
-    case "client_email":       return row.email && row.email !== "N/A" ? row.email : "";
+    case "lead_no": return row.sr_no || row.id ? `#${String(row.sr_no || row.id).padStart(3, "0")}` : "";
+    case "created_at": return fmtDate(row.created_at) || "";
+    case "cp_name": return cpField(row, "partner_name", "cp_name") || "";
+    case "cp_company": return cpField(row, "partner_company", "cp_company") || "";
+    case "cp_phone": return cpField(row, "partner_phone", "cp_phone") || "";
+    case "office_address": return row.office_address || "";
+    case "primary_contact": return row.owner_contact_person || "";
+    case "gst": return row.gst_number || "";
+    case "rera": return row.rera_registration_no || "";
+    case "cp_city": return row.partner_city || "";
+    case "cp_pin": return row.partner_pin_code || "";
+    case "client_name": return row.client_name || "";
+    case "client_phone": return row.client_phone || "";
+    case "alt_phone": return row.alt_phone || "";
+    case "client_email": return row.email && row.email !== "N/A" ? row.email : "";
     case "preferred_location": return row.preferred_location || "";
-    case "budget":             return row.budget && row.budget !== "Pending" ? row.budget : "";
-    case "requirement":        return requirementOf(row) || "";
-    case "registered_by":      return row.registered_by_name || "";
-    case "sourcing_manager":   return row.sourcing_manager_name || "";
-    case "sales_manager":      return row.sales_manager_name || "";
-    case "status":             return row.cp_status || row.status || "Active";
-    default:                   return "";
+    case "budget": return row.budget && row.budget !== "Pending" ? row.budget : "";
+    case "requirement": return requirementOf(row) || "";
+    case "registered_by": return row.registered_by_name || "";
+    case "sourcing_manager": return row.sourcing_manager_name || "";
+    case "sales_manager": return row.sales_manager_name || "";
+    case "status": return row.cp_status || row.status || "Active";
+    default: return "";
   }
 };
 
@@ -188,12 +190,13 @@ const getDisplayValue = (row: EnquiryRowData, colKey: string): string => {
  * from the fetched array, so they only change when the data actually does.
  */
 const EnquiryRow = React.memo(function EnquiryRow({
-  row: r, serial, isDark, t, canReassign, standalone, onOpen, onReassign,
+  row: r, rowIdx, isDark, t, canReassign, standalone, onOpen, onReassign,
   showActions, isMenuOpen, onMenuToggle, onAction,
+  orderedVisibleCols, getSrNo,
 }: {
   row: EnquiryRowData;
-  /** Position on screen, or null when the Sr. No. column is off. */
-  serial: number | null;
+  /** 0-based index of this row in the visible list. */
+  rowIdx: number;
   isDark: boolean;
   t: ThemeTokens;
   canReassign: boolean;
@@ -209,70 +212,106 @@ const EnquiryRow = React.memo(function EnquiryRow({
   onMenuToggle?: (row: EnquiryRowData, e: React.MouseEvent) => void;
   /** Fire an action from the kebab menu. */
   onAction?: (row: EnquiryRowData, action: "reassign" | "delete" | "edit") => void;
+  /** Ordered visible columns from useTablePreferences. */
+  orderedVisibleCols: TableColumnDef[];
+  /** Sr. No. value helper from useTablePreferences. */
+  getSrNo: (rowIndex: number) => number;
 }) {
   const cell = `px-3 py-3 whitespace-nowrap ${t.textMuted}`;
   return (
     <tr onClick={() => onOpen(r)}
       className={`text-xs cursor-pointer transition-colors ${t.tableRow} ${isDark ? "border-b border-white/5 hover:bg-white/5" : "border-b border-black/5 hover:bg-black/5"}`}>
-      {/* Position on screen, not an identifier — muted so it doesn't
-          compete with the lead number sitting next to it. */}
-      {serial !== null && (
-        <td className={`px-3 py-3 whitespace-nowrap ${t.textMuted}`}>{serial}</td>
-      )}
-      {!standalone && (
-        <td className={`px-3 py-3 font-semibold whitespace-nowrap ${t.text}`}>
-          {r.sr_no || r.id ? `#${String(r.sr_no || r.id).padStart(3, "0")}` : dash(t)}
-        </td>
-      )}
-      <td className={cell}>{fmtDate(r.created_at) || dash(t)}</td>
-      <td className={`px-3 py-3 font-medium whitespace-nowrap ${t.text}`}>
-        {cpField(r, "partner_name", "cp_name") || dash(t)}
-      </td>
-      <td className={cell}>{cpField(r, "partner_company", "cp_company") || dash(t)}</td>
-      <td className={cell}>{cpField(r, "partner_phone", "cp_phone") || dash(t)}</td>
-      <td className={`px-3 py-3 ${t.textMuted}`}>
-        {r.office_address
-          ? <span className="block max-w-[180px] truncate" title={r.office_address}>{r.office_address}</span>
-          : dash(t)}
-      </td>
-      <td className={cell}>{r.owner_contact_person || dash(t)}</td>
-      <td className={cell}>{r.gst_number || dash(t)}</td>
-      <td className={cell}>{r.rera_registration_no || dash(t)}</td>
-      <td className={cell}>{r.partner_city || dash(t)}</td>
-      <td className={cell}>{r.partner_pin_code || dash(t)}</td>
-      {!standalone && (
-        <>
-          <td className={`px-3 py-3 font-medium whitespace-nowrap ${t.text}`}>{r.client_name || dash(t)}</td>
-          <td className={cell}>{r.client_phone || dash(t)}</td>
-          <td className={cell}>{r.alt_phone || dash(t)}</td>
-          <td className={cell}>{r.email && r.email !== "N/A" ? r.email : dash(t)}</td>
-          <td className={cell}>{r.preferred_location || dash(t)}</td>
-          <td className={cell}>{r.budget && r.budget !== "Pending" ? r.budget : dash(t)}</td>
-          <td className={cell}>{requirementOf(r) || dash(t)}</td>
-        </>
-      )}
-      <td className={cell}>{r.registered_by_name || dash(t)}</td>
-      <td className="px-3 py-3 whitespace-nowrap">
-        {r.sourcing_manager_name ? (
-          <span className={`font-medium ${t.text}`}>{r.sourcing_manager_name}</span>
-        ) : (
-          <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-500">
-            Unassigned
-          </span>
-        )}
-      </td>
-      <td className="px-3 py-3 whitespace-nowrap">
-        {r.sales_manager_name ? (
-          <span className={`font-medium ${t.text}`}>{r.sales_manager_name}</span>
-        ) : (
-          <span className={`text-[10px] ${t.textFaint}`}>Not Assigned</span>
-        )}
-      </td>
-      <td className="px-3 py-3 whitespace-nowrap">
-        <span className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${t.statusAssigned}`}>
-          {r.cp_status || r.status || "Active"}
-        </span>
-      </td>
+      {orderedVisibleCols.map(col => {
+        if (col.key === SR_NO_KEY) {
+          return <td key={col.key} className={`px-3 py-3 whitespace-nowrap ${t.textMuted}`}>{getSrNo(rowIdx)}</td>;
+        }
+        switch (col.key) {
+          case "lead_no":
+            return (
+              <td key={col.key} className={`px-3 py-3 font-semibold whitespace-nowrap ${t.text}`}>
+                {r.sr_no || r.id ? `#${String(r.sr_no || r.id).padStart(3, "0")}` : dash(t)}
+              </td>
+            );
+          case "created_at":
+            return <td key={col.key} className={cell}>{fmtDate(r.created_at) || dash(t)}</td>;
+          case "cp_name":
+            return (
+              <td key={col.key} className={`px-3 py-3 font-medium whitespace-nowrap ${t.text}`}>
+                {cpField(r, "partner_name", "cp_name") || dash(t)}
+              </td>
+            );
+          case "cp_company":
+            return <td key={col.key} className={cell}>{cpField(r, "partner_company", "cp_company") || dash(t)}</td>;
+          case "cp_phone":
+            return <td key={col.key} className={cell}>{cpField(r, "partner_phone", "cp_phone") || dash(t)}</td>;
+          case "office_address":
+            return (
+              <td key={col.key} className={`px-3 py-3 ${t.textMuted}`}>
+                {r.office_address
+                  ? <span className="block max-w-[180px] truncate" title={r.office_address}>{r.office_address}</span>
+                  : dash(t)}
+              </td>
+            );
+          case "primary_contact":
+            return <td key={col.key} className={cell}>{r.owner_contact_person || dash(t)}</td>;
+          case "gst":
+            return <td key={col.key} className={cell}>{r.gst_number || dash(t)}</td>;
+          case "rera":
+            return <td key={col.key} className={cell}>{r.rera_registration_no || dash(t)}</td>;
+          case "cp_city":
+            return <td key={col.key} className={cell}>{r.partner_city || dash(t)}</td>;
+          case "cp_pin":
+            return <td key={col.key} className={cell}>{r.partner_pin_code || dash(t)}</td>;
+          case "client_name":
+            return <td key={col.key} className={`px-3 py-3 font-medium whitespace-nowrap ${t.text}`}>{r.client_name || dash(t)}</td>;
+          case "client_phone":
+            return <td key={col.key} className={cell}>{r.client_phone || dash(t)}</td>;
+          case "alt_phone":
+            return <td key={col.key} className={cell}>{r.alt_phone || dash(t)}</td>;
+          case "client_email":
+            return <td key={col.key} className={cell}>{r.email && r.email !== "N/A" ? r.email : dash(t)}</td>;
+          case "preferred_location":
+            return <td key={col.key} className={cell}>{r.preferred_location || dash(t)}</td>;
+          case "budget":
+            return <td key={col.key} className={cell}>{r.budget && r.budget !== "Pending" ? r.budget : dash(t)}</td>;
+          case "requirement":
+            return <td key={col.key} className={cell}>{requirementOf(r) || dash(t)}</td>;
+          case "registered_by":
+            return <td key={col.key} className={cell}>{r.registered_by_name || dash(t)}</td>;
+          case "sourcing_manager":
+            return (
+              <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                {r.sourcing_manager_name ? (
+                  <span className={`font-medium ${t.text}`}>{r.sourcing_manager_name}</span>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-500">
+                    Unassigned
+                  </span>
+                )}
+              </td>
+            );
+          case "sales_manager":
+            return (
+              <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                {r.sales_manager_name ? (
+                  <span className={`font-medium ${t.text}`}>{r.sales_manager_name}</span>
+                ) : (
+                  <span className={`text-[10px] ${t.textFaint}`}>Not Assigned</span>
+                )}
+              </td>
+            );
+          case "status":
+            return (
+              <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${t.statusAssigned}`}>
+                  {r.cp_status || r.status || "Active"}
+                </span>
+              </td>
+            );
+          default:
+            return <td key={col.key} className={cell}>{dash(t)}</td>;
+        }
+      })}
       {canReassign && !standalone && (
         <td className="px-3 py-3 text-right whitespace-nowrap">
           {/* CP-only rows (no walkin_enquiry id) have no enquiry to reassign. */}
@@ -345,6 +384,7 @@ function ChannelPartnerEnquiriesTable({
   // Receptionist too — they can already see every row, filtering just narrows it.
   const canReassign = isAdmin;
   const showFilter = isAdmin || role === "receptionist";
+  const showActions = standalone && isAdmin;
 
   const [search, setSearch] = useState("");
   const [smFilter, setSmFilter] = useState("");
@@ -358,6 +398,30 @@ function ChannelPartnerEnquiriesTable({
     () => standalone ? FILTERABLE_COLS_STANDALONE : FILTERABLE_COLS_FULL,
     [standalone],
   );
+
+  /* ── Column preferences (order, visibility, drag-and-drop) ── */
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: standalone ? "cp_enquiries_standalone" : "cp_enquiries", columns: filterableCols });
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
+  const visibleCols = useMemo(
+    () => showSerial ? orderedVisibleCols : orderedVisibleCols.filter(c => c.key !== SR_NO_KEY),
+    [orderedVisibleCols, showSerial],
+  );
+  // Header drag-and-drop is only live while the Adjust popover is open.
+  useEffect(() => { setIsCustomizing(adjustOpen); }, [adjustOpen, setIsCustomizing]);
+
+  /** Total column count including special trailing columns (reassign / action). */
+  const totalColSpan = useMemo(() => {
+    let n = visibleCols.length;
+    if (canReassign && !standalone) n += 1; // reassign column
+    if (showActions) n += 1; // kebab action column
+    return n;
+  }, [visibleCols.length, canReassign, standalone, showActions]);
+
   const [detail, setDetail] = useState<any>(null);
   const [assignmentHistory, setAssignmentHistory] = useState<any[]>([]);
   const [assignmentHistoryLoading, setAssignmentHistoryLoading] = useState(false);
@@ -368,7 +432,7 @@ function ChannelPartnerEnquiriesTable({
   const [notice, setNotice] = useState<string | null>(null);
 
   // ── Admin-only kebab actions (standalone "Active CP Info" only) ──
-  const showActions = standalone && isAdmin;
+
   const [activeMenuId, setActiveMenuId] = useState<number | null>(null);
   // Delete
   const [deleteTarget, setDeleteTarget] = useState<EnquiryRowData | null>(null);
@@ -646,27 +710,9 @@ function ChannelPartnerEnquiriesTable({
     }
   };
 
-  const columns = useMemo(() => standalone
-    ? [
-      ...(showSerial ? ["Sr. No."] : []),
-      "Created", "CP Name", "CP Company", "CP Phone",
-      "Office Address", "Primary Contact", "GST", "RERA", "CP City", "CP Pin",
-      "Registered By", "Sourcing Manager", "Sales Manager", "Status",
-      ...(showActions ? ["Action"] : []),
-    ]
-    : [
-      ...(showSerial ? ["Sr. No."] : []),
-      "Lead No.", "Created", "CP Name", "CP Company", "CP Phone",
-      "Office Address", "Primary Contact", "GST", "RERA", "CP City", "CP Pin",
-      "Client Name", "Client Phone", "Alt Phone", "Client Email",
-      "Preferred Location", "Budget", "Requirement", "Registered By", "Sourcing Manager", "Sales Manager", "Status",
-      ...(canReassign ? [""] : []),
-    ],
-    [showSerial, canReassign, standalone, showActions]);
-
   const skeletonWidths = useMemo(
-    () => columns.map(c => COLUMN_BAR_WIDTHS[c] ?? 64),
-    [columns]
+    () => visibleCols.map(c => COLUMN_BAR_WIDTHS[typeof c.label === "string" ? c.label : c.key] ?? 64),
+    [visibleCols]
   );
 
   // APPLE UI: Softer rounded inputs with translucent fills
@@ -734,6 +780,32 @@ function ChannelPartnerEnquiriesTable({
             <input type="text" value={search} onChange={e => setSearch(e.target.value)}
               placeholder="Search CP, client, phone…" className={`${inputCls} pl-8 w-full sm:w-56 text-[10px] sm:text-xs py-1.5 sm:py-2`} />
           </div>
+          <button
+            ref={adjustBtnRef}
+            onClick={() => setAdjustOpen(!adjustOpen)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${adjustOpen
+              ? isDark ? "bg-white/15 text-white" : "bg-black/10 text-black"
+              : isDark
+                ? "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                : "bg-black/5 text-slate-500 hover:bg-black/10 hover:text-black"
+              }`}
+            title="Adjust columns"
+          >
+            <FaSlidersH className="text-[10px]" />
+            <span className="hidden sm:inline">Adjust</span>
+          </button>
+          <AdjustColumnsPopover
+            open={adjustOpen}
+            onClose={() => setAdjustOpen(false)}
+            anchorRef={adjustBtnRef}
+            allOrderedCols={allOrderedCols}
+            hiddenCols={hiddenCols}
+            mandatoryKeys={mandatoryKeys}
+            toggleColumnVisibility={toggleColumnVisibility}
+            moveColumn={moveColumn}
+            resetToDefaults={resetToDefaults}
+            isDark={isDark}
+          />
         </div>
       </div>
 
@@ -760,44 +832,55 @@ function ChannelPartnerEnquiriesTable({
       <div className={`flex-1 overflow-auto mx-2 rounded-3xl ${t.card}`}>
         <table className="w-full text-left border-collapse">
           {/* APPLE UI: Frosted glass sticky header — with Excel-style column filters */}
-          <thead className={`sticky top-0 z-10 backdrop-blur-xl${isDark ? "bg-[#000000]/70 border-b border-white/10" : "bg-white/70 border-b border-black/5"}`}>
+          <thead className={`sticky top-0 z-10 backdrop-blur-xl ${isDark ? "bg-[#000000]/70 border-b border-white/10" : "bg-white/70 border-b border-black/5"}`}>
             <tr className={`text-[10px] uppercase tracking-wider ${t.textMuted}`}>
-              {columns.map((h, i) => {
-                // Find the matching filterable column definition for this header
-                const fcol = filterableCols.find(c => c.label === h);
+              {orderedVisibleCols.map(col => {
                 const thCls = `px-3 py-3 whitespace-nowrap font-semibold shadow-sm ${isDark
                   ? "bg-[#1C1C1E] text-white border-b border-white/10"
                   : "bg-[#F8F9FA] text-gray-900 border-b border-black/5"
-                }`;
+                  }`;
 
-                // Non-filterable columns (Sr. No., Action, blank reassign header)
-                if (!fcol) {
-                  return <th key={`${h}-${i}`} className={thCls}>{h}</th>;
+                // Sr. No. — plain header, no filter, no drag
+                if (col.key === SR_NO_KEY) {
+                  return <th key={col.key} className={thCls}>{col.label}</th>;
                 }
+
+                const dragProps = getThDragProps(col.key);
 
                 // Filterable column — use the shared FilterableColumnHeader
                 return (
                   <FilterableColumnHeader
-                    key={fcol.key}
-                    column={fcol}
-                    isFiltered={!!colFilters[fcol.key]}
+                    key={col.key}
+                    column={col}
+                    isFiltered={!!colFilters[col.key]}
                     colSort={colSort}
-                    isOpen={openFilterCol === fcol.key}
-                    onToggle={() => setOpenFilterCol(prev => prev === fcol.key ? null : fcol.key)}
+                    isOpen={openFilterCol === col.key}
+                    onToggle={() => setOpenFilterCol(prev => prev === col.key ? null : col.key)}
                     isDark={isDark}
-                    className={`whitespace-nowrap font-semibold shadow-sm ${isDark
+                    className={`whitespace-nowrap font-semibold shadow-sm ${dragProps.className} ${isDark
                       ? "bg-[#1C1C1E] border-white/10"
                       : "bg-[#F8F9FA] border-black/5"
-                    }`}
+                      }`}
+                    {...(dragProps.draggable ? {
+                      draggable: dragProps.draggable,
+                      "data-colkey": dragProps["data-colkey"],
+                      onDragStart: dragProps.onDragStart,
+                      onDragOver: dragProps.onDragOver,
+                      onDrop: dragProps.onDrop,
+                      onDragEnd: dragProps.onDragEnd,
+                      onTouchStart: dragProps.onTouchStart,
+                      onTouchMove: dragProps.onTouchMove,
+                      onTouchEnd: dragProps.onTouchEnd,
+                    } : {})}
                   >
-                    {openFilterCol === fcol.key && (
+                    {openFilterCol === col.key && (
                       <ColumnFilterDropdown
-                        column={fcol}
+                        column={col}
                         data={displayRows}
-                        activeFilter={colFilters[fcol.key] ?? null}
-                        activeSort={colSort?.key === fcol.key ? colSort : null}
-                        onApply={vals => applyFilter(fcol.key, vals)}
-                        onSort={dir => applySort(fcol.key, dir)}
+                        activeFilter={colFilters[col.key] ?? null}
+                        activeSort={colSort?.key === col.key ? colSort : null}
+                        onApply={vals => applyFilter(col.key, vals)}
+                        onSort={dir => applySort(col.key, dir)}
                         onClose={() => setOpenFilterCol(null)}
                         isDark={isDark}
                       />
@@ -805,19 +888,31 @@ function ChannelPartnerEnquiriesTable({
                   </FilterableColumnHeader>
                 );
               })}
+              {/* Special trailing columns outside the customization system */}
+              {canReassign && !standalone && (
+                <th className={`px-3 py-3 whitespace-nowrap font-semibold shadow-sm ${isDark
+                  ? "bg-[#1C1C1E] text-white border-b border-white/10"
+                  : "bg-[#F8F9FA] text-gray-900 border-b border-black/5"
+                  }`}></th>
+              )}
+              {showActions && (
+                <th className={`px-3 py-3 whitespace-nowrap font-semibold shadow-sm ${isDark
+                  ? "bg-[#1C1C1E] text-white border-b border-white/10"
+                  : "bg-[#F8F9FA] text-gray-900 border-b border-black/5"
+                  }`}>Action</th>
+              )}
             </tr>
             {/* Clear-all pill: only visible when at least one column filter is active */}
             {(hasAnyColFilter || colSort) && (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={totalColSpan}
                   className={`px-3 py-1.5 text-[10px] ${isDark ? "bg-[#1C1C1E] border-b border-white/10" : "bg-[#F8F9FA] border-b border-black/5"}`}
                 >
                   <button
                     onClick={clearAllFilters}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors ${
-                      isDark ? "bg-white/10 text-white hover:bg-white/20" : "bg-black/5 text-black hover:bg-black/10"
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors ${isDark ? "bg-white/10 text-white hover:bg-white/20" : "bg-black/5 text-black hover:bg-black/10"
+                      }`}
                   >
                     <FaTimes className="w-2 h-2" /> Clear all column filters
                   </button>
@@ -836,7 +931,7 @@ function ChannelPartnerEnquiriesTable({
             {loading && (
               <CpTableSkeletonRows
                 isDark={isDark}
-                columns={columns.length}
+                columns={totalColSpan}
                 rows={10}
                 widths={skeletonWidths}
               />
@@ -844,7 +939,7 @@ function ChannelPartnerEnquiriesTable({
 
             {!loading && rows.length === 0 && rowsError && (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-16 text-center">
+                <td colSpan={totalColSpan} className="px-4 py-16 text-center">
                   <FaTimes className="mx-auto mb-3 text-2xl text-red-500" />
                   <p className={`text-sm font-semibold tracking-tight mb-1 ${t.text}`}>
                     Could not load Channel Partner enquiries
@@ -862,26 +957,26 @@ function ChannelPartnerEnquiriesTable({
 
             {!loading && !(rows.length === 0 && rowsError) && finalVisible.length === 0 && (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-16 text-center">
+                <td colSpan={totalColSpan} className="px-4 py-16 text-center">
                   <FaUserTie className={`mx-auto mb-3 text-2xl ${t.textFaint}`} />
                   <p className={`text-sm font-semibold tracking-tight mb-1 ${t.text}`}>
                     {hasAnyColFilter ? 'No rows match the active column filters'
                       : search ? 'No enquiries match your search'
-                      : role === 'sourcing manager' ? 'Nothing assigned to you yet'
-                        : role === 'sales manager' ? 'No Channel Partners assigned to you yet'
-                          : smFilter ? 'No enquiries for this filter'
-                            : 'No Channel Partner enquiries yet'}
+                        : role === 'sourcing manager' ? 'Nothing assigned to you yet'
+                          : role === 'sales manager' ? 'No Channel Partners assigned to you yet'
+                            : smFilter ? 'No enquiries for this filter'
+                              : 'No Channel Partner enquiries yet'}
                   </p>
                   <p className={`text-xs ${t.textMuted}`}>
                     {hasAnyColFilter ? 'Try loosening a column filter, or click "Clear all column filters" above.'
                       : search ? 'Try a different name, phone or GST.'
-                      : role === 'sourcing manager'
-                        ? 'An enquiry appears here when it is routed to you, or when it comes from a Channel Partner assigned to you. If a partner of yours has brought leads but nothing shows, ask an Admin to confirm the partner is assigned to you.'
-                        : role === 'sales manager'
-                          ? 'Channel Partners assigned to you will appear here, along with any client leads they bring in. Ask an Admin to assign a CP to you.'
-                          : smFilter && smFilter !== 'unassigned'
-                            ? 'This manager has no enquiries — neither routed to them directly, nor from a Channel Partner assigned to them. An Admin assigns partners in Channel Partner Management.'
-                            : 'They appear here when a Receptionist logs an enquiry with source “Channel Partner”.'}
+                        : role === 'sourcing manager'
+                          ? 'An enquiry appears here when it is routed to you, or when it comes from a Channel Partner assigned to you. If a partner of yours has brought leads but nothing shows, ask an Admin to confirm the partner is assigned to you.'
+                          : role === 'sales manager'
+                            ? 'Channel Partners assigned to you will appear here, along with any client leads they bring in. Ask an Admin to assign a CP to you.'
+                            : smFilter && smFilter !== 'unassigned'
+                              ? 'This manager has no enquiries — neither routed to them directly, nor from a Channel Partner assigned to them. An Admin assigns partners in Channel Partner Management.'
+                              : 'They appear here when a Receptionist logs an enquiry with source “Channel Partner”.'}
                   </p>
                 </td>
               </tr>
@@ -891,7 +986,7 @@ function ChannelPartnerEnquiriesTable({
               <EnquiryRow
                 key={standalone ? `cp-${r.channel_partner_id}` : (r.id ?? `cp-${r.channel_partner_id}-${i}`)}
                 row={r}
-                serial={showSerial ? i + 1 : null}
+                rowIdx={i}
                 isDark={isDark}
                 t={t}
                 canReassign={canReassign}
@@ -902,6 +997,8 @@ function ChannelPartnerEnquiriesTable({
                 isMenuOpen={activeMenuId === r.channel_partner_id}
                 onMenuToggle={onMenuToggle}
                 onAction={onKebabAction}
+                orderedVisibleCols={orderedVisibleCols}
+                getSrNo={getSrNo}
               />
             ))}
           </tbody>

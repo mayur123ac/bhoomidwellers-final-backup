@@ -14,7 +14,7 @@
 // partner-level notes or follow-up tables in this CRM: all three live on the lead,
 // so visit history / follow-ups / notes are reached through the partner's
 // enquiries. The drawer says so rather than showing empty sections that look broken.
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FaSearch, FaTimes, FaUserTie, FaHandshake, FaMapMarkerAlt, FaPhone,
@@ -29,6 +29,8 @@ import SharedColumnFilterDropdown, {
   useColumnFilters, FilterableColumnHeader,
   type FilterableColumn,
 } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover, AdjustColumnsButton } from "@/components/AdjustColumnsPanel";
 
 interface Props {
   isDark: boolean;
@@ -149,8 +151,8 @@ function AssignedChannelPartnersView({
   }, [detailFor]);
 
   /** Schema for Excel-style column filter dropdowns. */
-  const filterableCols: FilterableColumn[] = useMemo(() => [
-    { key: "name", label: "CP Name" },
+  const filterableCols: TableColumnDef[] = useMemo(() => [
+    { key: "name", label: "CP Name", mandatory: true },
     { key: "company_name", label: "Company" },
     { key: "owner_contact_person", label: "Primary Contact" },
     { key: "phone", label: "Phone" },
@@ -165,86 +167,14 @@ function AssignedChannelPartnersView({
     { key: "assigned_sourcing_manager_at", label: "Assigned On", type: "date" },
   ], []);
 
-  /* ── Drag & Drop Column Reordering ── */
-  const defaultColOrder = useMemo(() => filterableCols.map((c) => c.key), [filterableCols]);
-  const [colOrder, setColOrder] = useState<string[]>(defaultColOrder);
-  const [isCustomizing, setIsCustomizing] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("cp_assigned_colOrder:v1");
-      if (saved) {
-        const parsed = JSON.parse(saved) as string[];
-        const validSaved = parsed.filter((k) => filterableCols.some((c) => c.key === k));
-        const missing = defaultColOrder.filter((k) => !validSaved.includes(k));
-        setColOrder([...validSaved, ...missing]);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [defaultColOrder, filterableCols]);
-
-  const persistColOrder = (next: string[]) => {
-    setColOrder(next);
-    try {
-      localStorage.setItem("cp_assigned_colOrder:v1", JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const orderedCols = useMemo(() => {
-    return colOrder
-      .map((key) => filterableCols.find((c) => c.key === key))
-      .filter(Boolean) as FilterableColumn[];
-  }, [colOrder, filterableCols]);
-
-  const [draggedCol, setDraggedCol] = useState<string | null>(null);
-  const [dragOverCol, setDragOverCol] = useState<string | null>(null);
-
-  const handleDragStart = (e: React.DragEvent | React.TouchEvent, colKey: string) => setDraggedCol(colKey);
-  const handleDragOver = (e: React.DragEvent, colKey: string) => {
-    e.preventDefault();
-    if (colKey !== dragOverCol) setDragOverCol(colKey);
-  };
-  const handleDrop = (e: React.DragEvent, targetKey: string) => {
-    e.preventDefault();
-    if (draggedCol && draggedCol !== targetKey) {
-      const oldIdx = colOrder.indexOf(draggedCol);
-      const newIdx = colOrder.indexOf(targetKey);
-      const newOrder = [...colOrder];
-      newOrder.splice(oldIdx, 1);
-      newOrder.splice(newIdx, 0, draggedCol);
-      persistColOrder(newOrder);
-    }
-    setDraggedCol(null);
-    setDragOverCol(null);
-  };
-  const handleDragEnd = () => { setDraggedCol(null); setDragOverCol(null); };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isCustomizing || !draggedCol) return;
-    const touch = e.touches[0];
-    const target = document.elementFromPoint(touch.clientX, touch.clientY);
-    const targetTh = target?.closest("th[data-colkey]");
-    if (targetTh) {
-      const targetKey = targetTh.getAttribute("data-colkey");
-      if (targetKey && targetKey !== dragOverCol) setDragOverCol(targetKey);
-    }
-  };
-  const handleTouchEnd = () => {
-    if (!isCustomizing) return;
-    if (draggedCol && dragOverCol && draggedCol !== dragOverCol) {
-      const oldIdx = colOrder.indexOf(draggedCol);
-      const newIdx = colOrder.indexOf(dragOverCol);
-      const newOrder = [...colOrder];
-      newOrder.splice(oldIdx, 1);
-      newOrder.splice(newIdx, 0, draggedCol);
-      persistColOrder(newOrder);
-    }
-    setDraggedCol(null);
-    setDragOverCol(null);
-  };
+  /* ── Column preferences (order, visibility, drag-and-drop) ── */
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "cp_assigned", columns: filterableCols });
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
 
   /** Map a row + column key to the display string shown in filter dropdowns. */
   const getDisplayValue = useCallback((row: PartnerRow, colKey: string): string => {
@@ -412,32 +342,30 @@ function AssignedChannelPartnersView({
           </div>
 
           <button
-            onClick={() => setIsCustomizing(!isCustomizing)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${isCustomizing
+            ref={adjustBtnRef}
+            onClick={() => setAdjustOpen(!adjustOpen)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${adjustOpen
               ? isDark ? "bg-[#9E217B]/20 text-[#d946a8]" : "bg-[#9E217B]/10 text-[#9E217B]"
               : `${t.textMuted} ${isDark ? "hover:bg-[#222]" : "hover:bg-slate-100"}`
               }`}
-            title="Customize column layout"
+            title="Adjust column layout"
           >
             <FaSlidersH className="text-[10px]" />
-            {/* Removed "hidden sm:inline" so the word is always visible */}
-            <span>{isCustomizing ? "Done" : "Customize"}</span>
+            <span className="hidden sm:inline">Adjust</span>
           </button>
-
-          {isCustomizing && (
-            <button
-              onClick={() => {
-                setColOrder(defaultColOrder);
-                persistColOrder(defaultColOrder);
-                setIsCustomizing(false);
-              }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${t.textMuted} ${isDark ? "hover:bg-[#222]" : "hover:bg-slate-100"}`}
-              title="Reset layout to default"
-            >
-              <FaUndo className="text-[10px]" />
-              <span>Reset</span>
-            </button>
-          )}
+          <AdjustColumnsPopover
+            open={adjustOpen}
+            onClose={() => setAdjustOpen(false)}
+            anchorRef={adjustBtnRef}
+            allOrderedCols={allOrderedCols}
+            hiddenCols={hiddenCols}
+            mandatoryKeys={mandatoryKeys}
+            toggleColumnVisibility={toggleColumnVisibility}
+            moveColumn={moveColumn}
+            resetToDefaults={resetToDefaults}
+            isDark={isDark}
+            accent="#9E217B"
+          />
 
           <button onClick={fetchRows} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${t.textMuted} ${isDark ? "hover:bg-[#222]" : "hover:bg-slate-100"}`}>
             ↻ <span className="hidden sm:inline">Refresh</span>
@@ -507,20 +435,17 @@ function AssignedChannelPartnersView({
             : "bg-white/70 border-b border-black/5"
             }`}>
             <tr className={`text-[10px] uppercase ${t.textMuted}`}>
-              {orderedCols.map(col => {
+              {orderedVisibleCols.map(col => {
+                if (col.key === SR_NO_KEY) {
+                  return (
+                    <th key={col.key} className={`px-3 py-3 text-[10px] font-bold uppercase tracking-wider border-b whitespace-nowrap ${isDark ? "border-slate-800 text-slate-400" : "border-slate-200 text-[#475569]"}`}>
+                      {col.label}
+                    </th>
+                  );
+                }
                 const isFiltered = !!colFilters[col.key];
                 const isOpen = openFilterCol === col.key;
-
-                const isBeingDragged = draggedCol === col.key;
-                const isDropTarget = dragOverCol === col.key && draggedCol !== col.key;
-                const draggedIdx = draggedCol ? colOrder.indexOf(draggedCol) : -1;
-                const dropIdx = colOrder.indexOf(col.key);
-
-                const dropIndicatorClass = isDropTarget
-                  ? draggedIdx < dropIdx
-                    ? "shadow-[-2px_0_0_#9E217B_inset] bg-[#9E217B]/10"
-                    : "shadow-[2px_0_0_#9E217B_inset] bg-[#9E217B]/10"
-                  : "";
+                const dragProps = getThDragProps(col.key);
 
                 return (
                   <FilterableColumnHeader
@@ -543,17 +468,16 @@ function AssignedChannelPartnersView({
                     }}
                     isDark={isDark}
                     accent="#9E217B"
-                    className={`relative transition-all duration-150 ${isCustomizing ? "cursor-grab active:cursor-grabbing touch-none select-none hover:bg-black/5 dark:hover:bg-white/5" : ""
-                      } ${isBeingDragged ? "opacity-30 bg-black/10 dark:bg-white/10" : ""} ${dropIndicatorClass}`}
-                    data-colkey={col.key}
-                    draggable={isCustomizing}
-                    onDragStart={isCustomizing ? (e: any) => handleDragStart(e, col.key) : undefined}
-                    onDragOver={isCustomizing ? (e: any) => handleDragOver(e, col.key) : undefined}
-                    onDrop={isCustomizing ? (e: any) => handleDrop(e, col.key) : undefined}
-                    onDragEnd={isCustomizing ? handleDragEnd : undefined}
-                    onTouchStart={isCustomizing ? (e: any) => handleDragStart(e, col.key) : undefined}
-                    onTouchMove={isCustomizing ? handleTouchMove : undefined}
-                    onTouchEnd={isCustomizing ? handleTouchEnd : undefined}
+                    className={dragProps.className}
+                    data-colkey={dragProps["data-colkey"]}
+                    draggable={dragProps.draggable}
+                    onDragStart={dragProps.onDragStart}
+                    onDragOver={dragProps.onDragOver}
+                    onDrop={dragProps.onDrop}
+                    onDragEnd={dragProps.onDragEnd}
+                    onTouchStart={dragProps.onTouchStart}
+                    onTouchMove={dragProps.onTouchMove}
+                    onTouchEnd={dragProps.onTouchEnd}
                   >
                     {isOpen && !isCustomizing && (
                       <SharedColumnFilterDropdown
@@ -577,18 +501,15 @@ function AssignedChannelPartnersView({
             {loading && (
               <CpTableSkeletonRows
                 isDark={isDark}
-                columns={orderedCols.length}
+                columns={orderedVisibleCols.length}
                 rows={8}
-                widths={orderedCols.map(c => COL_WIDTHS_MAP[c.key] || 80)}
+                widths={orderedVisibleCols.map(c => COL_WIDTHS_MAP[c.key] || 80)}
               />
             )}
 
-            {/* A failed load is not an empty result: it gets its own row and a
-                way back, rather than "no partners assigned to you yet" — which
-                would be a lie about the data. */}
             {!loading && rows.length === 0 && loadError && (
               <tr>
-                <td colSpan={orderedCols.length} className="px-4 py-16 text-center">
+                <td colSpan={orderedVisibleCols.length} className="px-4 py-16 text-center">
                   <p className={`text-sm font-bold mb-1 ${t.text}`}>Couldn&apos;t load your channel partners</p>
                   <p className={`text-xs mb-3 ${t.textMuted}`}>{loadError}</p>
                   <button
@@ -603,7 +524,7 @@ function AssignedChannelPartnersView({
 
             {!loading && visible.length === 0 && !(rows.length === 0 && loadError) && (
               <tr>
-                <td colSpan={orderedCols.length} className="px-4 py-16 text-center">
+                <td colSpan={orderedVisibleCols.length} className="px-4 py-16 text-center">
                   <FaUserTie className={`mx-auto mb-3 text-2xl ${t.textFaint}`} />
                   <p className={`text-sm font-bold mb-1 ${t.text}`}>
                     {search ? "No partners match your search" : "No channel partners assigned to you yet"}
@@ -617,11 +538,14 @@ function AssignedChannelPartnersView({
               </tr>
             )}
 
-            {!loading && visible.map(p => (
+            {!loading && visible.map((p, rowIdx) => (
               <tr key={p.id} onClick={() => setDetailFor(p)}
                 className={`text-xs cursor-pointer ${t.tableRow} ${isDark ? "border-b border-[#222]" : "border-b border-slate-100"}`}>
 
-                {orderedCols.map((col) => {
+                {orderedVisibleCols.map((col) => {
+                  if (col.key === SR_NO_KEY) {
+                    return <td key={col.key} className={`px-3 py-3 whitespace-nowrap text-[11px] font-semibold ${t.textMuted}`}>{getSrNo(rowIdx)}</td>;
+                  }
                   switch (col.key) {
                     case 'name':
                       return <td key={col.key} className={`px-3 py-3 font-bold whitespace-nowrap ${t.text}`}>{p.name}</td>;

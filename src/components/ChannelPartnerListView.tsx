@@ -14,11 +14,13 @@
 // anything until a rate exists — so that queue is the live gap between "we have a
 // partner" and "we can pay them", not a cosmetic filter. Roles without commercial
 // visibility never see it: for them a missing rate is not actionable.
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FaPlus, FaSearch, FaPen, FaTrash, FaExclamationTriangle, FaUserTie, FaTimes, FaUserCheck, FaFilter, FaSortAlphaDown, FaSortAlphaUp } from "react-icons/fa";
+import { FaPlus, FaSearch, FaPen, FaTrash, FaExclamationTriangle, FaUserTie, FaTimes, FaUserCheck, FaFilter, FaSortAlphaDown, FaSortAlphaUp, FaSlidersH } from "react-icons/fa";
 import ChannelPartnerFormModal, { ChannelPartner } from "./ChannelPartnerFormModal";
 import SharedColumnFilterDropdown, { useColumnFilters, FilterableColumnHeader, type FilterableColumn } from "@/components/ColumnFilterDropdown";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import ChannelPartnerDetailView from "./ChannelPartnerDetailView";
 import SearchableSelect, { SelectOption } from "./SearchableSelect";
 import { cpPermissionsFor, CpPermissions } from "@/lib/cpRbac";
@@ -185,9 +187,9 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
     applyFilter, applySort, filterRows, sortRows,
   } = useColumnFilters();
 
-  const filterableCols: FilterableColumn[] = useMemo(() => {
-    const cols: FilterableColumn[] = [
-      { key: "cp_name", label: "CP Name" },
+  const filterableCols: TableColumnDef[] = useMemo(() => {
+    const cols: TableColumnDef[] = [
+      { key: "cp_name", label: "CP Name", mandatory: true },
       { key: "company", label: "Company" },
       { key: "primary_contact", label: "Primary Contact" },
       { key: "phone", label: "Phone" },
@@ -204,6 +206,17 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
     ];
     return cols;
   }, [canSeeCommercials]);
+
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols: tpHiddenCols,
+    mandatoryKeys, isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "cp_list", columns: filterableCols });
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Header drag-and-drop is only live while the Adjust popover is open.
+  useEffect(() => { setIsCustomizing(adjustOpen); }, [adjustOpen, setIsCustomizing]);
 
   /** Map a partner row + column key to the plain display string used for filtering/sorting. */
   const getDisplayValue = useCallback((p: ChannelPartner, colKey: string): string => {
@@ -341,24 +354,22 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
     );
   }
 
-  const columns = [
-    ...(canAssign ? ["__select"] : []),
-    "CP Name", "Company", "Primary Contact", "Phone", "RERA", "GST", "Office Address",
-    // Who owns the partner relationship. Shown to every role: an Admin needs it to
-    // reassign, and a Sourcing Manager browsing the full registry needs to see
-    // which partners are already someone else's before offering to take one on.
-    "Sourcing Manager",
-    // Lead and booking counts are activity, not commercial terms — "how many leads
-    // has this partner brought us" is exactly what a Sourcing Manager is here to
-    // watch. Only the negotiated rate stays behind the commercial gate.
-    ...(canSeeCommercials ? ["Rate"] : []),
-    "Leads", "Bookings",
-    "Status", "Registered By", "Registered On",
-    ...(canEdit || canDelete ? [""] : []),
-  ];
-
-  const skeletonWidths = columns.map(c => COLUMN_BAR_WIDTHS[c] ?? 64);
   const showActions = canEdit || canDelete;
+
+  // Total column count: __select (if assign) + orderedVisibleCols (includes Sr. No.) + actions (if any)
+  const totalColCount = (canAssign ? 1 : 0) + orderedVisibleCols.length + (showActions ? 1 : 0);
+
+  /** Map column key → skeleton bar width. */
+  const COL_KEY_BAR_WIDTHS: Record<string, number> = {
+    __sr_no: 24, cp_name: 104, company: 112, primary_contact: 96, phone: 84,
+    rera: 96, gst: 108, office_address: 160, sourcing_manager: 96, rate: 40,
+    leads: 24, bookings: 24, status: 56, registered_by: 88, registered_on: 78,
+  };
+  const skeletonWidths = [
+    ...(canAssign ? [14] : []),
+    ...orderedVisibleCols.map(c => COL_KEY_BAR_WIDTHS[c.key] ?? 64),
+    ...(showActions ? [64] : []),
+  ];
 
   return (
     <div className="flex flex-col h-full overflow-hidden p-6">
@@ -435,6 +446,34 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
             placeholder="Search name, phone, GST" className={`${inputCls} pl-7 w-52`}
           />
         </div>
+
+        <div className="relative">
+          <button
+            ref={adjustBtnRef}
+            onClick={() => setAdjustOpen(!adjustOpen)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${adjustOpen
+              ? isDark ? "bg-[#9E217B]/20 text-[#d946a8]" : "bg-[#9E217B]/10 text-[#9E217B]"
+              : `${t.textMuted} ${isDark ? "hover:bg-[#222]" : "hover:bg-slate-100"}`
+              }`}
+            title="Adjust columns"
+          >
+            <FaSlidersH className="text-[10px]" />
+            <span className="hidden sm:inline">Adjust</span>
+          </button>
+          <AdjustColumnsPopover
+            open={adjustOpen}
+            onClose={() => setAdjustOpen(false)}
+            anchorRef={adjustBtnRef}
+            allOrderedCols={allOrderedCols}
+            hiddenCols={tpHiddenCols}
+            mandatoryKeys={mandatoryKeys}
+            toggleColumnVisibility={toggleColumnVisibility}
+            moveColumn={moveColumn}
+            resetToDefaults={resetToDefaults}
+            isDark={isDark}
+            accent="#9E217B"
+          />
+        </div>
       </div>
 
       {/* Appears only with a selection, so the toolbar doesn't sit there empty. */}
@@ -492,38 +531,35 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
         <table className="w-full text-left border-collapse">
           <thead className={`sticky top-0 z-10 border-b border-gray-600 ${t.tableHead || (isDark ? "bg-[#1a1a1a]" : "bg-slate-50")}`}>
             <tr className={`text-[11px] uppercase ${t.textMuted}`}>
-              {columns.map((h, i) => {
-                // Non-filterable columns: checkbox and actions
-                if (h === "__select") {
+              {/* Fixed: select-all checkbox */}
+              {canAssign && (
+                <th key="__select" className="px-4 py-3 whitespace-nowrap font-bold">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleAllVisible}
+                    className="cursor-pointer accent-[#9E217B]"
+                    aria-label="Select all visible partners"
+                  />
+                </th>
+              )}
+
+              {/* Dynamic columns from orderedVisibleCols (includes Sr. No.) */}
+              {orderedVisibleCols.map(col => {
+                // Sr. No. — plain header, no filter/sort/drag
+                if (col.key === SR_NO_KEY) {
                   return (
-                    <th key="__select" className="px-4 py-3 whitespace-nowrap font-bold">
-                      <input
-                        type="checkbox"
-                        checked={allVisibleSelected}
-                        onChange={toggleAllVisible}
-                        className="cursor-pointer accent-[#9E217B]"
-                        aria-label="Select all visible partners"
-                      />
+                    <th key={SR_NO_KEY} className={`px-3 py-3 whitespace-nowrap font-bold ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+                      #
                     </th>
                   );
                 }
-                if (h === "") {
-                  return <th key={`actions-${i}`} className="px-4 py-3 whitespace-nowrap font-bold" />;
-                }
 
-                // Map display header to filterable column key
-                const colKeyMap: Record<string, string> = {
-                  "CP Name": "cp_name", "Company": "company", "Primary Contact": "primary_contact",
-                  "Phone": "phone", "RERA": "rera", "GST": "gst", "Office Address": "office_address",
-                  "Sourcing Manager": "sourcing_manager", "Rate": "rate", "Leads": "leads",
-                  "Bookings": "bookings", "Status": "status", "Registered By": "registered_by",
-                  "Registered On": "registered_on",
-                };
-                const colKey = colKeyMap[h];
-                const fcol = colKey ? filterableColMap.get(colKey) : undefined;
+                const { className: dragCls, ...dragRest } = getThDragProps(col.key);
+                const fcol = filterableColMap.get(col.key);
 
                 if (!fcol) {
-                  return <th key={`${h}-${i}`} className="px-4 py-3 whitespace-nowrap font-bold">{h}</th>;
+                  return <th key={col.key} className={`px-4 py-3 whitespace-nowrap font-bold ${dragCls}`} {...dragRest}>{col.label}</th>;
                 }
 
                 const isFiltered = !!(colFilters[fcol.key] && colFilters[fcol.key]!.size > 0);
@@ -531,7 +567,7 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
                 const isActive = isFiltered || isSorted;
 
                 return (
-                  <th key={fcol.key} className="px-4 py-3 whitespace-nowrap font-bold relative">
+                  <th key={fcol.key} className={`px-4 py-3 whitespace-nowrap font-bold relative ${dragCls}`} {...dragRest}>
                     <button
                       type="button"
                       onClick={e => { e.stopPropagation(); setOpenFilterCol(openFilterCol === fcol.key ? null : fcol.key); }}
@@ -571,6 +607,9 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
                   </th>
                 );
               })}
+
+              {/* Fixed: actions column */}
+              {showActions && <th key="__actions" className="px-4 py-3 whitespace-nowrap font-bold" />}
             </tr>
           </thead>
           <tbody>
@@ -580,7 +619,7 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
             {loading && (
               <CpTableSkeletonRows
                 isDark={isDark}
-                columns={columns.length}
+                columns={totalColCount}
                 rows={8}
                 widths={skeletonWidths}
                 cellClass="px-4 py-3"
@@ -589,7 +628,7 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
 
             {!loading && partners.length === 0 && listError && (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-16 text-center">
+                <td colSpan={totalColCount} className="px-4 py-16 text-center">
                   <FaTimes className="mx-auto mb-3 text-2xl text-red-500" />
                   <p className={`text-sm font-bold mb-1 ${t.text}`}>Could not load channel partners</p>
                   <p className={`text-xs mb-4 ${t.textMuted}`}>{listError}</p>
@@ -603,7 +642,7 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
 
             {!loading && !(partners.length === 0 && listError) && visible.length === 0 && (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-16 text-center">
+                <td colSpan={totalColCount} className="px-4 py-16 text-center">
                   <FaUserTie className={`mx-auto mb-3 text-2xl ${t.textFaint}`} />
                   <p className={`text-sm font-bold mb-1 ${t.text}`}>
                     {search ? "No partners match your search"
@@ -624,14 +663,113 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
               </tr>
             )}
 
-            {!loading && visible.map(p => {
+            {!loading && visible.map((p, rowIdx) => {
               const noRate = p.default_commission_rate === null || p.default_commission_rate === undefined;
               const registeredOn = fmtDate(p.created_at);
+
+              /** Render a single data cell by column key. */
+              const renderCell = (colKey: string) => {
+                switch (colKey) {
+                  case SR_NO_KEY:
+                    return (
+                      <td key={SR_NO_KEY} className={`px-3 py-3 whitespace-nowrap text-[11px] font-semibold ${isDark ? "text-slate-500" : "text-slate-400"}`}>
+                        {getSrNo(rowIdx)}
+                      </td>
+                    );
+                  case "cp_name":
+                    return <td key="cp_name" className={`px-4 py-3 font-bold whitespace-nowrap ${t.text}`}>{p.name}</td>;
+                  case "company":
+                    return <td key="company" className={`px-4 py-3 ${t.textMuted}`}>{p.company_name || dash(t)}</td>;
+                  case "primary_contact":
+                    return <td key="primary_contact" className={`px-4 py-3 ${t.textMuted}`}>{p.owner_contact_person || dash(t)}</td>;
+                  case "phone":
+                    return <td key="phone" className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{p.phone || dash(t)}</td>;
+                  case "rera":
+                    return <td key="rera" className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{p.rera_registration_no || dash(t)}</td>;
+                  case "gst":
+                    return <td key="gst" className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{p.gst_number || dash(t)}</td>;
+                  case "office_address":
+                    return (
+                      <td key="office_address" className={`px-4 py-3 ${t.textMuted}`}>
+                        {p.office_address
+                          ? <span className="block max-w-[200px] truncate" title={p.office_address}>{p.office_address}</span>
+                          : dash(t)}
+                      </td>
+                    );
+                  case "sourcing_manager":
+                    return (
+                      <td key="sourcing_manager" className="px-4 py-3 whitespace-nowrap">
+                        {p.assigned_sourcing_manager_name ? (
+                          <span className={`font-semibold ${t.text}`}>
+                            {p.assigned_sourcing_manager_name}
+                            {p.assigned_sourcing_manager_active === false && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-red-500/15 text-red-500">
+                                inactive
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-500">
+                            Unassigned
+                          </span>
+                        )}
+                      </td>
+                    );
+                  case "rate":
+                    return (
+                      <td key="rate" className="px-4 py-3">
+                        {noRate ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-500 whitespace-nowrap">
+                            Not set
+                          </span>
+                        ) : (
+                          <span className={`font-bold ${t.text}`}>{p.default_commission_rate}%</span>
+                        )}
+                      </td>
+                    );
+                  case "leads":
+                    return (
+                      <td key="leads" className="px-4 py-3">
+                        <span className={Number(p.lead_count || 0) > 0 ? `font-bold ${t.text}` : t.textFaint}>
+                          {p.lead_count ?? 0}
+                        </span>
+                      </td>
+                    );
+                  case "bookings":
+                    return (
+                      <td key="bookings" className="px-4 py-3">
+                        <span className={Number(p.booking_count || 0) > 0 ? `font-bold ${t.text}` : t.textFaint}>
+                          {p.booking_count ?? 0}
+                        </span>
+                      </td>
+                    );
+                  case "status":
+                    return (
+                      <td key="status" className="px-4 py-3">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${p.status === "active"
+                          ? "bg-emerald-500/15 text-emerald-500"
+                          : "bg-gray-500/15 text-gray-500"
+                          }`}>
+                          {p.status === "active" ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                    );
+                  case "registered_by":
+                    return (
+                      <td key="registered_by" className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>
+                        {p.created_by || <span className={t.textFaint}>Auto (lead intake)</span>}
+                      </td>
+                    );
+                  case "registered_on":
+                    return <td key="registered_on" className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{registeredOn || dash(t)}</td>;
+                  default:
+                    return <td key={colKey} className="px-4 py-3" />;
+                }
+              };
+
               return (
                 <tr
                   key={p.id}
-                  // Row click drills into commission history — only meaningful for
-                  // roles that can see it, so the row isn't clickable otherwise.
                   onClick={canSeeCommercials ? () => setSelectedPartner(p) : undefined}
                   className={`text-xs ${canSeeCommercials ? "cursor-pointer" : ""} ${t.tableRow} ${isDark ? "border-b border-[#222]" : ""} ${selectedSet.has(p.id) ? (isDark ? "bg-[#9E217B]/10" : "bg-[#9E217B]/5") : ""
                     }`}
@@ -641,7 +779,6 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
                       <input
                         type="checkbox"
                         checked={selectedSet.has(p.id)}
-                        // Row click drills into commissions; ticking must not do that too.
                         onClick={e => e.stopPropagation()}
                         onChange={() => toggleOne(p.id)}
                         className="cursor-pointer accent-[#9E217B]"
@@ -649,86 +786,14 @@ function ChannelPartnerListView({ user, isDark, t, permissions, title }: Props) 
                       />
                     </td>
                   )}
-                  <td className={`px-4 py-3 font-bold whitespace-nowrap ${t.text}`}>{p.name}</td>
-                  <td className={`px-4 py-3 ${t.textMuted}`}>{p.company_name || dash(t)}</td>
-                  <td className={`px-4 py-3 ${t.textMuted}`}>{p.owner_contact_person || dash(t)}</td>
-                  <td className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{p.phone || dash(t)}</td>
-                  <td className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{p.rera_registration_no || dash(t)}</td>
-                  <td className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{p.gst_number || dash(t)}</td>
-                  {/* Addresses are long; truncated with the full value on hover. */}
-                  <td className={`px-4 py-3 ${t.textMuted}`}>
-                    {p.office_address
-                      ? <span className="block max-w-[200px] truncate" title={p.office_address}>{p.office_address}</span>
-                      : dash(t)}
-                  </td>
 
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    {p.assigned_sourcing_manager_name ? (
-                      <span className={`font-semibold ${t.text}`}>
-                        {p.assigned_sourcing_manager_name}
-                        {/* A partner whose owner has since been deactivated is
-                            effectively unowned — flagged rather than silently
-                            reading as assigned. */}
-                        {p.assigned_sourcing_manager_active === false && (
-                          <span className="ml-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-red-500/15 text-red-500">
-                            inactive
-                          </span>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-500">
-                        Unassigned
-                      </span>
-                    )}
-                  </td>
-
-                  {canSeeCommercials && (
-                    <td className="px-4 py-3">
-                      {noRate ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-500 whitespace-nowrap">
-                          Not set
-                        </span>
-                      ) : (
-                        <span className={`font-bold ${t.text}`}>{p.default_commission_rate}%</span>
-                      )}
-                    </td>
-                  )}
-
-                  {/* Emphasized when non-zero: a partner who has actually delivered
-                      should stand out from the many who have registered and not yet. */}
-                  <td className="px-4 py-3">
-                    <span className={Number(p.lead_count || 0) > 0 ? `font-bold ${t.text}` : t.textFaint}>
-                      {p.lead_count ?? 0}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={Number(p.booking_count || 0) > 0 ? `font-bold ${t.text}` : t.textFaint}>
-                      {p.booking_count ?? 0}
-                    </span>
-                  </td>
-
-                  <td className="px-4 py-3">
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${p.status === "active"
-                      ? "bg-emerald-500/15 text-emerald-500"
-                      : "bg-gray-500/15 text-gray-500"
-                      }`}>
-                      {p.status === "active" ? "Active" : "Inactive"}
-                    </span>
-                  </td>
-                  {/* Legacy partners discovered from lead intake have no created_by —
-                      "Auto (lead intake)" is more honest than a blank cell. */}
-                  <td className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>
-                    {p.created_by || <span className={t.textFaint}>Auto (lead intake)</span>}
-                  </td>
-                  <td className={`px-4 py-3 whitespace-nowrap ${t.textMuted}`}>{registeredOn || dash(t)}</td>
+                  {orderedVisibleCols.map(col => renderCell(col.key))}
 
                   {showActions && (
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
                         {canEdit && (
                           <button
-                            // Row click drills into commissions; this button must not
-                            // trigger that as well.
                             onClick={e => { e.stopPropagation(); openEdit(p); }}
                             className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap ${noRate && canSeeCommercials ? t.btnPrimary : `${t.textMuted} ${isDark ? "hover:bg-[#222]" : "hover:bg-slate-100"}`
                               }`}

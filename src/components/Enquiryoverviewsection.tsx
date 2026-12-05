@@ -54,7 +54,9 @@
    component paginates instead. Those can be deleted from the parent.
    ══════════════════════════════════════════════════════════════════════════ */
 
-import React, { useEffect, useMemo, useState, useRef } from "react";
+import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 
 function DraggableTableContainer({ children, className, isDark }: { children: React.ReactNode, className?: string, isDark: boolean }) {
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -835,131 +837,33 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
         };
     }, []);
 
-    /* ── column visibility (persisted) ── */
-    const [hiddenCols, setHiddenCols] = useState<Set<string>>(
-        () => new Set(COLUMNS.filter((c) => c.defaultHidden).map((c) => c.key))
+    /* ── column preferences (order, visibility, drag-and-drop) ── */
+    const tableColDefs: TableColumnDef[] = useMemo(() =>
+        COLUMNS.map(c => ({ key: c.key, label: c.label, mandatory: c.locked })),
+        []
     );
+    const {
+        orderedVisibleCols: _tpVisibleCols, allOrderedCols: _tpAllCols,
+        hiddenCols, mandatoryKeys: _tpMandatory, colOrder,
+        isCustomizing, setIsCustomizing,
+        draggedCol, dragOverCol,
+        getThDragProps,
+        toggleColumnVisibility: _tpToggleVis,
+        moveColumn: _tpMoveCol,
+        resetToDefaults: _tpReset,
+        getSrNo,
+    } = useTablePreferences({ tableId: "enquiry_overview", columns: tableColDefs });
+    const [eoAdjustOpen, setEoAdjustOpen] = useState(false);
+    const eoAdjustRef = useRef<HTMLButtonElement>(null);
 
-    useEffect(() => {
-        try {
-            const saved = localStorage.getItem(COLS_STORAGE_KEY);
-            if (saved) setHiddenCols(new Set(JSON.parse(saved)));
-        } catch {
-            /* ignore */
-        }
-    }, []);
-
-    const persistCols = (next: Set<string>) => {
-        setHiddenCols(next);
-        try {
-            localStorage.setItem(COLS_STORAGE_KEY, JSON.stringify([...next]));
-        } catch {
-            /* ignore */
-        }
-    };
-
-    /* ── column reordering (persisted) ── */
-    const defaultColOrder = useMemo(() => COLUMNS.map((c) => c.key), []);
-    const [colOrder, setColOrder] = useState<string[]>(defaultColOrder);
-    const [isCustomizing, setIsCustomizing] = useState(false);
-
-    useEffect(() => {
-        try {
-            const saved = localStorage.getItem(COL_ORDER_STORAGE_KEY);
-            if (saved) {
-                const parsed = JSON.parse(saved) as string[];
-                // Validate parsed elements against current COLUMNS
-                const validSaved = parsed.filter((k) => COLUMNS.some((c) => c.key === k));
-                // Append any newly added columns missing from saved layout
-                const missing = defaultColOrder.filter((k) => !validSaved.includes(k));
-                setColOrder([...validSaved, ...missing]);
-            }
-        } catch {
-            /* ignore */
-        }
-    }, [defaultColOrder]);
-
-    const persistColOrder = (next: string[]) => {
-        setColOrder(next);
-        try {
-            localStorage.setItem(COL_ORDER_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-            /* ignore */
-        }
-    };
-
-    const orderedColumns = useMemo(() => {
+    // Map hook output back to full Column objects for rendering
+    const visibleColumns = useMemo(() => {
+        const keySet = new Set(_tpVisibleCols.filter(c => c.key !== SR_NO_KEY).map(c => c.key));
         return colOrder
-            .map((key) => COLUMNS.find((c) => c.key === key))
+            .filter(k => keySet.has(k))
+            .map(k => COLUMNS.find(c => c.key === k))
             .filter(Boolean) as Column[];
-    }, [colOrder]);
-
-    const visibleColumns = useMemo(
-        () => orderedColumns.filter((c) => c.locked || !hiddenCols.has(c.key)),
-        [orderedColumns, hiddenCols]
-    );
-
-    /* ── drag and drop state ── */
-    const [draggedCol, setDraggedCol] = useState<string | null>(null);
-    const [dragOverCol, setDragOverCol] = useState<string | null>(null);
-
-    const handleDragStart = (e: React.DragEvent | React.TouchEvent, colKey: string) => {
-        setDraggedCol(colKey);
-    };
-
-    const handleDragOver = (e: React.DragEvent, colKey: string) => {
-        e.preventDefault(); // Necessary to allow dropping
-        if (colKey !== dragOverCol) {
-            setDragOverCol(colKey);
-        }
-    };
-
-    const handleDrop = (e: React.DragEvent, targetKey: string) => {
-        e.preventDefault();
-        if (draggedCol && draggedCol !== targetKey) {
-            const oldIdx = colOrder.indexOf(draggedCol);
-            const newIdx = colOrder.indexOf(targetKey);
-            const newOrder = [...colOrder];
-            newOrder.splice(oldIdx, 1);
-            newOrder.splice(newIdx, 0, draggedCol);
-            persistColOrder(newOrder);
-        }
-        setDraggedCol(null);
-        setDragOverCol(null);
-    };
-
-    const handleDragEnd = () => {
-        setDraggedCol(null);
-        setDragOverCol(null);
-    };
-
-    // Basic touch support for swapping
-    const handleTouchMove = (e: React.TouchEvent) => {
-        if (!isCustomizing || !draggedCol) return;
-        const touch = e.touches[0];
-        const target = document.elementFromPoint(touch.clientX, touch.clientY);
-        const targetTh = target?.closest("th[data-colkey]");
-        if (targetTh) {
-            const targetKey = targetTh.getAttribute("data-colkey");
-            if (targetKey && targetKey !== dragOverCol) {
-                setDragOverCol(targetKey);
-            }
-        }
-    };
-
-    const handleTouchEnd = () => {
-        if (!isCustomizing) return;
-        if (draggedCol && dragOverCol && draggedCol !== dragOverCol) {
-            const oldIdx = colOrder.indexOf(draggedCol);
-            const newIdx = colOrder.indexOf(dragOverCol);
-            const newOrder = [...colOrder];
-            newOrder.splice(oldIdx, 1);
-            newOrder.splice(newIdx, 0, draggedCol);
-            persistColOrder(newOrder);
-        }
-        setDraggedCol(null);
-        setDragOverCol(null);
-    };
+    }, [_tpVisibleCols, colOrder]);
 
     /* ── sorting ── */
     const [sortKey, setSortKey] = useState<string | null>("lead_no");
@@ -1153,7 +1057,7 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
         ]
     );
 
-    const colSpan = visibleColumns.length + (selectMode ? 1 : 0);
+    const colSpan = visibleColumns.length + 1 + (selectMode ? 1 : 0); // +1 for Sr. No.
 
     /* ══════════════════════════ render ══════════════════════════ */
     return (
@@ -1237,43 +1141,30 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
 
                     {/* right */}
                     <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:ml-auto mobile-compact-toolbar">
-                        <ToolbarButton
-                            onClick={() => setIsCustomizing(!isCustomizing)}
-                            icon={<FaSlidersH className="text-[10px] sm:text-[11px]" />}
-                            isDark={isDark}
-                            active={isCustomizing}
-                            title="Customize column layout"
+                        <button
+                            ref={eoAdjustRef}
+                            onClick={() => setEoAdjustOpen(!eoAdjustOpen)}
+                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] sm:text-[11px] font-bold cursor-pointer transition-colors ${eoAdjustOpen
+                                ? isDark ? "bg-[#9E217B]/20 text-[#d946a8]" : "bg-[#9E217B]/10 text-[#9E217B]"
+                                : isDark ? "bg-white/5 text-slate-400 hover:bg-white/10" : "bg-black/5 text-slate-500 hover:bg-black/10"
+                            }`}
+                            title="Adjust columns"
                         >
-                            <span className="hidden sm:inline">{isCustomizing ? "Done" : "Customize"}</span>
-                        </ToolbarButton>
-
-                        {isCustomizing && (
-                            <ToolbarButton
-                                onClick={() => {
-                                    setColOrder(defaultColOrder);
-                                    persistColOrder(defaultColOrder);
-                                    setIsCustomizing(false);
-                                }}
-                                icon={<FaUndo className="text-[10px] sm:text-[11px]" />}
-                                isDark={isDark}
-                                title="Reset layout to default"
-                            >
-                                <span className="hidden sm:inline">Reset</span>
-                            </ToolbarButton>
-                        )}
-
-                        <ColumnSelector
-                            columns={COLUMNS.map((c) => ({ key: c.key, label: c.label, locked: c.locked }))}
-                            hidden={hiddenCols}
-                            onToggle={(key) => {
-                                const next = new Set(hiddenCols);
-                                next.has(key) ? next.delete(key) : next.add(key);
-                                persistCols(next);
-                            }}
-                            onReset={() =>
-                                persistCols(new Set(COLUMNS.filter((c) => c.defaultHidden).map((c) => c.key)))
-                            }
+                            <FaSlidersH className="text-[10px] sm:text-[11px]" />
+                            <span className="hidden sm:inline">Adjust</span>
+                        </button>
+                        <AdjustColumnsPopover
+                            open={eoAdjustOpen}
+                            onClose={() => setEoAdjustOpen(false)}
+                            anchorRef={eoAdjustRef}
+                            allOrderedCols={_tpAllCols}
+                            hiddenCols={hiddenCols}
+                            mandatoryKeys={_tpMandatory}
+                            toggleColumnVisibility={_tpToggleVis}
+                            moveColumn={_tpMoveCol}
+                            resetToDefaults={_tpReset}
                             isDark={isDark}
+                            accent="#9E217B"
                         />
 
                         <UploadLeadSheet mode="assign" isDark={isDark} onImported={refetch} />
@@ -1441,6 +1332,10 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                                         />
                                     </th>
                                 )}
+                                {/* Sr. No. header */}
+                                <th className={`px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap border-b text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider min-w-[48px] ${isDark ? "border-white/[0.06]" : "border-gray-200"}`}>
+                                    Sr. No.
+                                </th>
                                 {visibleColumns.map((col) => {
                                     const sortable = !!col.sortValue;
                                     const filterable = !!(col.sortValue || col.filterValue);
@@ -1449,43 +1344,30 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                                         columnFilters.has(col.key) &&
                                         (columnFilters.get(col.key)?.size ?? 0) > 0;
                                     const isOpen = openFilter?.colKey === col.key;
-
-                                    const isBeingDragged = draggedCol === col.key;
-                                    const isDropTarget = dragOverCol === col.key && draggedCol !== col.key;
-                                    const draggedIdx = draggedCol ? colOrder.indexOf(draggedCol) : -1;
-                                    const dropIdx = colOrder.indexOf(col.key);
-
-                                    // Determine edge highlighting based on drag direction
-                                    const dropIndicatorClass = isDropTarget
-                                        ? draggedIdx < dropIdx
-                                            ? "shadow-[-2px_0_0_#d946a8_inset] bg-[#9E217B]/10"
-                                            : "shadow-[2px_0_0_#d946a8_inset] bg-[#9E217B]/10"
-                                        : "";
+                                    const dragProps = getThDragProps(col.key);
 
                                     return (
                                         <th
                                             key={col.key}
-                                            data-colkey={col.key}
-                                            draggable={isCustomizing}
-                                            onDragStart={isCustomizing ? (e) => handleDragStart(e, col.key) : undefined}
-                                            onDragOver={isCustomizing ? (e) => handleDragOver(e, col.key) : undefined}
-                                            onDrop={isCustomizing ? (e) => handleDrop(e, col.key) : undefined}
-                                            onDragEnd={isCustomizing ? handleDragEnd : undefined}
-                                            onTouchStart={isCustomizing ? (e) => handleDragStart(e, col.key) : undefined}
-                                            onTouchMove={isCustomizing ? handleTouchMove : undefined}
-                                            onTouchEnd={isCustomizing ? handleTouchEnd : undefined}
+                                            data-colkey={dragProps["data-colkey"]}
+                                            draggable={dragProps.draggable}
+                                            onDragStart={dragProps.onDragStart}
+                                            onDragOver={dragProps.onDragOver}
+                                            onDrop={dragProps.onDrop}
+                                            onDragEnd={dragProps.onDragEnd}
+                                            onTouchStart={dragProps.onTouchStart}
+                                            onTouchMove={dragProps.onTouchMove}
+                                            onTouchEnd={dragProps.onTouchEnd}
                                             onMouseDown={(e) => {
-                                                if (isCustomizing) e.stopPropagation(); // Prevent DraggableTableContainer from horizontal scrolling
+                                                if (isCustomizing) e.stopPropagation();
                                             }}
                                             className={`
-                        group px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap border-b transition-all duration-150
+                        group px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap border-b
                         text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider
                         ${col.minWidth}
                         ${isDark ? "border-white/[0.06]" : "border-gray-200"}
                         ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"}
-                        ${isCustomizing ? "cursor-grab active:cursor-grabbing touch-none select-none hover:bg-black/5 dark:hover:bg-white/5" : ""}
-                        ${isBeingDragged ? "opacity-30 bg-black/10 dark:bg-white/10" : ""}
-                        ${dropIndicatorClass}
+                        ${dragProps.className}
                       `}
                                         >
                                             <span
@@ -1625,17 +1507,17 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
                                             onNavigateToSales={onNavigateToSales}
                                             colSpan={colSpan}
                                         >
-                                            {visibleColumns.map((col, colIdx) => (
+                                            {/* Sr. No. cell */}
+                                            <td className={`px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap border-b text-[11px] sm:text-xs font-semibold ${isDark ? "border-white/[0.04] text-slate-500" : "border-gray-100 text-slate-400"} ${isDuplicate ? "relative before:absolute before:left-0 before:top-0 before:bottom-0 before:w-[3px] before:bg-amber-500" : ""}`}>
+                                                {(page - 1) * rowsPerPage + rowIdx + 1}
+                                            </td>
+                                            {visibleColumns.map((col) => (
                                                 <td
                                                     key={col.key}
                                                     className={`
                             px-3 py-2 sm:px-4 sm:py-2.5 whitespace-nowrap border-b text-[12px] sm:text-[13px]
                             ${isDark ? "border-white/[0.04]" : "border-gray-100"}
                             ${col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left"}
-                            ${colIdx === 0 && isDuplicate
-                                                            ? "relative before:absolute before:left-0 before:top-0 before:bottom-0 before:w-[3px] before:bg-amber-500"
-                                                            : ""
-                                                        }
                           `}
                                                 >
                                                     {col.render(lead, ctx)}

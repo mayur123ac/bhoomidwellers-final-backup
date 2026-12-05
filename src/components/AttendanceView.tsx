@@ -1,11 +1,13 @@
 "use client";
-import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { FaCheckCircle, FaClipboardList, FaCheck, FaChevronDown, FaChevronUp } from "react-icons/fa";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { FaCheckCircle, FaClipboardList, FaCheck, FaChevronDown, FaChevronUp, FaSlidersH, FaGripVertical } from "react-icons/fa";
 import { useAttendance } from "@/components/AttendanceContext";
 import ColumnFilterDropdown, { FilterableColumnHeader, useColumnFilters, type FilterableColumn } from "@/components/ColumnFilterDropdown";
 import { motion, AnimatePresence } from "framer-motion";
 import AppleDatePicker from "@/components/AppleDatePicker";
 import { computeFirstToLastSeconds, formatDurationHM } from "@/lib/attendance/sessionDuration";
+import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
+import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 
 /** Ordinal suffix: 1→1st, 2→2nd, 3→3rd, 11→11th, etc. */
 const ordinal = (n: number): string => {
@@ -157,12 +159,12 @@ export default function AttendanceView({
     applyFilter, applySort, clearAllFilters, filterRows, sortRows,
   } = useColumnFilters();
 
-  const attendanceCols: FilterableColumn[] = [
-    { key: "status", label: "Status" },
-    { key: "employee", label: "Employee" },
-    { key: "markAttendanceTime", label: "Mark Attendance Time" },
-    { key: "dayCompletedAt", label: "Day Completed At" },
-    { key: "workingHours", label: "Working Hours" },
+  const attendanceCols: TableColumnDef[] = [
+    { key: "status", label: "Status", type: "text" },
+    { key: "employee", label: "Employee", type: "text", mandatory: true },
+    { key: "markAttendanceTime", label: "Mark Attendance Time", type: "text" },
+    { key: "dayCompletedAt", label: "Day Completed At", type: "text" },
+    { key: "workingHours", label: "Working Hours", type: "text" },
   ];
 
   /** Map a session row + column key to the display string used for filtering / sorting. */
@@ -198,6 +200,16 @@ export default function AttendanceView({
       return rec;
     });
   }, [getDisplayValue]);
+
+  // ── Table column customization ───────────────────────────────────────────────
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    isCustomizing, setIsCustomizing,
+    getThDragProps, toggleColumnVisibility, moveColumn, resetToDefaults, getSrNo,
+  } = useTablePreferences({ tableId: "attendance", columns: attendanceCols });
+
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
+  const [adjustOpen, setAdjustOpen] = useState(false);
 
   const showToast = (msg: string, ok: boolean) => {
     setToast({ msg, ok });
@@ -528,6 +540,35 @@ export default function AttendanceView({
               <FaClipboardList className={isDark ? "text-[#9E217B]" : "text-[#9E217B]"} />
               Session Log
             </h3>
+            <div className="flex items-center gap-2">
+              <button
+                ref={adjustBtnRef}
+                onClick={() => { setAdjustOpen(o => !o); setIsCustomizing(p => !p); }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                  adjustOpen
+                    ? isDark ? "bg-white/15 text-white" : "bg-black/10 text-black"
+                    : isDark
+                      ? "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                      : "bg-black/5 text-slate-500 hover:bg-black/10 hover:text-black"
+                }`}
+                title="Adjust columns"
+              >
+                <FaSlidersH className="text-[10px]" />
+                <span className="hidden sm:inline">Adjust</span>
+              </button>
+              <AdjustColumnsPopover
+                open={adjustOpen}
+                onClose={() => { setAdjustOpen(false); setIsCustomizing(false); }}
+                anchorRef={adjustBtnRef}
+                allOrderedCols={allOrderedCols}
+                hiddenCols={hiddenCols}
+                mandatoryKeys={mandatoryKeys}
+                toggleColumnVisibility={toggleColumnVisibility}
+                moveColumn={moveColumn}
+                resetToDefaults={resetToDefaults}
+                isDark={isDark}
+              />
+            </div>
           </div>
 
           {/* ── Desktop table ── */}
@@ -535,40 +576,71 @@ export default function AttendanceView({
             <table className="w-full text-left whitespace-nowrap">
               <thead>
                 <tr>
-                  {attendanceCols.map((col) => (
-                    <FilterableColumnHeader
-                      key={col.key}
-                      column={col}
-                      isFiltered={!!colFilters[col.key]}
-                      colSort={colSort}
-                      isOpen={openFilterCol === col.key}
-                      onToggle={() => setOpenFilterCol(openFilterCol === col.key ? null : col.key)}
-                      isDark={isDark}
-                      accent={isDark ? "#0A84FF" : "#007AFF"}
-                      className={`px-4 py-2.5 text-[10px] sm:text-[11px] font-medium uppercase tracking-wider relative ${isDark ? "text-[#8E8E93] border-b border-[#38383A]" : "text-[#8E8E93] border-b border-[#E5E5EA]"}`}
-                    >
-                      {openFilterCol === col.key && (
-                        <ColumnFilterDropdown
-                          column={col}
-                          data={filterData}
-                          activeFilter={colFilters[col.key] ?? null}
-                          activeSort={colSort?.key === col.key ? colSort : null}
-                          onApply={(vals) => applyFilter(col.key, vals)}
-                          onSort={(dir) => applySort(col.key, dir)}
-                          onClose={() => setOpenFilterCol(null)}
-                          isDark={isDark}
-                          accent={isDark ? "#0A84FF" : "#007AFF"}
-                        />
-                      )}
-                    </FilterableColumnHeader>
-                  ))}
+                  {orderedVisibleCols.map((col) => {
+                    if (col.key === SR_NO_KEY) {
+                      return (
+                        <th key={col.key} className={`px-3 py-2.5 text-[10px] sm:text-[11px] font-medium uppercase tracking-wider whitespace-nowrap ${isDark ? "text-[#8E8E93] border-b border-[#38383A]" : "text-[#8E8E93] border-b border-[#E5E5EA]"}`}>
+                          {col.label}
+                        </th>
+                      );
+                    }
+                    const dragProps = getThDragProps(col.key);
+                    const isOpen = openFilterCol === col.key;
+                    return (
+                      <FilterableColumnHeader
+                        key={col.key}
+                        column={{
+                          ...col,
+                          label: isCustomizing ? (
+                            <div className="flex items-center gap-1.5 pointer-events-none whitespace-nowrap">
+                              <FaGripVertical className="opacity-50 shrink-0" />
+                              <span>{col.label}</span>
+                            </div>
+                          ) : col.label,
+                        } as any}
+                        isFiltered={!!colFilters[col.key]}
+                        colSort={colSort}
+                        isOpen={isOpen}
+                        onToggle={() => {
+                          if (isCustomizing) return;
+                          setOpenFilterCol(isOpen ? null : col.key);
+                        }}
+                        isDark={isDark}
+                        accent={isDark ? "#0A84FF" : "#007AFF"}
+                        className={`px-4 py-2.5 text-[10px] sm:text-[11px] font-medium uppercase tracking-wider relative ${isDark ? "text-[#8E8E93] border-b border-[#38383A]" : "text-[#8E8E93] border-b border-[#E5E5EA]"} ${dragProps.className}`}
+                        data-colkey={dragProps["data-colkey"]}
+                        draggable={dragProps.draggable}
+                        onDragStart={dragProps.onDragStart}
+                        onDragOver={dragProps.onDragOver}
+                        onDrop={dragProps.onDrop}
+                        onDragEnd={dragProps.onDragEnd}
+                        onTouchStart={dragProps.onTouchStart}
+                        onTouchMove={dragProps.onTouchMove}
+                        onTouchEnd={dragProps.onTouchEnd}
+                      >
+                        {isOpen && !isCustomizing && (
+                          <ColumnFilterDropdown
+                            column={col}
+                            data={filterData}
+                            activeFilter={colFilters[col.key] ?? null}
+                            activeSort={colSort?.key === col.key ? colSort : null}
+                            onApply={(vals) => applyFilter(col.key, vals)}
+                            onSort={(dir) => applySort(col.key, dir)}
+                            onClose={() => setOpenFilterCol(null)}
+                            isDark={isDark}
+                            accent={isDark ? "#0A84FF" : "#007AFF"}
+                          />
+                        )}
+                      </FilterableColumnHeader>
+                    );
+                  })}
                 </tr>
               </thead>
 
               <tbody>
                 {isFutureDate ? (
                   <tr>
-                    <td colSpan={5} className="py-12 text-center">
+                    <td colSpan={orderedVisibleCols.length} className="py-12 text-center">
                       <div className="flex flex-col items-center gap-1.5">
                         <span className="text-3xl opacity-50">📅</span>
                         <p className={`text-[13px] sm:text-[14px] font-semibold tracking-tight ${isDark ? "text-white" : "text-black"}`}>No Data Available</p>
@@ -578,7 +650,7 @@ export default function AttendanceView({
                   </tr>
                 ) : isLoading ? (
                   <tr>
-                    <td colSpan={5} className="py-10 text-center">
+                    <td colSpan={orderedVisibleCols.length} className="py-10 text-center">
                       <div className="flex items-center justify-center gap-2.5">
                         <div className="w-4 h-4 rounded-full border-[2px] border-[#8E8E93] border-t-transparent animate-spin" />
                         <span className={`text-[12px] sm:text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Loading...</span>
@@ -587,7 +659,7 @@ export default function AttendanceView({
                   </tr>
                 ) : filteredSessions.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-12 text-center">
+                    <td colSpan={orderedVisibleCols.length} className="py-12 text-center">
                       <div className="flex flex-col items-center gap-1.5">
                         <span className="text-3xl opacity-50">📭</span>
                         <p className={`text-[13px] sm:text-[14px] font-semibold tracking-tight ${isDark ? "text-white" : "text-black"}`}>No attendance record</p>
@@ -608,76 +680,95 @@ export default function AttendanceView({
                     return (
                       <React.Fragment key={i}>
                       <tr className={`transition-colors ${isDark ? "hover:bg-white/[0.03]" : "hover:bg-black/[0.02]"}`}>
-                        {/* Status */}
-                        <td className={`px-4 py-3 ${borderCls(isLast && !periodHistoryOpen)}`}>
-                          <div className="flex flex-col gap-1.5">
-                            {isAlreadyMarked ? (
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] sm:text-[12px] font-semibold tracking-wide ${st.cls}`}>
-                                  <FaCheckCircle className="text-[12px]" /> {st.label}
-                                </span>
-                                {isRemarkDay && (
-                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold tracking-wide ${isDark ? "text-[#BF5AF2] bg-[rgba(191,90,242,0.15)]" : "text-[#AF52DE] bg-[#F5EAFA]"}`}>
-                                    Remarked &middot; {ordinal(tp)} period
+                        {orderedVisibleCols.map((col) => {
+                          if (col.key === SR_NO_KEY) {
+                            return (
+                              <td key={col.key} className={`px-3 py-3 whitespace-nowrap text-[11px] font-semibold ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"} ${borderCls(isLast && !periodHistoryOpen)}`}>
+                                {getSrNo(i)}
+                              </td>
+                            );
+                          }
+                          switch (col.key) {
+                            case "status":
+                              return (
+                                <td key={col.key} className={`px-4 py-3 ${borderCls(isLast && !periodHistoryOpen)}`}>
+                                  <div className="flex flex-col gap-1.5">
+                                    {isAlreadyMarked ? (
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] sm:text-[12px] font-semibold tracking-wide ${st.cls}`}>
+                                          <FaCheckCircle className="text-[12px]" /> {st.label}
+                                        </span>
+                                        {isRemarkDay && (
+                                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold tracking-wide ${isDark ? "text-[#BF5AF2] bg-[rgba(191,90,242,0.15)]" : "text-[#AF52DE] bg-[#F5EAFA]"}`}>
+                                            Remarked &middot; {ordinal(tp)} period
+                                          </span>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <AttendanceCheckbox
+                                        sessionId={s.session_id ?? s.id}
+                                        isMarking={isCurrentlyMarking}
+                                        isDark={isDark}
+                                        statusBadge={st}
+                                        onSubmit={() => handleMarkAttendance(s)}
+                                      />
+                                    )}
+                                    {isRemarkDay && (
+                                      <button
+                                        onClick={togglePeriodHistory}
+                                        className={`inline-flex items-center gap-1 text-[11px] font-medium tracking-tight w-fit ${isDark ? "text-[#0A84FF] hover:text-[#409CFF]" : "text-[#007AFF] hover:text-[#005BB5]"}`}
+                                      >
+                                        {periodHistoryOpen ? <FaChevronUp className="text-[9px]" /> : <FaChevronDown className="text-[9px]" />}
+                                        View History
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              );
+                            case "employee":
+                              return (
+                                <td key={col.key} className={`px-4 py-3 font-medium tracking-tight text-[12px] sm:text-[13px] ${isDark ? "text-white" : "text-black"} ${borderCls(isLast && !periodHistoryOpen)}`}>
+                                  {s.name || adminUser.name}
+                                </td>
+                              );
+                            case "markAttendanceTime":
+                              return (
+                                <td key={col.key} className={`px-4 py-3 text-[12px] sm:text-[13px] font-medium tracking-tight ${isDark ? "text-[#EBEBF5]" : "text-[#333333]"} ${borderCls(isLast && !periodHistoryOpen)}`}>
+                                  {s.attendance_marked_at
+                                    ? fmtIST(s.attendance_marked_at)
+                                    : <span className="text-[#8E8E93]">—</span>}
+                                </td>
+                              );
+                            case "dayCompletedAt":
+                              return (
+                                <td key={col.key} className={`px-4 py-3 text-[12px] sm:text-[13px] font-medium tracking-tight ${borderCls(isLast && !periodHistoryOpen)}`}>
+                                  {s.attendance_completed_at
+                                    ? <span className={isDark ? "text-[#EBEBF5]" : "text-[#333333]"}>{fmtIST(s.attendance_completed_at)}</span>
+                                    : selectedDate === todayStr && sessions.length > 0
+                                      ? <span className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>In Progress</span>
+                                      : <span className="text-[#8E8E93]">—</span>}
+                                </td>
+                              );
+                            case "workingHours":
+                              return (
+                                <td key={col.key} className={`px-4 py-3 font-mono text-[12px] sm:text-[13px] font-semibold tracking-tight ${borderCls(isLast && !periodHistoryOpen)}`}>
+                                  <span className={wh.text === "—"
+                                    ? "text-[#8E8E93]"
+                                    : isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>
+                                    {wh.text}
                                   </span>
-                                )}
-                              </div>
-                            ) : (
-                              <AttendanceCheckbox
-                                sessionId={s.session_id ?? s.id}
-                                isMarking={isCurrentlyMarking}
-                                isDark={isDark}
-                                statusBadge={st}
-                                onSubmit={() => handleMarkAttendance(s)}
-                              />
-                            )}
-                            {isRemarkDay && (
-                              <button
-                                onClick={togglePeriodHistory}
-                                className={`inline-flex items-center gap-1 text-[11px] font-medium tracking-tight w-fit ${isDark ? "text-[#0A84FF] hover:text-[#409CFF]" : "text-[#007AFF] hover:text-[#005BB5]"}`}
-                              >
-                                {periodHistoryOpen ? <FaChevronUp className="text-[9px]" /> : <FaChevronDown className="text-[9px]" />}
-                                View History
-                              </button>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Employee */}
-                        <td className={`px-4 py-3 font-medium tracking-tight text-[12px] sm:text-[13px] ${isDark ? "text-white" : "text-black"} ${borderCls(isLast && !periodHistoryOpen)}`}>
-                          {s.name || adminUser.name}
-                        </td>
-
-                        {/* Mark Attendance Time */}
-                        <td className={`px-4 py-3 text-[12px] sm:text-[13px] font-medium tracking-tight ${isDark ? "text-[#EBEBF5]" : "text-[#333333]"} ${borderCls(isLast && !periodHistoryOpen)}`}>
-                          {s.attendance_marked_at
-                            ? fmtIST(s.attendance_marked_at)
-                            : <span className="text-[#8E8E93]">—</span>}
-                        </td>
-
-                        {/* Day Completed At */}
-                        <td className={`px-4 py-3 text-[12px] sm:text-[13px] font-medium tracking-tight ${borderCls(isLast && !periodHistoryOpen)}`}>
-                          {s.attendance_completed_at
-                            ? <span className={isDark ? "text-[#EBEBF5]" : "text-[#333333]"}>{fmtIST(s.attendance_completed_at)}</span>
-                            : selectedDate === todayStr && sessions.length > 0
-                              ? <span className={isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>In Progress</span>
-                              : <span className="text-[#8E8E93]">—</span>}
-                        </td>
-
-                        {/* Working Hours */}
-                        <td className={`px-4 py-3 font-mono text-[12px] sm:text-[13px] font-semibold tracking-tight ${borderCls(isLast && !periodHistoryOpen)}`}>
-                          <span className={wh.text === "—"
-                            ? "text-[#8E8E93]"
-                            : isDark ? "text-[#0A84FF]" : "text-[#007AFF]"}>
-                            {wh.text}
-                          </span>
-                        </td>
+                                </td>
+                              );
+                            default:
+                              return <td key={col.key} className={`px-4 py-3 ${borderCls(isLast && !periodHistoryOpen)}`}>—</td>;
+                          }
+                        })}
                       </tr>
 
                       {/* ── Period History Expandable ── */}
                       {isRemarkDay && periodHistoryOpen && (
                         <tr>
-                          <td colSpan={5} className={`px-0 py-0 ${borderCls(isLast)}`}>
+                          <td colSpan={orderedVisibleCols.length} className={`px-0 py-0 ${borderCls(isLast)}`}>
                             <PeriodHistory
                               periods={periods}
                               loading={periodsLoading}
