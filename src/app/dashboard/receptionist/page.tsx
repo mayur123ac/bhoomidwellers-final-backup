@@ -24,7 +24,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
 import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import {
-  FaThLarge, FaCog, FaBell, FaTimes, FaClipboardList,
+  FaThLarge, FaCog, FaBell, FaTimes, FaClipboardList, FaSlidersH,
   FaChevronLeft, FaRobot, FaPaperPlane, FaCalendarAlt, FaEye, FaEyeSlash,
   FaPhoneAlt, FaUserCircle, FaBriefcase, FaSearch, FaDownload,
   FaFileInvoice, FaHandshake, FaUniversity, FaUsers, FaFileAlt,
@@ -1215,6 +1215,34 @@ export default function ReceptionistDashboard() {
     try { localStorage.setItem(ALL_LEADS_COLS_KEY, JSON.stringify([...next])); } catch { /* ignore */ }
   };
   const visibleAllLeadsCols = ALL_LEADS_COLUMNS.filter(c => c.locked || !hiddenAllLeadsCols.has(c.key));
+  // ── Column preferences (order / visibility / drag) ──
+  const prefColumns = useMemo(
+    () => ALL_LEADS_COLUMNS.map((c: any) => ({
+      ...c,
+      mandatory: c.key === "lead_no" || c.key === "client_name",
+    })) as TableColumnDef[],
+    [],
+  );
+  const {
+    orderedVisibleCols, allOrderedCols, hiddenCols, mandatoryKeys,
+    setIsCustomizing, getThDragProps,
+    toggleColumnVisibility, moveColumn, resetToDefaults,
+  } = useTablePreferences({ tableId: "recep_all_leads", columns: prefColumns });
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setIsCustomizing(adjustOpen); }, [adjustOpen, setIsCustomizing]);
+
+  // Lead No. and Client Name are sticky with fixed left offsets (0 / 88px),
+  // so they stay pinned first. Sr. No. is dropped because Lead No. already serves.
+  const visibleCols = useMemo(() => {
+    const pinned = ["lead_no", "client_name"]
+      .map(k => prefColumns.find(c => c.key === k))
+      .filter(Boolean) as TableColumnDef[];
+    const rest = orderedVisibleCols.filter(
+      c => c.key !== SR_NO_KEY && c.key !== "lead_no" && c.key !== "client_name",
+    );
+    return [...pinned, ...rest];
+  }, [orderedVisibleCols, prefColumns]);
   // Per-column filter (column key → Set of accepted display values, or null = no filter)
   const [rcpColFilters, setRcpColFilters] = useState<Record<string, Set<string> | null>>({});
   // Column-level sort (overrides default sr_no desc sort when active)
@@ -3053,15 +3081,30 @@ export default function ReceptionistDashboard() {
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto ml-auto">
-                    <ColumnSelector
-                      columns={ALL_LEADS_COLUMNS}
-                      hidden={hiddenAllLeadsCols}
-                      onToggle={key => {
-                        const next = new Set(hiddenAllLeadsCols);
-                        next.has(key) ? next.delete(key) : next.add(key);
-                        persistAllLeadsCols(next);
-                      }}
-                      onReset={() => persistAllLeadsCols(new Set<string>())}
+                    <button
+                      ref={adjustBtnRef}
+                      onClick={() => setAdjustOpen(o => !o)}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${adjustOpen
+                        ? isDark ? "bg-white/15 text-white" : "bg-black/10 text-black"
+                        : isDark
+                          ? "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                          : "bg-black/5 text-slate-500 hover:bg-black/10 hover:text-black"
+                        }`}
+                      title="Adjust columns"
+                    >
+                      <FaSlidersH className="text-[10px]" />
+                      <span className="hidden sm:inline">Adjust</span>
+                    </button>
+                    <AdjustColumnsPopover
+                      open={adjustOpen}
+                      onClose={() => setAdjustOpen(false)}
+                      anchorRef={adjustBtnRef}
+                      allOrderedCols={allOrderedCols}
+                      hiddenCols={hiddenCols}
+                      mandatoryKeys={mandatoryKeys}
+                      toggleColumnVisibility={toggleColumnVisibility}
+                      moveColumn={moveColumn}
+                      resetToDefaults={resetToDefaults}
                       isDark={isDark}
                     />
                     <ToolbarButton
@@ -3111,7 +3154,8 @@ export default function ReceptionistDashboard() {
                   >
                     <thead>
                       <tr className={`${isDark ? "bg-[#1C1C1E]" : "bg-white"} border-b ${isDark ? "border-white/[0.08]" : "border-black/[0.06]"}`}>
-                        {visibleAllLeadsCols.map(col => {
+                        {visibleCols.map(col => {
+                          const dragProps = getThDragProps(col.key);
                           const isFiltered = !!(rcpColFilters[col.key]);
                           const isSorted = rcpColSort?.key === col.key;
                           const stickyBase = col.key === 'lead_no'
@@ -3122,11 +3166,22 @@ export default function ReceptionistDashboard() {
                           return (
                             <th
                               key={col.key}
-                              className={`px-4 py-3 text-[12px] font-medium capitalize tracking-tight relative ${isDark ? 'text-gray-400' : 'text-gray-500'} ${stickyBase}`}
+                              className={`px-4 py-3 text-[12px] font-medium capitalize tracking-tight relative ${isDark ? 'text-gray-400' : 'text-gray-500'} ${stickyBase} ${col.key === 'lead_no' || col.key === 'client_name' ? '' : dragProps.className}`}
                               style={
                                 col.key === 'lead_no' ? { minWidth: '88px', maxWidth: '88px' } :
                                   col.key === 'client_name' ? { minWidth: '180px', maxWidth: '180px' } : {}
                               }
+                              {...(dragProps.draggable && col.key !== 'lead_no' && col.key !== 'client_name' ? {
+                                draggable: dragProps.draggable,
+                                "data-colkey": dragProps["data-colkey"],
+                                onDragStart: dragProps.onDragStart,
+                                onDragOver: dragProps.onDragOver,
+                                onDrop: dragProps.onDrop,
+                                onDragEnd: dragProps.onDragEnd,
+                                onTouchStart: dragProps.onTouchStart,
+                                onTouchMove: dragProps.onTouchMove,
+                                onTouchEnd: dragProps.onTouchEnd,
+                              } : {})}
                             >
                               <button
                                 type="button"
@@ -3170,10 +3225,10 @@ export default function ReceptionistDashboard() {
 
                     <tbody className={`divide-y ${isDark ? "divide-white/[0.04]" : "divide-black/[0.04]"}`}>
                       {isFetchingEnquiries ? (
-                        <SkeletonRows rows={8} cols={visibleAllLeadsCols.length} isDark={isDark} />
+                        <SkeletonRows rows={8} cols={visibleCols.length} isDark={isDark} />
                       ) : receptionistLeads.length === 0 ? (
                         <tr>
-                          <td colSpan={visibleAllLeadsCols.length}>
+                          <td colSpan={visibleCols.length}>
                             <EmptyState onReset={() => setSearchRecep("")} hasFilters={!!searchRecep} isDark={isDark} />
                           </td>
                         </tr>
@@ -3185,144 +3240,132 @@ export default function ReceptionistDashboard() {
                           onClick={() => { setSelectedLead(enquiry); setActiveTab("detail"); }}
                         >
                           {/* Lead No */}
-                          <td
-                            className={`px-4 py-3 text-[13px] font-medium tabular-nums tracking-tight md:sticky md:left-0 md:z-10 transition-colors duration-200 ${isDark
-                              ? "text-[#D946A8] group-hover:text-[#F472C9] md:bg-[#1C1C1E] md:group-hover:bg-[#222224]"
-                              : "text-[#9E217B] group-hover:text-[#7A185F] md:bg-white md:group-hover:bg-[#F9FAFB]"
-                              }`}
-                            style={{ minWidth: '88px', maxWidth: '88px' }}
-                          >
-                            #{enquiry.sr_no || enquiry.id}
-                          </td>
-
-                          {/* Client Name & Badges */}
-                          <td
-                            className={`px-4 py-3 md:sticky md:left-[88px] md:z-10 transition-colors duration-200 ${isDark
-                              ? "md:bg-[#1C1C1E] md:group-hover:bg-[#222224] md:shadow-[inset_-1px_0_0_0_rgba(255,255,255,0.08)]"
-                              : "md:bg-white md:group-hover:bg-[#F9FAFB] md:shadow-[inset_-1px_0_0_0_rgba(0,0,0,0.06)]"
-                              }`}
-                            style={{ minWidth: '180px', maxWidth: '180px' }}
-                          >
-                            <div className="flex flex-col gap-1">
-                              <div className={`truncate text-[13px] font-medium ${isDark ? "text-gray-100" : "text-gray-900"}`}>
-                                {enquiry.name}
-                              </div>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                {enquiry.lead_classification === "RETURNING_LEAD" && (
-                                  <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium tracking-wide ${isDark ? "bg-emerald-500/15 text-emerald-400" : "bg-emerald-50 text-emerald-700"
-                                    }`}>
-                                    Revisit
-                                  </span>
-                                )}
-                                <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium tracking-wide ${isDark ? "bg-white/10 text-gray-300" : "bg-gray-100 text-gray-600"
-                                  }`}>
-                                  {(enquiry.visitNumber ?? 1)} {(enquiry.visitNumber ?? 1) === 1 ? "Visit" : "Visits"}
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* Site Location */}
-                          {!hiddenAllLeadsCols.has("site_location") && (
-                            <td className={`px-4 py-3 text-[13px] ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                              {enquiry.siteLocationName || <span className="opacity-30">—</span>}
-                            </td>
-                          )}
-
-                          {/* Source */}
-                          {!hiddenAllLeadsCols.has("source") && (
-                            <td className={`px-4 py-3 text-[13px] ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                              {enquiry.source || <span className="opacity-30">—</span>}
-                            </td>
-                          )}
-
-                          {/* CP Details */}
-                          {!hiddenAllLeadsCols.has("cp_name") && (
-                            <td className={`px-4 py-3 text-[13px] truncate max-w-[120px] ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                              {enquiry.cp_name || <span className="opacity-30">—</span>}
-                            </td>
-                          )}
-                          {!hiddenAllLeadsCols.has("cp_company") && (
-                            <td className={`px-4 py-3 text-[13px] truncate max-w-[120px] ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                              {enquiry.cp_company || <span className="opacity-30">—</span>}
-                            </td>
-                          )}
-                          {!hiddenAllLeadsCols.has("cp_phone") && (
-                            <td className={`px-4 py-3 text-[13px] tabular-nums truncate max-w-[120px] ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-                              {enquiry.cp_phone || <span className="opacity-30">—</span>}
-                            </td>
-                          )}
-
-                          {/* Budget */}
-                          {!hiddenAllLeadsCols.has("budget") && (
-                            <td className={`px-4 py-3 text-[13px] font-medium tabular-nums ${isDark ? "text-gray-200" : "text-gray-800"}`}>
-                              {enquiry.salesBudget || enquiry.budget || <span className="opacity-30 font-normal">—</span>}
-                            </td>
-                          )}
-
-                          {/* Phone Numbers */}
-                          {!hiddenAllLeadsCols.has("phone") && (
-                            <td className="px-4 py-3 text-[13px] tabular-nums" onClick={(e) => e.stopPropagation()}>
-                              <InlineContactField
-                                label=""
-                                value={enquiry.phone}
-                                fieldType="tel"
-                                isDark={isDark}
-                                theme={t}
-                                mono
-                                canEdit={user?.role?.toLowerCase() === "admin"}
-                                onSave={async (val) => {
-                                  const r = await contactFieldSave(enquiry.id, "phone", val);
-                                  if (!r.success) throw new Error(r.message);
-                                  setEnquiries(prev => prev.map(e => e.id === enquiry.id ? { ...e, phone: val } : e));
-                                  showToast("Contact details updated successfully.");
-                                }}
-                              />
-                            </td>
-                          )}
-                          {!hiddenAllLeadsCols.has("alt_phone") && (
-                            <td className="px-4 py-3 text-[13px] tabular-nums" onClick={(e) => e.stopPropagation()}>
-                              <InlineContactField
-                                label=""
-                                value={enquiry.altPhone}
-                                fieldType="tel"
-                                isDark={isDark}
-                                theme={t}
-                                mono
-                                canEdit={user?.role?.toLowerCase() === "admin"}
-                                onSave={async (val) => {
-                                  const r = await contactFieldSave(enquiry.id, "alt_phone", val);
-                                  if (!r.success) throw new Error(r.message);
-                                  setEnquiries(prev => prev.map(e => e.id === enquiry.id ? { ...e, altPhone: val, alt_phone: val } : e));
-                                  showToast("Contact details updated successfully.");
-                                }}
-                              />
-                            </td>
-                          )}
-
-                          {/* Dates */}
-                          {!hiddenAllLeadsCols.has("date_created") && (
-                            <td className={`px-4 py-3 text-[13px] tabular-nums min-w-[120px] ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-                              {enquiry.date}
-                            </td>
-                          )}
-                          {!hiddenAllLeadsCols.has("backdated") && (
-                            <td className={`px-4 py-3 text-[13px] tabular-nums min-w-[120px] ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-                              {enquiry.autoDateEnabled === false && enquiry.enquiryDate
-                                ? formatDate(enquiry.enquiryDate).split(",")[0]
-                                : <span className="opacity-30">—</span>}
-                            </td>
-                          )}
-
-                          {/* Sales Manager */}
-                          {!hiddenAllLeadsCols.has("sales_manager") && (
-                            <td className="px-4 py-3">
-                              <span className={`inline-flex items-center px-2 py-1 rounded-full text-[11px] font-medium tracking-tight ${isDark ? "bg-white/5 text-gray-300 border border-white/5" : "bg-black/[0.03] text-gray-700 border border-black/5"
-                                }`}>
-                                {enquiry.assignedTo || "Unassigned"}
-                              </span>
-                            </td>
-                          )}
+                          {visibleCols.map(col => {
+                            const muted = `px-4 py-3 text-[13px] ${isDark ? "text-gray-400" : "text-gray-600"}`;
+                            const dashEl = <span className="opacity-30">—</span>;
+                            switch (col.key) {
+                              case "lead_no":
+                                return (
+                                  <td
+                                    key={col.key}
+                                    className={`px-4 py-3 text-[13px] font-medium tabular-nums tracking-tight md:sticky md:left-0 md:z-10 transition-colors duration-200 ${isDark
+                                      ? "text-[#D946A8] group-hover:text-[#F472C9] md:bg-[#1C1C1E] md:group-hover:bg-[#222224]"
+                                      : "text-[#9E217B] group-hover:text-[#7A185F] md:bg-white md:group-hover:bg-[#F9FAFB]"
+                                      }`}
+                                    style={{ minWidth: '88px', maxWidth: '88px' }}
+                                  >
+                                    #{enquiry.sr_no || enquiry.id}
+                                  </td>
+                                );
+                              case "client_name":
+                                return (
+                                  <td
+                                    key={col.key}
+                                    className={`px-4 py-3 md:sticky md:left-[88px] md:z-10 transition-colors duration-200 ${isDark
+                                      ? "md:bg-[#1C1C1E] md:group-hover:bg-[#222224] md:shadow-[inset_-1px_0_0_0_rgba(255,255,255,0.08)]"
+                                      : "md:bg-white md:group-hover:bg-[#F9FAFB] md:shadow-[inset_-1px_0_0_0_rgba(0,0,0,0.06)]"
+                                      }`}
+                                    style={{ minWidth: '180px', maxWidth: '180px' }}
+                                  >
+                                    <div className="flex flex-col gap-1">
+                                      <div className={`truncate text-[13px] font-medium ${isDark ? "text-gray-100" : "text-gray-900"}`}>
+                                        {enquiry.name}
+                                      </div>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        {enquiry.lead_classification === "RETURNING_LEAD" && (
+                                          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium tracking-wide ${isDark ? "bg-emerald-500/15 text-emerald-400" : "bg-emerald-50 text-emerald-700"}`}>
+                                            Revisit
+                                          </span>
+                                        )}
+                                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium tracking-wide ${isDark ? "bg-white/10 text-gray-300" : "bg-gray-100 text-gray-600"}`}>
+                                          {(enquiry.visitNumber ?? 1)} {(enquiry.visitNumber ?? 1) === 1 ? "Visit" : "Visits"}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </td>
+                                );
+                              case "site_location":
+                                return <td key={col.key} className={muted}>{enquiry.siteLocationName || dashEl}</td>;
+                              case "source":
+                                return <td key={col.key} className={muted}>{enquiry.source || dashEl}</td>;
+                              case "cp_name":
+                                return <td key={col.key} className={`${muted} truncate max-w-[120px]`}>{enquiry.cp_name || dashEl}</td>;
+                              case "cp_company":
+                                return <td key={col.key} className={`${muted} truncate max-w-[120px]`}>{enquiry.cp_company || dashEl}</td>;
+                              case "cp_phone":
+                                return <td key={col.key} className={`${muted} tabular-nums truncate max-w-[120px]`}>{enquiry.cp_phone || dashEl}</td>;
+                              case "budget":
+                                return (
+                                  <td key={col.key} className={`px-4 py-3 text-[13px] font-medium tabular-nums ${isDark ? "text-gray-200" : "text-gray-800"}`}>
+                                    {enquiry.salesBudget || enquiry.budget || <span className="opacity-30 font-normal">—</span>}
+                                  </td>
+                                );
+                              case "phone":
+                                return (
+                                  <td key={col.key} className="px-4 py-3 text-[13px] tabular-nums" onClick={(e) => e.stopPropagation()}>
+                                    <InlineContactField
+                                      label=""
+                                      value={enquiry.phone}
+                                      fieldType="tel"
+                                      isDark={isDark}
+                                      theme={t}
+                                      mono
+                                      canEdit={user?.role?.toLowerCase() === "admin"}
+                                      onSave={async (val) => {
+                                        const r = await contactFieldSave(enquiry.id, "phone", val);
+                                        if (!r.success) throw new Error(r.message);
+                                        setEnquiries(prev => prev.map(e => e.id === enquiry.id ? { ...e, phone: val } : e));
+                                        showToast("Contact details updated successfully.");
+                                      }}
+                                    />
+                                  </td>
+                                );
+                              case "alt_phone":
+                                return (
+                                  <td key={col.key} className="px-4 py-3 text-[13px] tabular-nums" onClick={(e) => e.stopPropagation()}>
+                                    <InlineContactField
+                                      label=""
+                                      value={enquiry.altPhone}
+                                      fieldType="tel"
+                                      isDark={isDark}
+                                      theme={t}
+                                      mono
+                                      canEdit={user?.role?.toLowerCase() === "admin"}
+                                      onSave={async (val) => {
+                                        const r = await contactFieldSave(enquiry.id, "alt_phone", val);
+                                        if (!r.success) throw new Error(r.message);
+                                        setEnquiries(prev => prev.map(e => e.id === enquiry.id ? { ...e, altPhone: val, alt_phone: val } : e));
+                                        showToast("Contact details updated successfully.");
+                                      }}
+                                    />
+                                  </td>
+                                );
+                              case "date_created":
+                                return (
+                                  <td key={col.key} className={`px-4 py-3 text-[13px] tabular-nums min-w-[120px] ${isDark ? "text-gray-400" : "text-gray-500"}`}>
+                                    {enquiry.date}
+                                  </td>
+                                );
+                              case "backdated":
+                                return (
+                                  <td key={col.key} className={`px-4 py-3 text-[13px] tabular-nums min-w-[120px] ${isDark ? "text-gray-400" : "text-gray-500"}`}>
+                                    {enquiry.autoDateEnabled === false && enquiry.enquiryDate
+                                      ? formatDate(enquiry.enquiryDate).split(",")[0]
+                                      : dashEl}
+                                  </td>
+                                );
+                              case "sales_manager":
+                                return (
+                                  <td key={col.key} className="px-4 py-3">
+                                    <span className={`inline-flex items-center px-2 py-1 rounded-full text-[11px] font-medium tracking-tight ${isDark ? "bg-white/5 text-gray-300 border border-white/5" : "bg-black/[0.03] text-gray-700 border border-black/5"}`}>
+                                      {enquiry.assignedTo || "Unassigned"}
+                                    </span>
+                                  </td>
+                                );
+                              default:
+                                return <td key={col.key} className={muted}>{dashEl}</td>;
+                            }
+                          })}
                         </tr>
                       ))}
 
@@ -3343,8 +3386,8 @@ export default function ReceptionistDashboard() {
                         disabled={currentPage <= 1 || isFetchingEnquiries}
                         onClick={() => goToPage(currentPage - 1)}
                         className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${currentPage <= 1 || isFetchingEnquiries
-                            ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
-                            : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
+                          ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
+                          : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
                           }`}
                       >
                         Previous
@@ -3356,8 +3399,8 @@ export default function ReceptionistDashboard() {
                         disabled={currentPage >= totalPages || isFetchingEnquiries}
                         onClick={() => goToPage(currentPage + 1)}
                         className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors ${currentPage >= totalPages || isFetchingEnquiries
-                            ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
-                            : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
+                          ? `cursor-not-allowed ${isDark ? "text-gray-600 bg-white/[0.03]" : "text-gray-300 bg-black/[0.02]"}`
+                          : `cursor-pointer ${isDark ? "text-gray-200 bg-white/[0.06] hover:bg-white/[0.1]" : "text-gray-700 bg-black/[0.04] hover:bg-black/[0.07]"}`
                           }`}
                       >
                         Next
