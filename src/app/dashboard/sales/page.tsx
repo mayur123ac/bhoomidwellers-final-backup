@@ -1473,7 +1473,7 @@ function SalesManagerView({
   // Which column's filter popover is currently open
   const [openDbFilterCol, setOpenDbFilterCol] = useState<string | null>(null);
   // Column visibility is now managed by useTablePreferences (smHiddenCols)
-  const hiddenDbCols = smHiddenCols;
+
   const downloadCSV = (data: any[], filename: string) => {
     if (!data?.length) return;
     const headers = Object.keys(data[0]);
@@ -2432,7 +2432,7 @@ function SalesManagerView({
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${smAdjustOpen
                       ? "bg-[#B01A79]/15 text-[#B01A79]"
                       : isDark ? "bg-white/5 text-slate-400 hover:bg-white/10" : "bg-black/5 text-slate-500 hover:bg-black/10"
-                    }`}
+                      }`}
                     title="Adjust columns"
                   >
                     <FaSlidersH className="text-[10px]" />
