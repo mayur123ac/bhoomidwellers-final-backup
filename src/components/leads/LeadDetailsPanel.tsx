@@ -12,7 +12,8 @@ import type { DealScoreData } from "./LeadDetailsHeader";
 import LeadPersonalInfo from "./LeadPersonalInfo";
 import LeadDealStagePanel from "./LeadDealStagePanel";
 import LeadFollowUpPanel from "./LeadFollowUpPanel";
-import SourcingManagerChat from "./SourcingManagerChat";
+import LeadCpFeedbackPanel from "./LeadCpFeedbackPanel";
+import { useCpFeedbackUnread, canUseCpFeedbackClient } from "@/components/cpFeedback/useCpFeedback";
 import type { LeadPermissions, LeadUser, LeadDetailsTheme } from "./types";
 
 const LoanDealView = dynamic(() => import("@/components/LoanDealView"), { ssr: false });
@@ -203,6 +204,9 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
 
   const [detailTab, setDetailTab] = useState<"personal" | "loan">("personal");
   const [rightPanel, setRightPanel] = useState<"dealstage" | "followups" | "smchat">("dealstage");
+  // CP Feedback: only roles in the feature see the button (the API enforces it too).
+  const canUseCpFeedback = canUseCpFeedbackClient(currentUser?.role) && lead?.source === "Channel Partner";
+  const cpFeedbackUnread = useCpFeedbackUnread(canUseCpFeedback);
 
   // Derive a refresh signal for DealStageTimeline — increments when follow-ups
   // change (sales form submit, site visit schedule, etc.) so the pipeline re-fetches.
@@ -254,7 +258,8 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
         onOpenBookingView={onOpenBookingView}
         onDeleteLead={onDeleteLead}
         onFollowUps={() => setRightPanel(rightPanel === "followups" ? "dealstage" : "followups")}
-        onFeedbackToSM={() => setRightPanel(rightPanel === "smchat" ? "dealstage" : "smchat")}
+        onFeedbackToSM={canUseCpFeedback ? () => setRightPanel(rightPanel === "smchat" ? "dealstage" : "smchat") : undefined}
+        cpFeedbackUnread={cpFeedbackUnread.byLead[String(lead?.id)] ?? 0}
         followUpCount={followUps.length}
         formatDate={formatDate}
         isReturningLead={isReturningLead}
@@ -488,7 +493,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
           {/* Right column content */}
           <div key={rightPanel} className="lp-fade flex-1 min-h-[500px] lg:min-h-full overflow-y-auto custom-scrollbar">
             {rightPanel === "smchat" ? (
-              <SourcingManagerChat
+              <LeadCpFeedbackPanel
                 lead={lead}
                 currentUser={currentUser}
                 isDark={isDark}

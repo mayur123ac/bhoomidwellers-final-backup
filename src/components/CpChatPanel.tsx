@@ -30,6 +30,8 @@ import {
   IoCloudUploadOutline,
   IoTrashOutline,
 } from "react-icons/io5";
+import CpFeedbackThread from "./cpFeedback/CpFeedbackThread";
+import { useCpFeedbackUnread, canUseCpFeedbackClient } from "./cpFeedback/useCpFeedback";
 import {
   isImageMime, formatFileSize, fileExtLabel,
   ALLOWED_MIME_TYPES, MAX_FILE_SIZE, MAX_FILES_PER_SEND,
@@ -37,6 +39,7 @@ import {
 import dynamic from "next/dynamic";
 import BookingApplicationView from "./BookingApplicationView";
 import { useCpResource } from "@/lib/hooks/useCpResource";
+import { useDeltaPolling, DeltaHttpError } from "@/lib/hooks/useDeltaPolling";
 import {
   CpChatRailSkeleton,
   CpChatThreadSkeleton,
@@ -310,11 +313,10 @@ const ChatMessage = React.memo(function ChatMessage({
 
               {/* Image attachments */}
               {images.length > 0 && (
-                <div className={`${images.length === 1 ? '' : 'grid gap-1'} ${
-                  images.length === 2 ? 'grid-cols-2' :
+                <div className={`${images.length === 1 ? '' : 'grid gap-1'} ${images.length === 2 ? 'grid-cols-2' :
                   images.length >= 3 ? 'grid-cols-2' : ''
-                } ${m.mine ? accentBg : ''}`}
-                style={{ padding: images.length > 0 ? '3px' : undefined }}
+                  } ${m.mine ? accentBg : ''}`}
+                  style={{ padding: images.length > 0 ? '3px' : undefined }}
                 >
                   {images.map((img, i) => (
                     <AttachmentImage key={img.key || i} att={img} isDark={isDark} onLightbox={onLightbox} />
@@ -333,9 +335,8 @@ const ChatMessage = React.memo(function ChatMessage({
 
               {/* Text content */}
               {m.text ? (
-                <div className={`${hasAttachments ? 'px-4 pt-2 pb-2.5' : 'px-4 py-2.5'} ${
-                  !hasAttachments && m.mine ? accentBg : ''
-                }`}>
+                <div className={`${hasAttachments ? 'px-4 pt-2 pb-2.5' : 'px-4 py-2.5'} ${!hasAttachments && m.mine ? accentBg : ''
+                  }`}>
                   <p className="text-[15px] leading-snug whitespace-pre-wrap break-words">
                     {m.text}
                   </p>
@@ -545,7 +546,7 @@ const Composer = React.memo(function Composer({
     return () => {
       staged.forEach(s => { if (s.previewUrl) URL.revokeObjectURL(s.previewUrl); });
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const canSend = (draft.trim() || staged.length > 0) && !sending;
@@ -681,6 +682,12 @@ const Composer = React.memo(function Composer({
   );
 });
 
+// ── Feedback tab ────────────────────────────────────────────────────────────
+//
+// Rendered by components/cpFeedback/CpFeedbackThread, from /api/cp-feedback only.
+// Follow-ups, site-visit notes, reminders and CP chat messages are a separate
+// feature and are never shown or classified as feedback.
+
 function CpChatPanel({
   user, isDark, t, isAdmin = false, partnerListUrl, onBack, headerLabel,
 }: {
@@ -703,7 +710,8 @@ function CpChatPanel({
   const [listFilter, setListFilter] = useState<"All" | "Unread" | "Favourites">("All");
   const [favourites, setFavourites] = useState<Record<string, boolean>>({});
 
-  const [activeTab, setActiveTab] = useState<"chat" | "visits" | "enquiries" | "bookings">("chat");
+  const [activeTab, setActiveTab] = useState<"chat" | "feedback" | "visits" | "enquiries" | "bookings">("chat");
+  const feedbackUnread = useCpFeedbackUnread(canUseCpFeedbackClient(user?.role));
   const [rightTab, setRightTab] = useState<"details" | "about">("details");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
@@ -741,6 +749,65 @@ function CpChatPanel({
     try { setSeen(JSON.parse(localStorage.getItem("cpChatSeen") || "{}")); } catch { }
     try { setFavourites(JSON.parse(localStorage.getItem("cpChatFavourites") || "{}")); } catch { }
   }, []);
+
+  // ── Rail summary: unread count + last message time per partner ──
+  // Polled on the shared delta engine (5 s base, idle back-off, paused while the
+  // tab is hidden). "Seen" stays the browser marker above; partners never opened
+  // count from a one-time baseline so the first visit is not all unread.
+  const [summary, setSummary] = useState<Record<string, { lastAt: number; unread: number }>>({});
+  const seenRef = useRef(seen);
+  const lastSummaryRef = useRef("");
+  const activeCpRef = useRef<number | null>(null);
+  useEffect(() => { seenRef.current = seen; activeCpRef.current = cpId; });
+
+  const markSeen = useCallback((id: number) => {
+    setSeen(prev => {
+      const next = { ...prev, [String(id)]: Date.now() };
+      try { localStorage.setItem("cpChatSeen", JSON.stringify(next)); } catch { }
+      return next;
+    });
+    setSummary(prev => (prev[String(id)]?.unread ? { ...prev, [String(id)]: { ...prev[String(id)], unread: 0 } } : prev));
+  }, []);
+
+  const fetchSummary = useCallback(async (signal?: AbortSignal): Promise<"changes" | "idle"> => {
+    let baseline = 0;
+    try {
+      baseline = Number(localStorage.getItem("cpChatSeenBaseline")) || 0;
+      if (!baseline) { baseline = Date.now(); localStorage.setItem("cpChatSeenBaseline", String(baseline)); }
+    } catch { baseline = Date.now(); }
+    const res = await fetch("/api/channel-partners/chat-summary", {
+      method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", signal,
+      body: JSON.stringify({ seen: seenRef.current, baseline }),
+    });
+    if (!res.ok) throw new DeltaHttpError(res.status);
+    const json = await res.json();
+    if (!json?.success) throw new Error(json?.message || "Summary failed");
+    const next: Record<string, { lastAt: number; unread: number }> = {};
+    for (const it of json.data.items as { cpId: number; lastMessageAt: string; unread: number }[]) {
+      next[String(it.cpId)] = { lastAt: Date.parse(it.lastMessageAt) || 0, unread: it.unread };
+    }
+    // The open conversation is being read: keep its marker current instead of counting it.
+    const active = activeCpRef.current;
+    if (active != null && next[String(active)]?.unread) {
+      next[String(active)] = { ...next[String(active)], unread: 0 };
+      markSeen(active);
+    }
+    // Compare against the last applied payload (a ref: a setState updater may run later).
+    const json2 = JSON.stringify(next);
+    if (json2 === lastSummaryRef.current) return "idle";
+    lastSummaryRef.current = json2;
+    setSummary(next);
+    return "changes";
+  }, [markSeen]);
+
+  useDeltaPolling({
+    key: "cp-rail-summary",
+    activeMs: 5000,
+    initialDelayMs: 0,
+    getCursor: () => "summary",
+    fullRefresh: async () => { await fetchSummary(); },
+    poll: (_cursor, signal) => fetchSummary(signal),
+  });
 
   // When the partner list URL changes (e.g. switching sourcing managers),
   // clear the selected conversation so stale data from the previous context
@@ -786,106 +853,39 @@ function CpChatPanel({
     cursorRef.current = null;
     fingerprintRef.current = null;
     fetchChat(cpId);
-    setSeen(prev => {
-      const next = { ...prev, [String(cpId)]: Date.now() };
-      try { localStorage.setItem("cpChatSeen", JSON.stringify(next)); } catch { }
-      return next;
-    });
-  }, [cpId, fetchChat]);
+    markSeen(cpId);
+  }, [cpId, fetchChat, markSeen]);
 
   // ── Delta polling — delivers other users' messages without refresh ──
-  // Adaptive: 2s when active, slows to 5s after 15 idle polls, caps at 10s.
-  // Every 5 minutes: forced full refresh (catches deleted messages, refreshes presigned URLs).
-  useEffect(() => {
-    if (cpId == null) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let running = false;
-    let delay = 2000;
-    let idlePolls = 0;
-    let lastFullAt = Date.now();
-    const ctrl = new AbortController();
-    const FULL_REFRESH_MS = 5 * 60_000;
-
-    const poll = async () => {
-      if (stopped || running) return;
-      if (document.hidden) { timer = setTimeout(poll, delay); return; }
-      if (!cursorRef.current) { timer = setTimeout(poll, 2000); return; }
-      running = true;
-      try {
-        // Periodic full refresh for deleted messages + presigned URL renewal
-        if (Date.now() - lastFullAt > FULL_REFRESH_MS) {
-          await fetchChat(cpId);
-          lastFullAt = Date.now();
-          idlePolls = 0;
-          delay = 2000;
-        } else {
-          const res = await fetch(
-            `/api/channel-partners/${cpId}/chat?since=${encodeURIComponent(cursorRef.current)}`,
-            { cache: "no-store", signal: ctrl.signal }
-          );
-          if (!res.ok) {
-            const status = res.status;
-            if (status === 401 || status === 403 || status === 404) { stopped = true; return; }
-            throw new Error(`HTTP ${status}`);
-          }
-          const json = await res.json();
-          if (!json?.success) throw new Error(json?.message || "Poll failed");
-          const d = json.data;
-          if (d.fingerprint !== fingerprintRef.current) {
-            await fetchChat(cpId);
-            lastFullAt = Date.now();
-            idlePolls = 0;
-            delay = 2000;
-          } else if (d.messages?.length > 0) {
-            setChat((prev: any) => {
-              if (!prev) return prev;
-              const map = new Map((prev.messages || []).map((m: any) => [m.id, m]));
-              for (const m of d.messages) map.set(m.id, m);
-              return { ...prev, messages: [...map.values()].sort((a: any, b: any) => a.ts - b.ts) };
-            });
-            cursorRef.current = d.cursor;
-            fingerprintRef.current = d.fingerprint;
-            idlePolls = 0;
-            delay = 2000;
-          } else {
-            cursorRef.current = d.cursor;
-            idlePolls++;
-            // Adaptive: slow down when no activity
-            if (idlePolls > 30) delay = 10000;
-            else if (idlePolls > 15) delay = 5000;
-            else delay = 2000;
-          }
-        }
-      } catch (e: any) {
-        if (e?.name === "AbortError") return;
-        delay = Math.min(delay * 2, 30000);
-      } finally {
-        running = false;
-      }
-      if (!stopped) timer = setTimeout(poll, delay);
-    };
-
-    timer = setTimeout(poll, 2500);
-
-    const onVisible = () => {
-      if (!document.hidden && !running) {
-        // Resume fast polling on tab focus
-        idlePolls = 0;
-        delay = 2000;
-        clearTimeout(timer);
-        poll();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
-
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      ctrl.abort();
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [cpId, fetchChat]);
+  // The loop (2s active, adaptive idle back-off, exponential error back-off,
+  // pause while hidden, 5-minute full refresh) lives in useDeltaPolling and is
+  // shared with CP Feedback. This callback is only the chat-specific part.
+  useDeltaPolling({
+    key: cpId,
+    getCursor: () => cursorRef.current,
+    fullRefresh: () => (cpId == null ? Promise.resolve() : fetchChat(cpId)),
+    poll: async (cursor, signal) => {
+      const res = await fetch(
+        `/api/channel-partners/${cpId}/chat?since=${encodeURIComponent(cursor)}`,
+        { cache: "no-store", signal }
+      );
+      if (!res.ok) throw new DeltaHttpError(res.status);
+      const json = await res.json();
+      if (!json?.success) throw new Error(json?.message || "Poll failed");
+      const d = json.data;
+      if (d.fingerprint !== fingerprintRef.current) return "full";
+      cursorRef.current = d.cursor;
+      if (!(d.messages?.length > 0)) return "idle";
+      setChat((prev: any) => {
+        if (!prev) return prev;
+        const map = new Map((prev.messages || []).map((m: any) => [m.id, m]));
+        for (const m of d.messages) map.set(m.id, m);
+        return { ...prev, messages: [...map.values()].sort((a: any, b: any) => a.ts - b.ts) };
+      });
+      fingerprintRef.current = d.fingerprint;
+      return "changes";
+    },
+  });
 
   const partner = data?.partner;
   const railRow = partners.find(p => p.id === cpId);
@@ -901,14 +901,26 @@ function CpChatPanel({
       const matchSearch = !q || `${p.name || ""} ${p.company_name || ""} ${p.phone || ""} ${p.assigned_sourcing_manager_name || ""}`
         .toLowerCase().includes(q);
 
-      const lastAt = ts(p.updated_at || p.created_at);
-      const unread = lastAt > 0 && lastAt > (seen[String(p.id)] || 0);
+      const unread = (summary[String(p.id)]?.unread ?? 0) > 0 || (feedbackUnread.byCp[String(p.id)] ?? 0) > 0;
 
       if (listFilter === "Unread") return matchSearch && unread;
       if (listFilter === "Favourites") return matchSearch && !!favourites[String(p.id)];
       return matchSearch;
-    });
-  }, [partners, deferredSearch, listFilter, seen, favourites]);
+    })
+      // Newest conversation on top, like a messaging app: anything unread first,
+      // then by last message time; partners with no messages keep list order.
+      .map((p, i) => ({ p, i }))
+      .sort((a, b) => {
+        const ua = ((summary[String(a.p.id)]?.unread ?? 0) + (feedbackUnread.byCp[String(a.p.id)] ?? 0)) > 0 ? 1 : 0;
+        const ub = ((summary[String(b.p.id)]?.unread ?? 0) + (feedbackUnread.byCp[String(b.p.id)] ?? 0)) > 0 ? 1 : 0;
+        if (ua !== ub) return ub - ua;
+        const la = summary[String(a.p.id)]?.lastAt ?? 0;
+        const lb = summary[String(b.p.id)]?.lastAt ?? 0;
+        if (la !== lb) return lb - la;
+        return a.i - b.i;
+      })
+      .map(x => x.p);
+  }, [partners, deferredSearch, listFilter, favourites, summary, feedbackUnread]);
 
   const toggleFavourite = () => {
     if (cpId == null) return;
@@ -993,6 +1005,10 @@ function CpChatPanel({
       });
     }
     setPending(p => p.filter(m => m.id !== pendingId));
+    const active = activeCpRef.current;
+    if (active != null && confirmed?.length) {
+      setSummary(prev => ({ ...prev, [String(active)]: { lastAt: Date.now(), unread: 0 } }));
+    }
   }, []);
 
   const send = useCallback(async (text: string) => {
@@ -1352,8 +1368,9 @@ function CpChatPanel({
             <p className={`p-4 text-[13px] text-center ${textSecondary}`}>No matches found.</p>
           ) : filtered.map(p => {
             const active = cpId === p.id;
-            const lastAt = ts(p.updated_at || p.created_at);
-            const unread = lastAt > 0 && lastAt > (seen[String(p.id)] || 0);
+            const chatUnread = active ? 0 : (summary[String(p.id)]?.unread ?? 0);
+            const lastAt = summary[String(p.id)]?.lastAt || ts(p.updated_at || p.created_at);
+            const unread = chatUnread > 0;
 
             return (
               <div key={p.id} onClick={() => setCpId(p.id)}
@@ -1372,9 +1389,25 @@ function CpChatPanel({
                     <p className={`text-[13px] truncate ${textSecondary}`}>
                       {p.company_name || "Independent"}
                     </p>
-                    {unread && !active && (
-                      <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 bg-blue-500`} />
-                    )}
+                    <span className="flex items-center gap-1.5 flex-shrink-0">
+                      {(feedbackUnread.byCp[String(p.id)] ?? 0) > 0 && (
+                        <span
+                          title="Unread CP feedback"
+                          className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF3B30] text-white text-[10px] font-semibold"
+                        >
+                          {feedbackUnread.byCp[String(p.id)]}
+                        </span>
+                      )}
+                      {unread && (
+                        <span
+                          title={`${chatUnread} unread message${chatUnread === 1 ? "" : "s"}`}
+                          aria-label={`${chatUnread} unread messages`}
+                          className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-blue-500 text-white text-[11px] font-semibold"
+                        >
+                          {chatUnread > 99 ? "99+" : chatUnread}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1425,16 +1458,22 @@ function CpChatPanel({
               </div>
 
               {/* TABS (Segmented Control Style) */}
-              <div className={`flex items-center gap-6 mt-4`}>
+              <div className={`flex items-center gap-5 md:gap-6 mt-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}>
                 {[
                   { id: "chat", label: "Chat" },
+                  { id: "feedback", label: "Feedback" },
                   { id: "visits", label: `Visits` },
                   { id: "enquiries", label: `Enquiries` },
                   { id: "bookings", label: `Bookings` },
                 ].map(tab => (
                   <button key={tab.id} onClick={() => setActiveTab(tab.id as any)}
-                    className={`pb-2 text-[13px] font-medium transition-colors relative ${activeTab === tab.id ? textPrimary : textSecondary}`}>
+                    className={`pb-2 text-[13px] font-medium whitespace-nowrap flex-shrink-0 transition-colors relative ${activeTab === tab.id ? textPrimary : textSecondary}`}>
                     {tab.label}
+                    {tab.id === "feedback" && cpId != null && (feedbackUnread.byCp[String(cpId)] ?? 0) > 0 && (
+                      <span className="ml-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#FF3B30] text-white text-[10px] font-semibold align-middle">
+                        {feedbackUnread.byCp[String(cpId)]}
+                      </span>
+                    )}
                     {activeTab === tab.id && (
                       <div className={`absolute bottom-0 left-0 right-0 h-[2px] rounded-t-full ${isDark ? 'bg-white' : 'bg-black'}`} />
                     )}
@@ -1443,80 +1482,86 @@ function CpChatPanel({
               </div>
             </div>
 
-            {/* THREAD BODY */}
-            <div className={`flex-1 overflow-y-auto custom-scrollbar px-4 md:px-6 py-6 ${bgApp}`}>
-              {loading ? (
-                // Shaped like the tab it is standing in for, rather than three
-                // identical bars: a conversation on Chat, cards on the
-                // Enquiries and Bookings tabs.
-                activeTab === "chat" ? (
-                  <CpChatThreadSkeleton isDark={isDark} />
-                ) : activeTab === "enquiries" || activeTab === "bookings" ? (
-                  <CpChatCardListSkeleton isDark={isDark} rows={4} />
-                ) : (
-                  <CpChatThreadSkeleton isDark={isDark} />
-                )
-              ) : error ? (
-                <div className={`max-w-sm mx-auto mt-10 rounded-2xl p-5 text-center flex flex-col items-center ${bgPanel}`}>
-                  <IoWarningOutline className="text-3xl mb-3 text-red-500" />
-                  <p className={`text-[13px] font-medium ${textPrimary}`}>{error}</p>
-                  <button onClick={() => fetchChat(cpId)}
-                    className="mt-4 text-[13px] font-medium px-4 py-2 rounded-full bg-[#007AFF] text-white hover:opacity-90 transition-opacity">
-                    Try Again
-                  </button>
-                </div>
-              ) : activeTab === "chat" ? (
-                // CHAT VIEW
-                thread.length === 0 ? (
-                  <div className="text-center mt-20 flex flex-col items-center gap-2">
-                    <p className={`text-[13px] ${textSecondary}`}>This is the beginning of your conversation.</p>
+            {/* THREAD BODY — Feedback owns its own scroll area and composer. */}
+            {activeTab === "feedback" ? (
+              <div className={`flex-1 min-h-0 flex flex-col font-semibold ${bgApp}`}>
+                <CpFeedbackThread scope={cpId != null ? { cpId } : null} isDark={isDark} showCustomer />
+              </div>
+            ) : (
+              <div className={`flex-1 overflow-y-auto custom-scrollbar px-4 md:px-6 py-6 ${bgApp}`}>
+                {loading ? (
+                  // Shaped like the tab it is standing in for, rather than three
+                  // identical bars: a conversation on Chat, cards on the
+                  // Enquiries and Bookings tabs.
+                  activeTab === "chat" ? (
+                    <CpChatThreadSkeleton isDark={isDark} />
+                  ) : activeTab === "enquiries" || activeTab === "bookings" ? (
+                    <CpChatCardListSkeleton isDark={isDark} rows={4} />
+                  ) : (
+                    <CpChatThreadSkeleton isDark={isDark} />
+                  )
+                ) : error ? (
+                  <div className={`max-w-sm mx-auto mt-10 rounded-2xl p-5 text-center flex flex-col items-center ${bgPanel}`}>
+                    <IoWarningOutline className="text-3xl mb-3 text-red-500" />
+                    <p className={`text-[13px] font-medium ${textPrimary}`}>{error}</p>
+                    <button onClick={() => fetchChat(cpId)}
+                      className="mt-4 text-[13px] font-medium px-4 py-2 rounded-full bg-[#007AFF] text-white hover:opacity-90 transition-opacity">
+                      Try Again
+                    </button>
+                  </div>
+                ) : activeTab === "chat" ? (
+                  // CHAT VIEW
+                  thread.length === 0 ? (
+                    <div className="text-center mt-20 flex flex-col items-center gap-2">
+                      <p className={`text-[13px] ${textSecondary}`}>This is the beginning of your conversation.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {thread.map((m, i) => {
+                        const prev = thread[i - 1];
+                        const newDay = !prev || fmtDay(prev.ts) !== fmtDay(m.ts);
+                        return <ChatMessage key={m.id} m={m} newDay={newDay} isDark={isDark} onLightbox={setLightboxUrl} cpId={cpId ?? undefined} isAdmin={userIsAdmin} onDelete={deleteMessage} />;
+                      })}
+                      <div ref={endRef} className="h-4" />
+                    </div>
+                  )
+                ) : activeTab === "visits" ? (
+                  <div className="text-center mt-20">
+                    <p className={`text-[13px] ${textSecondary}`}>Visit history will appear here.</p>
+                  </div>
+                ) : activeTab === "enquiries" ? (
+                  <div className="space-y-3">
+                    {data?.enquiries?.map((e: any) => (
+                      <div key={e.id} className={`p-4 rounded-2xl flex items-center justify-between border shadow-sm cursor-pointer hover:opacity-90 ${bgPanel} ${borderSubtle}`} onClick={() => setViewEnquiry(e)}>
+                        <div>
+                          <p className={`text-[15px] font-semibold ${textPrimary}`}>{e.client_name}</p>
+                          <p className={`text-[13px] mt-1 ${textSecondary}`}>Lead #{e.sr_no || e.id} • {e.status}</p>
+                        </div>
+                        <IoChevronForwardOutline className={textSecondary} size={20} />
+                      </div>
+                    ))}
+                    {(!data?.enquiries || data.enquiries.length === 0) && (
+                      <div className={`text-center mt-20 text-[13px] ${textSecondary}`}>No walk-in enquiries recorded yet.</div>
+                    )}
                   </div>
                 ) : (
-                  <div className="space-y-4">
-                    {thread.map((m, i) => {
-                      const prev = thread[i - 1];
-                      const newDay = !prev || fmtDay(prev.ts) !== fmtDay(m.ts);
-                      return <ChatMessage key={m.id} m={m} newDay={newDay} isDark={isDark} onLightbox={setLightboxUrl} cpId={cpId ?? undefined} isAdmin={userIsAdmin} onDelete={deleteMessage} />;
-                    })}
-                    <div ref={endRef} className="h-4" />
+                  <div className="space-y-3">
+                    {data?.bookings?.map((b: any) => (
+                      <div key={b.id} className={`p-4 rounded-2xl flex items-center justify-between border shadow-sm cursor-pointer hover:opacity-90 ${bgPanel} ${borderSubtle}`} onClick={() => setViewBooking(b)}>
+                        <div>
+                          <p className={`text-[15px] font-semibold ${textPrimary}`}>Booking {b.booking_number || `BK-${b.id}`}</p>
+                          <p className={`text-[13px] mt-1 ${textSecondary}`}>{b.booking_status || "Confirmed"} • {fmtDay(ts(b.booking_date || b.created_at))}</p>
+                        </div>
+                        <IoChevronForwardOutline className={textSecondary} size={20} />
+                      </div>
+                    ))}
+                    {(!data?.bookings || data.bookings.length === 0) && (
+                      <div className={`text-center mt-20 text-[13px] ${textSecondary}`}>No bookings recorded yet.</div>
+                    )}
                   </div>
-                )
-              ) : activeTab === "visits" ? (
-                <div className="text-center mt-20">
-                  <p className={`text-[13px] ${textSecondary}`}>Visit history will appear here.</p>
-                </div>
-              ) : activeTab === "enquiries" ? (
-                <div className="space-y-3">
-                  {data?.enquiries?.map((e: any) => (
-                    <div key={e.id} className={`p-4 rounded-2xl flex items-center justify-between border shadow-sm cursor-pointer hover:opacity-90 ${bgPanel} ${borderSubtle}`} onClick={() => setViewEnquiry(e)}>
-                      <div>
-                        <p className={`text-[15px] font-semibold ${textPrimary}`}>{e.client_name}</p>
-                        <p className={`text-[13px] mt-1 ${textSecondary}`}>Lead #{e.sr_no || e.id} • {e.status}</p>
-                      </div>
-                      <IoChevronForwardOutline className={textSecondary} size={20} />
-                    </div>
-                  ))}
-                  {(!data?.enquiries || data.enquiries.length === 0) && (
-                    <div className={`text-center mt-20 text-[13px] ${textSecondary}`}>No walk-in enquiries recorded yet.</div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {data?.bookings?.map((b: any) => (
-                    <div key={b.id} className={`p-4 rounded-2xl flex items-center justify-between border shadow-sm cursor-pointer hover:opacity-90 ${bgPanel} ${borderSubtle}`} onClick={() => setViewBooking(b)}>
-                      <div>
-                        <p className={`text-[15px] font-semibold ${textPrimary}`}>Booking {b.booking_number || `BK-${b.id}`}</p>
-                        <p className={`text-[13px] mt-1 ${textSecondary}`}>{b.booking_status || "Confirmed"} • {fmtDay(ts(b.booking_date || b.created_at))}</p>
-                      </div>
-                      <IoChevronForwardOutline className={textSecondary} size={20} />
-                    </div>
-                  ))}
-                  {(!data?.bookings || data.bookings.length === 0) && (
-                    <div className={`text-center mt-20 text-[13px] ${textSecondary}`}>No bookings recorded yet.</div>
-                  )}
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* COMPOSER — owns its own draft; see <Composer> above. */}
             {activeTab === "chat" && <Composer isDark={isDark} onSend={send} onSendWithFiles={sendWithFiles} onOpenCamera={() => setCameraOpen(true)} />}

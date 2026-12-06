@@ -110,6 +110,9 @@ const LEAD_RELATED_DELETES = [
   { table: "reminders", column: "lead_id" },
   // lead_reminders: added 2026-09-02, RESTRICT FK — must precede walkin_enquiries
   { table: "lead_reminders", column: "lead_id" },
+  // cp_feedback: added 2026-12-06, RESTRICT FK — must precede walkin_enquiries.
+  // Its replies, reactions and read markers go with it via ON DELETE CASCADE.
+  { table: "cp_feedback", column: "lead_id" },
   { table: "notification_records", column: "lead_id" },
   { table: "notifications", column: "lead_id" },
   { table: "ai_conversations", column: "lead_id" },

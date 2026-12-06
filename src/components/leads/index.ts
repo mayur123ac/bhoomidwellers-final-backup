@@ -6,5 +6,5 @@ export type { DealScoreData } from "./LeadDetailsHeader";
 export { default as LeadPersonalInfo } from "./LeadPersonalInfo";
 export { default as LeadDealStagePanel } from "./LeadDealStagePanel";
 export { default as LeadFollowUpPanel } from "./LeadFollowUpPanel";
-export { default as SourcingManagerChat } from "./SourcingManagerChat";
+export { default as LeadCpFeedbackPanel } from "./LeadCpFeedbackPanel";
 export type { LeadPermissions, LeadUser, LeadDetailCallbacks, LeadDetailData, LeadDetailsTheme } from "./types";

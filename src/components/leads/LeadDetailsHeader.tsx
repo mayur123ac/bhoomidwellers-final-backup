@@ -40,6 +40,8 @@ interface Props extends LeadDetailsTheme {
   onDeleteLead?: () => void;
   onFollowUps?: () => void;
   onFeedbackToSM?: () => void;
+  /** Unread CP Feedback messages on this lead (badge on the button). */
+  cpFeedbackUnread?: number;
   followUpCount?: number;
   formatDate: (d: string) => string;
   // Revisit
@@ -55,9 +57,9 @@ interface Props extends LeadDetailsTheme {
 // ---------------------------------------------------------------------------
 
 function ActionBtn({
-  icon, label, onClick, className,
+  icon, label, onClick, className, badge,
 }: {
-  icon: React.ReactNode; label: string; onClick: () => void; className: string;
+  icon: React.ReactNode; label: string; onClick: () => void; className: string; badge?: number;
 }) {
   return (
     <button
@@ -80,6 +82,11 @@ function ActionBtn({
       <span className="hidden sm:inline-block whitespace-nowrap">
         {label}
       </span>
+      {!!badge && badge > 0 && (
+        <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#FF3B30] text-white text-[9px] font-bold flex items-center justify-center">
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
     </button>
   );
 }
@@ -244,7 +251,7 @@ export default function LeadDetailsHeader({
   lead, permissions, bookingData, dealStageData, isDark, theme,
   onBack, onFillSalesform, onTrackLoan, onMarkClosing,
   onOpenLostModal, onRestore, onReopen, onOpenBookingView, onDeleteLead,
-  onFollowUps, onFeedbackToSM, followUpCount, formatDate,
+  onFollowUps, onFeedbackToSM, cpFeedbackUnread, followUpCount, formatDate,
   isReturningLead, showPrevLead, onTogglePrevLead, isLoadingRevisit, revisitHistory,
 }: Props) {
   const [showMobileActions, setShowMobileActions] = useState(false);
@@ -439,7 +446,7 @@ export default function LeadDetailsHeader({
             )}
 
             {isCpSourced && onFeedbackToSM && (
-              <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM}
+              <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM} badge={cpFeedbackUnread}
                 className={isDark ? "bg-amber-500/15 text-amber-400 border-amber-500/25 hover:bg-amber-500/25" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"} />
             )}
 
@@ -509,7 +516,7 @@ export default function LeadDetailsHeader({
             <ActionBtn icon={<FaExchangeAlt />} label="Reopen" onClick={onReopen} className={theme.btnWarning} />
           )}
           {isCpSourced && onFeedbackToSM && (
-            <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM}
+            <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM} badge={cpFeedbackUnread}
               className={isDark ? "bg-amber-500/15 text-amber-400 border-amber-500/25 hover:bg-amber-500/25" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"} />
           )}
           {onFollowUps && (
