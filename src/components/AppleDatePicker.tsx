@@ -78,8 +78,8 @@ export default function AppleDatePicker({
             <button
                 onClick={() => setIsOpen((prev) => !prev)}
                 className={`flex items-center cursor-pointer gap-2 px-3 py-1.5 rounded-md text-[12px] font-medium tracking-wide border transition-colors ${isDark
-                        ? "bg-[#2C2C2E] border-white/5 text-white hover:bg-[#3A3A3C]"
-                        : "bg-white border-gray-200 text-black hover:bg-gray-50 shadow-sm"
+                    ? "bg-[#2C2C2E] border-white/5 text-white hover:bg-[#3A3A3C]"
+                    : "bg-white border-gray-200 text-black hover:bg-gray-50 shadow-sm"
                     }`}
             >
                 <span>{displayFormat}</span>
@@ -94,9 +94,9 @@ export default function AppleDatePicker({
                         animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
                         exit={{ opacity: 0, scale: 0.95, y: -5, filter: "blur(4px)" }}
                         transition={{ duration: 0.2, ease: [0.25, 0.1, 0.25, 1] }}
-                        className={`absolute left-0 top-[calc(100%+8px)] w-[264px] p-4 rounded-[20px] shadow-[0_12px_40px_rgba(0,0,0,0.14)] z-50 backdrop-blur-2xl ${isDark
-                                ? "bg-[#1C1C1E]/90 border border-white/10"
-                                : "bg-white/92 border border-black/5"
+                        className={`absolute left-0 sm:left-auto sm:right-0 top-[calc(100%+8px)] w-[264px] p-4 rounded-[20px] shadow-[0_12px_40px_rgba(0,0,0,0.14)] z-50 backdrop-blur-2xl ${isDark
+                            ? "bg-[#1C1C1E]/90 border border-white/10"
+                            : "bg-white/92 border border-black/5"
                             }`}
                     >
                         {/* Month / Year Header */}

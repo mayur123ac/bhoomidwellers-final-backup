@@ -18,7 +18,7 @@
 // success: true and no DB mutation.
 
 import { NextResponse } from "next/server";
-import { query } from "@/lib/db";
+import { query, transaction } from "@/lib/db";
 import { requireRole, getSessionUserId } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { broadcastEvent } from "@/lib/eventBus";
@@ -92,15 +92,15 @@ export async function POST() {
     }
 
     // Wrap period + record completion in a transaction for atomicity.
-    let logoutTime: string;
-    let workingTrack: number | null;
-
-    await query("BEGIN");
-    try {
+    // Uses the transaction() helper which holds a single pool client for the
+    // entire BEGIN/COMMIT lifecycle — bare query("BEGIN") would release the
+    // client back to the pool after BEGIN, so subsequent queries would run on
+    // different connections outside any transaction.
+    const { logoutTime, workingTrack } = await transaction(async (client) => {
       // Complete the active attendance period (if one exists).
       // duration_seconds = elapsed time from period start to now.
       // The partial UNIQUE index ensures at most one active period per attendance.
-      await query(
+      await client.query(
         `UPDATE attendance_periods
             SET completed_at     = CURRENT_TIMESTAMP,
                 duration_seconds = EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - started_at))::integer,
@@ -119,7 +119,7 @@ export async function POST() {
       // `submitted_at AT TIME ZONE 'UTC'` reinterprets it as a TIMESTAMPTZ, so the
       // subtraction (TIMESTAMPTZ − TIMESTAMPTZ → INTERVAL) is timezone-safe
       // regardless of the DB session's own timezone setting.
-      const updated = await query<{ logout_time: string; working_track: number }>(
+      const updated = await client.query<{ logout_time: string; working_track: number }>(
         `UPDATE attendance_records
             SET logout_time        = CURRENT_TIMESTAMP,
                 working_track      = EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - (submitted_at AT TIME ZONE 'UTC')))::integer,
@@ -129,14 +129,11 @@ export async function POST() {
         [record.id, orgId]
       );
 
-      await query("COMMIT");
-
-      logoutTime = updated[0]?.logout_time ?? new Date().toISOString();
-      workingTrack = updated[0]?.working_track ?? null;
-    } catch (txErr) {
-      try { await query("ROLLBACK"); } catch { /* ignore rollback errors */ }
-      throw txErr;
-    }
+      return {
+        logoutTime: updated.rows[0]?.logout_time ?? new Date().toISOString(),
+        workingTrack: updated.rows[0]?.working_track ?? null as number | null,
+      };
+    });
 
     // Broadcast so admin/site-head Live Activity view reflects the checkout.
     broadcastEvent(orgId, { type: "ATTENDANCE_SYNC", userId }, ["admin", "site_head"]);

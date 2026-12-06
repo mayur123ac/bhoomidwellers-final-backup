@@ -127,7 +127,7 @@ export async function GET(req: Request) {
             ar_inner.submitted_at, ar_inner.logout_time, ar_inner.login_time,
             ar_inner.id AS ar_id
           FROM attendance_records ar_inner
-          WHERE DATE(ar_inner.login_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') = $2::date AND ar_inner.organization_id = $3
+          WHERE DATE(ar_inner.login_time AT TIME ZONE 'Asia/Kolkata') = $2::date AND ar_inner.organization_id = $3
           ORDER BY ar_inner.employee_id, ar_inner.id ASC
         ) ar ON u.id = ar.employee_id
         LEFT JOIN LATERAL (
@@ -201,7 +201,7 @@ export async function GET(req: Request) {
             ar_inner.submitted_at, ar_inner.logout_time, ar_inner.login_time,
             ar_inner.id AS ar_id
           FROM attendance_records ar_inner
-          WHERE DATE(ar_inner.login_time AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') = $2::date AND ar_inner.organization_id = $3
+          WHERE DATE(ar_inner.login_time AT TIME ZONE 'Asia/Kolkata') = $2::date AND ar_inner.organization_id = $3
           ORDER BY ar_inner.employee_id, ar_inner.id ASC
         ) ar ON u.id = ar.employee_id
         LEFT JOIN LATERAL (

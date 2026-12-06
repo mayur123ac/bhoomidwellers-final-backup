@@ -542,8 +542,6 @@ export async function POST(req: Request) {
           avatar_key: user.avatar_key ?? null,
           avatar_url: user.avatar_url ?? null,
         }),
-        // Onboarding state: false means the user should see the walkthrough.
-        onboardingCompleted: user.onboarding_completed_at != null,
         organizationName: resolvedOrgName ?? null,
       },
       { status: 200 },

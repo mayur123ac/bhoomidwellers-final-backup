@@ -33,7 +33,7 @@
 //   6. Idempotent: re-running does nothing once all records are complete.
 
 import { NextRequest, NextResponse } from "next/server";
-import { query } from "@/lib/db";
+import { query, transaction } from "@/lib/db";
 import { getServerSession } from "@/lib/serverAuth";
 import { safeEqual } from "@/lib/whatsapp-client";
 import { broadcastEvent } from "@/lib/eventBus";
@@ -213,45 +213,50 @@ export async function autoCompleteAttendance(
   }
 
   try {
-    await query("BEGIN");
+    // transaction() holds a single pool client for BEGIN/COMMIT — bare
+    // query("BEGIN") would release the client after BEGIN and subsequent
+    // queries would run on different connections outside any transaction.
+    const { periodsCompleted, recordsResult } = await transaction(async (client) => {
+      // Step 1: Complete active attendance_periods for eligible records.
+      // $3 is the optional org filter — when NULL, all orgs are processed.
+      const periodsRes = await client.query<{ id: number }>(`
+        WITH eligible_records AS (
+          SELECT ar.id
+          FROM attendance_records ar
+          WHERE ar.logout_time IS NULL
+            AND DATE(ar.login_time AT TIME ZONE 'Asia/Kolkata') = $1::date
+            AND ($3::uuid IS NULL OR ar.organization_id = $3::uuid)
+        )
+        UPDATE attendance_periods ap
+        SET completed_at     = $2::timestamptz,
+            duration_seconds = EXTRACT(EPOCH FROM ($2::timestamptz - ap.started_at))::integer,
+            updated_at       = CURRENT_TIMESTAMP
+        FROM eligible_records er
+        WHERE ap.attendance_id = er.id
+          AND ap.completed_at IS NULL
+        RETURNING ap.id
+      `, [targetDate, completionBoundary, organizationId]);
 
-    // Step 1: Complete active attendance_periods for eligible records.
-    // $3 is the optional org filter — when NULL, all orgs are processed.
-    const periodsResult = await query<{ id: number }>(`
-      WITH eligible_records AS (
-        SELECT ar.id
-        FROM attendance_records ar
-        WHERE ar.logout_time IS NULL
-          AND DATE(ar.login_time AT TIME ZONE 'Asia/Kolkata') = $1::date
-          AND ($3::uuid IS NULL OR ar.organization_id = $3::uuid)
-      )
-      UPDATE attendance_periods ap
-      SET completed_at     = $2::timestamptz,
-          duration_seconds = EXTRACT(EPOCH FROM ($2::timestamptz - ap.started_at))::integer,
-          updated_at       = CURRENT_TIMESTAMP
-      FROM eligible_records er
-      WHERE ap.attendance_id = er.id
-        AND ap.completed_at IS NULL
-      RETURNING ap.id
-    `, [targetDate, completionBoundary, organizationId]);
+      // Step 2: Complete the attendance_records themselves.
+      const recordsRes = await client.query<{ id: number; organization_id: string }>(`
+        UPDATE attendance_records
+        SET logout_time        = $2::timestamptz,
+            working_track      = EXTRACT(EPOCH FROM ($2::timestamptz - (submitted_at AT TIME ZONE 'UTC')))::integer,
+            completion_source  = $4
+        WHERE logout_time IS NULL
+          AND DATE(login_time AT TIME ZONE 'Asia/Kolkata') = $1::date
+          AND ($3::uuid IS NULL OR organization_id = $3::uuid)
+        RETURNING id, organization_id
+      `, [targetDate, completionBoundary, organizationId, completionSource]);
 
-    report.periodsCompleted = periodsResult.length;
+      return {
+        periodsCompleted: periodsRes.rowCount ?? 0,
+        recordsResult: recordsRes.rows,
+      };
+    });
 
-    // Step 2: Complete the attendance_records themselves.
-    const recordsResult = await query<{ id: number; organization_id: string }>(`
-      UPDATE attendance_records
-      SET logout_time        = $2::timestamptz,
-          working_track      = EXTRACT(EPOCH FROM ($2::timestamptz - (submitted_at AT TIME ZONE 'UTC')))::integer,
-          completion_source  = $4
-      WHERE logout_time IS NULL
-        AND DATE(login_time AT TIME ZONE 'Asia/Kolkata') = $1::date
-        AND ($3::uuid IS NULL OR organization_id = $3::uuid)
-      RETURNING id, organization_id
-    `, [targetDate, completionBoundary, organizationId, completionSource]);
-
+    report.periodsCompleted = periodsCompleted;
     report.completed = recordsResult.length;
-
-    await query("COMMIT");
 
     // Broadcast attendance sync to affected orgs so admin Live Activity refreshes.
     if (recordsResult.length > 0) {
@@ -274,7 +279,6 @@ export async function autoCompleteAttendance(
     report.skipped = parseInt(skippedResult[0]?.count || "0", 10);
 
   } catch (err: unknown) {
-    try { await query("ROLLBACK"); } catch { /* ignore rollback errors */ }
     const msg = err instanceof Error ? err.message : String(err);
     report.errors.push(msg);
     report.failed = 1;

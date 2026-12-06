@@ -7,7 +7,6 @@ import { FaBuilding } from "react-icons/fa";
 import { MdPerson, MdLock, MdVisibility, MdVisibilityOff, MdLocationOn, MdSearch, MdKeyboardArrowDown, MdCheck } from "react-icons/md";
 import { adoptServerTheme } from "@/lib/theme";
 import { adoptServerAvatar } from "@/lib/userAvatar";
-import OnboardingOverlay from "@/components/onboarding/OnboardingOverlay";
 import { Capacitor } from "@capacitor/core";
 import { Geolocation } from "@capacitor/geolocation";
 
@@ -144,32 +143,9 @@ export default function Login() {
   const [isDark, setIsDark] = useState(false);
   const [locationStatus, setLocationStatus] = useState<"idle" | "requesting" | "denied" | "error">("idle");
 
-  // Onboarding overlay state
-  const [showOnboarding, setShowOnboarding] = useState(false);
-  const [onboardingData, setOnboardingData] = useState<{
-    userName: string; userRole: string; organizationName?: string;
-  } | null>(null);
-  const [pendingRoute, setPendingRoute] = useState<string | null>(null);
-
-  // ── Resume onboarding if user refreshed mid-walkthrough ─────────────
+  // Clear any leftover walkthrough step from the removed onboarding overlay
   useEffect(() => {
-    try {
-      const savedStep = localStorage.getItem("crm_onboarding_step");
-      const savedUser = localStorage.getItem("crm_user");
-      if (savedStep !== null && savedUser) {
-        const user = JSON.parse(savedUser);
-        const role = (user.role || "").toLowerCase().trim().replace(/_/g, " ");
-        if (role !== "super admin") {
-          setOnboardingData({
-            userName: user.name || "there",
-            userRole: user.role || "",
-          });
-          setPendingRoute(getDashboardRoute(role));
-          setShowOnboarding(true);
-        }
-      }
-    } catch {}
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    try { localStorage.removeItem("crm_onboarding_step"); } catch {}
   }, []);
 
   // ── Refs ──────────────────────────────────────────────────────────────
@@ -387,18 +363,7 @@ export default function Login() {
         const userRole = data.user.role.toLowerCase().trim().replace(/_/g, " ");
         const dest = getDashboardRoute(userRole);
 
-        // Show onboarding for first-time users (not super admins)
-        if (!data.onboardingCompleted && userRole !== "super admin") {
-          setOnboardingData({
-            userName: data.user.name,
-            userRole: data.user.role,
-            organizationName: data.organizationName ?? undefined,
-          });
-          setPendingRoute(dest);
-          setShowOnboarding(true);
-        } else {
-          router.replace(dest);
-        }
+        router.replace(dest);
       } else {
         const errorData = await res.json();
         setError(errorData.message || "Invalid credentials.");
@@ -420,11 +385,6 @@ export default function Login() {
     if (role === "caller") return "/dashboard/caller";
     if (role === "hr") return "/dashboard/hr";
     return "/dashboard";
-  }
-
-  function handleOnboardingComplete() {
-    setShowOnboarding(false);
-    if (pendingRoute) router.replace(pendingRoute);
   }
 
   // ─── Theme Tokens ─────────────────────────────────────────────────────────
@@ -957,16 +917,6 @@ export default function Login() {
           </Link>
         </p>
       </div>
-
-      {/* Onboarding overlay — shown after first-time login */}
-      {showOnboarding && onboardingData && (
-        <OnboardingOverlay
-          userName={onboardingData.userName}
-          userRole={onboardingData.userRole}
-          organizationName={onboardingData.organizationName}
-          onComplete={handleOnboardingComplete}
-        />
-      )}
     </div>
   );
 }

@@ -675,6 +675,7 @@ export default function AttendanceView({
                     const isLast = i === filteredSessions.length - 1;
                     const wh = getWorkingHoursDisplay();
                     const tp = Number(s.total_periods || 0);
+                    const hasPeriods = tp >= 1;
                     const isRemarkDay = tp > 1;
 
                     return (
@@ -713,7 +714,7 @@ export default function AttendanceView({
                                         onSubmit={() => handleMarkAttendance(s)}
                                       />
                                     )}
-                                    {isRemarkDay && (
+                                    {hasPeriods && (
                                       <button
                                         onClick={togglePeriodHistory}
                                         className={`inline-flex items-center gap-1 text-[11px] font-medium tracking-tight w-fit ${isDark ? "text-[#0A84FF] hover:text-[#409CFF]" : "text-[#007AFF] hover:text-[#005BB5]"}`}
@@ -766,7 +767,7 @@ export default function AttendanceView({
                       </tr>
 
                       {/* ── Period History Expandable ── */}
-                      {isRemarkDay && periodHistoryOpen && (
+                      {hasPeriods && periodHistoryOpen && (
                         <tr>
                           <td colSpan={orderedVisibleCols.length} className={`px-0 py-0 ${borderCls(isLast)}`}>
                             <PeriodHistory
@@ -806,6 +807,7 @@ export default function AttendanceView({
               const isCurrentlyMarking = markingId === (s.session_id ?? s.id);
               const wh = getWorkingHoursDisplay();
               const tp = Number(s.total_periods || 0);
+              const hasPeriods = tp >= 1;
               const isRemarkDay = tp > 1;
 
               return (
@@ -865,7 +867,7 @@ export default function AttendanceView({
                     </div>
                   )}
 
-                  {isRemarkDay && (
+                  {hasPeriods && (
                     <>
                       <button
                         onClick={togglePeriodHistory}
