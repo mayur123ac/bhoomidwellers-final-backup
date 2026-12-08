@@ -36,7 +36,10 @@ describeIfDb("CP registration attribution + tenant isolation", () => {
   let receptionistA: number;
   let receptionistB: number;
   let adminA: number;
+  let adminB: number;
   let sourcingMgrA: number;
+  let sourcingMgrA2: number;
+  let sourcingMgrB: number;
 
   async function signInAs(user: { id: number; name: string; email: string; role: string; org?: string }) {
     const { signSession } = await import("@/lib/sessionCookie");
@@ -85,6 +88,9 @@ describeIfDb("CP registration attribution + tenant isolation", () => {
       receptionistB = await mkUser("ZZ CP Receptionist B", "zz-cp-recep-b@example.test", "Receptionist", ORG_B);
       adminA = await mkUser("ZZ CP Admin A", "zz-cp-admin-a@example.test", "Admin", ORG_A);
       sourcingMgrA = await mkUser("ZZ CP Sourcing A", "zz-cp-sourcing-a@example.test", "Sourcing Manager", ORG_A);
+      sourcingMgrA2 = await mkUser("ZZ CP Sourcing A2", "zz-cp-sourcing-a2@example.test", "Sourcing Manager", ORG_A);
+      adminB = await mkUser("ZZ CP Admin B", "zz-cp-admin-b@example.test", "Admin", ORG_B);
+      sourcingMgrB = await mkUser("ZZ CP Sourcing B", "zz-cp-sourcing-b@example.test", "Sourcing Manager", ORG_B);
 
       await c.query("COMMIT");
     } catch (e) {
@@ -96,7 +102,22 @@ describeIfDb("CP registration attribution + tenant isolation", () => {
   }
 
   async function cleanup(c: import("pg").PoolClient) {
-    // Child-first deletion of test rows
+    // Child-first deletion of test rows. Every delete is scoped to the two
+    // scratch organizations, so nothing outside this test is touched.
+    await c.query(
+      `DELETE FROM cp_assignment_history WHERE organization_id IN ($1, $2)`,
+      [ORG_A, ORG_B],
+    );
+    await c.query(
+      `DELETE FROM walkin_enquiries WHERE organization_id IN ($1, $2)`,
+      [ORG_A, ORG_B],
+    );
+    // Registering a partner queues CP alerts in notification_logs, whose
+    // organization_id FK is ON DELETE RESTRICT.
+    await c.query(
+      `DELETE FROM notification_logs WHERE organization_id IN ($1, $2)`,
+      [ORG_A, ORG_B],
+    );
     await c.query(
       `DELETE FROM channel_partners
         WHERE organization_id IN ($1, $2)
@@ -355,5 +376,107 @@ describeIfDb("CP registration attribution + tenant isolation", () => {
     sessionCookie = undefined;
     const res = await postCP({ name: "ZZ CP Test Partner Anon", phone: "9000000009" });
     expect(res.status).toBe(401);
+  });
+
+  // ── PATCH regression: the UPDATE's WHERE placeholders ───────────────────
+  // updateSql once lost the `$` on its last two placeholders, which turned
+  // `WHERE id = $n AND organization_id = $m` into `WHERE id = 5 AND
+  // organization_id = 6`: Postgres rejects uuid = integer, so every edit and
+  // every reassignment answered 500. These cases pin both code paths and assert
+  // row counts, not just status codes.
+
+  async function signInAdminA() {
+    await signInAs({
+      id: adminA, name: "ZZ CP Admin A",
+      email: "zz-cp-admin-a@example.test", role: "Admin", org: ORG_A,
+    });
+  }
+
+  async function insertLead(cpId: number, ownSourcingManager: number | null, phone: string) {
+    const r = await db.query(
+      `INSERT INTO walkin_enquiries (name, phone, source, channel_partner_id, sourcing_manager_id, organization_id)
+       VALUES ('ZZ CP Test Lead', $1, 'Channel Partner', $2, $3, $4) RETURNING id`,
+      [phone, cpId, ownSourcingManager, ORG_A],
+    );
+    return r.rows[0].id as number;
+  }
+
+  async function historyFor(leadIds: number[]) {
+    const r = await db.query(
+      `SELECT lead_id, previous_sourcing_manager_id, new_sourcing_manager_id, action, organization_id
+         FROM cp_assignment_history WHERE lead_id = ANY($1::int[]) ORDER BY id`,
+      [leadIds],
+    );
+    return r.rows;
+  }
+
+  it("PATCH plain edit updates exactly the target partner in the caller's organization", async () => {
+    await signInAdminA();
+    const target = await postCP({ name: "ZZ CP Test Partner Iota", phone: "9000000010" });
+    const bystander = await postCP({ name: "ZZ CP Test Partner Kappa", phone: "9000000011" });
+    expect(target.status).toBe(201);
+    expect(bystander.status).toBe(201);
+    const targetId = target.body.data.id;
+    const bystanderId = bystander.body.data.id;
+
+    const res = await patchCP(targetId, { company_name: "Iota Corp" });
+    expect(res.status).toBe(200);
+    expect(res.body.data.id).toBe(targetId);
+
+    const edited = await db.query(
+      `SELECT id FROM channel_partners WHERE company_name = 'Iota Corp'`,
+    );
+    expect(edited.rows.map((r) => r.id)).toEqual([targetId]);
+    expect((await getCP(bystanderId)).company_name).toBeNull();
+    expect((await getCP(targetId)).organization_id).toBe(ORG_A);
+  });
+
+  it("PATCH reassignment updates the partner and writes history only for inheriting leads", async () => {
+    await signInAdminA();
+    const created = await postCP({ name: "ZZ CP Test Partner Lambda", phone: "9000000012" });
+    expect(created.status).toBe(201);
+    const cpId = created.body.data.id;
+    const inheriting = await insertLead(cpId, null, "9000000101");
+    const ownStamp = await insertLead(cpId, sourcingMgrA2, "9000000102");
+
+    const res = await patchCP(cpId, { assigned_sourcing_manager_id: sourcingMgrA });
+    expect(res.status).toBe(200);
+
+    const cp = await getCP(cpId);
+    expect(cp.assigned_sourcing_manager_id).toBe(sourcingMgrA);
+    expect(cp.assigned_sourcing_manager_by).toBe("ZZ CP Admin A");
+    expect(cp.assigned_sourcing_manager_at).not.toBeNull();
+
+    // One history row: the inheriting lead. The lead with its own Sourcing
+    // Manager did not change owner, so it gets none.
+    const history = await historyFor([inheriting, ownStamp]);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      lead_id: inheriting,
+      previous_sourcing_manager_id: null,
+      new_sourcing_manager_id: sourcingMgrA,
+      action: "assigned",
+      organization_id: ORG_A,
+    });
+  });
+
+  it("PATCH reassignment from another tenant returns 404 and writes nothing", async () => {
+    await signInAdminA();
+    const created = await postCP({ name: "ZZ CP Test Partner Mu", phone: "9000000013" });
+    expect(created.status).toBe(201);
+    const cpId = created.body.data.id;
+    const lead = await insertLead(cpId, null, "9000000103");
+
+    // Admin of Org B, assigning a valid Org B Sourcing Manager to Org A's partner.
+    await signInAs({
+      id: adminB, name: "ZZ CP Admin B",
+      email: "zz-cp-admin-b@example.test", role: "Admin", org: ORG_B,
+    });
+    const res = await patchCP(cpId, { assigned_sourcing_manager_id: sourcingMgrB });
+    expect(res.status).toBe(404);
+
+    const cp = await getCP(cpId);
+    expect(cp.assigned_sourcing_manager_id).toBeNull();
+    expect(await historyFor([lead])).toHaveLength(0);
   });
 });
