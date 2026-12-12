@@ -26,6 +26,7 @@ import {
 } from "@/lib/sourcingAssignment";
 import { notifyChannelPartnerRegistered } from "@/services/whatsapp.service";
 import { resolvePhones } from "@/lib/phoneAccess";
+import { cpJoinSql, ownedBySourcingSql } from "@/lib/sourcingOwnership";
 
 export const dynamic = "force-dynamic";
 
@@ -127,6 +128,24 @@ export async function GET(req: NextRequest) {
     //
     // The assigned manager is joined rather than denormalized so a renamed or
     // deactivated employee is reflected everywhere at once.
+    // A Sourcing Manager's totals count only the leads they effectively own (lead-level
+    // assignment first, the partner's as the fallback), the same rule the overview applies
+    // to its lists. Counting every lead of the partner would show another manager's
+    // workload and disagree with what the manager can actually open.
+    let leadScope = "";
+    let bookingScopeJoin = "";
+    let bookingScope = "";
+    if (normalizeRole(auth.session.role) === "sourcing manager") {
+      const meId = Number(getSessionUserId(auth.session));
+      if (Number.isInteger(meId)) {
+        params.push(meId);
+        const me = `$${params.length}`;
+        leadScope = ` AND ${ownedBySourcingSql(me, "w", "ocp")}`;
+        bookingScopeJoin = `JOIN walkin_enquiries w ON w.id = b.lead_id AND w.organization_id = b.organization_id
+                 ${cpJoinSql("w", "ocp")}`;
+        bookingScope = leadScope;
+      }
+    }
     const rows = await query(
       `SELECT cp.*,
               sm.name            AS assigned_sourcing_manager_name,
@@ -139,9 +158,11 @@ export async function GET(req: NextRequest) {
               -- Both counts inherit the partner's organization, so a partner row
               -- can never be decorated with another builder's totals.
               (SELECT COUNT(*) FROM walkin_enquiries w
-                WHERE w.channel_partner_id = cp.id AND w.organization_id = cp.organization_id) AS lead_count,
+                ${leadScope ? cpJoinSql("w", "ocp") : ""}
+                WHERE w.channel_partner_id = cp.id AND w.organization_id = cp.organization_id${leadScope}) AS lead_count,
               (SELECT COUNT(*) FROM booking_applications b
-                WHERE b.sourced_by_channel_partner_id = cp.id AND b.organization_id = cp.organization_id) AS booking_count
+                ${bookingScopeJoin}
+                WHERE b.sourced_by_channel_partner_id = cp.id AND b.organization_id = cp.organization_id${bookingScope}) AS booking_count
          FROM channel_partners cp
          LEFT JOIN users sm
            ON sm.id = cp.assigned_sourcing_manager_id AND sm.organization_id = cp.organization_id

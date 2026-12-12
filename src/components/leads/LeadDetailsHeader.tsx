@@ -372,6 +372,7 @@ export default function LeadDetailsHeader({
                   Revisit
                 </span>
               )}
+
             </div>
 
             {/* Sub-line: creator + contact info */}
@@ -405,6 +406,7 @@ export default function LeadDetailsHeader({
                 </span>
               )}
             </div>
+
           </div>
         </div>
 
@@ -421,6 +423,7 @@ export default function LeadDetailsHeader({
                 <span className={`font-bold px-3 py-1.5 rounded-lg text-[10px] sm:text-[11px] ${theme.textFaint} border border-transparent`}>
                   Read Only
                 </span>
+
                 {lead.is_lost_lead && permissions.canRestoreLead && (
                   <ActionBtn icon={<FaExchangeAlt />} label="Restore Lead" onClick={onRestore} className={theme.btnWarning} />
                 )}
@@ -431,7 +434,7 @@ export default function LeadDetailsHeader({
             ) : (
               <>
                 {permissions.canFillSalesform && (
-                  <ActionBtn icon={<FaFileAlt />} label="Fill Salesform" onClick={onFillSalesform} className={theme.btnPrimary} />
+                  <ActionBtn icon={<FaFileAlt />} label="SM Feedback" onClick={onFillSalesform} className={theme.btnPrimary} />
                 )}
                 {permissions.canTrackLoan && (
                   <ActionBtn icon={<FaCoins />} label="Track Loan" onClick={onTrackLoan} className={theme.btnSecondary} />
@@ -439,16 +442,35 @@ export default function LeadDetailsHeader({
                 {permissions.canMarkClosing && (
                   <ActionBtn icon={<FaHandshake />} label="Mark Closing" onClick={onMarkClosing} className={theme.btnWarning} />
                 )}
+                {/* == Revisit toggle (desktop) ===================================== */}
+                {isReturningLead && onTogglePrevLead && (
+                  <div className={`px-3  sm:px-4`}>
+                    <button
+                      type="button"
+                      onClick={onTogglePrevLead}
+                      disabled={isLoadingRevisit && !revisitHistory}
+                      className={`relative flex items-center justify-center gap-1.5 
+        h-8 w-8 sm:w-auto sm:h-9 sm:px-3.5 
+        rounded-[10px] text-[11px] sm:text-xs font-semibold tracking-wide
+        transition-all duration-200 ease-in-out
+        active:scale-95 shadow-sm border border-black/5 dark:border-white/5
+        hover:opacity-90 hover:shadow cursor-pointer${theme.tableBorder} ${theme.textMuted} ${isDark ? "hover:bg-white/5" : "bg-white hover:bg-gray-50"}
+                        }`}
+                    >
+                      {isLoadingRevisit && !revisitHistory ? "Loading\u2026" : `${showPrevLead ? "Hide" : "Show"} Previous Lead`}
+                    </button>
+                  </div>
+                )}
                 {permissions.canMarkLost && (
                   <ActionBtn icon={<FaFlag />} label="Mark Lost" onClick={onOpenLostModal} className={theme.btnDanger} />
                 )}
               </>
             )}
-
+            {/* 
             {isCpSourced && onFeedbackToSM && (
               <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM} badge={cpFeedbackUnread}
                 className={isDark ? "bg-amber-500/15 text-amber-400 border-amber-500/25 hover:bg-amber-500/25" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"} />
-            )}
+            )} */}
 
             {permissions.canDeleteLead && onDeleteLead && (
               <button
@@ -503,7 +525,7 @@ export default function LeadDetailsHeader({
           ) : null}
           {!isLeadLocked && (
             <>
-              {permissions.canFillSalesform && <ActionBtn icon={<FaFileAlt />} label="Salesform" onClick={onFillSalesform} className={theme.btnPrimary} />}
+              {permissions.canFillSalesform && <ActionBtn icon={<FaFileAlt />} label="Visit Report" onClick={onFillSalesform} className={theme.btnPrimary} />}
               {permissions.canTrackLoan && <ActionBtn icon={<FaCoins />} label="Loan" onClick={onTrackLoan} className={theme.btnSecondary} />}
               {permissions.canMarkClosing && <ActionBtn icon={<FaHandshake />} label="Closing" onClick={onMarkClosing} className={theme.btnWarning} />}
               {permissions.canMarkLost && <ActionBtn icon={<FaFlag />} label="Lost" onClick={onOpenLostModal} className={theme.btnDanger} />}
@@ -515,10 +537,10 @@ export default function LeadDetailsHeader({
           {isLeadLocked && lead.status === "Closing" && permissions.canReopenLead && (
             <ActionBtn icon={<FaExchangeAlt />} label="Reopen" onClick={onReopen} className={theme.btnWarning} />
           )}
-          {isCpSourced && onFeedbackToSM && (
+          {/* {isCpSourced && onFeedbackToSM && (
             <ActionBtn icon={<FaCommentDots />} label="CP Feedback" onClick={onFeedbackToSM} badge={cpFeedbackUnread}
               className={isDark ? "bg-amber-500/15 text-amber-400 border-amber-500/25 hover:bg-amber-500/25" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"} />
-          )}
+          )} */}
           {onFollowUps && (
             <button
               type="button"
@@ -538,7 +560,7 @@ export default function LeadDetailsHeader({
 
       {/* == ROW 2: Metadata grid ========================================= */}
       {/* Mobile details toggle */}
-      <button
+      {/* <button
         type="button"
         onClick={() => setShowMobileDetails(!showMobileDetails)}
         aria-expanded={showMobileDetails}
@@ -546,12 +568,12 @@ export default function LeadDetailsHeader({
       >
         <span>{showMobileDetails ? "Hide Details" : "Show Details"}</span>
         <FaChevronDown className={`text-[10px] transition-transform duration-300 ${showMobileDetails ? "rotate-180" : ""}`} />
-      </button>
+      </button> */}
 
       {/* == ROW 2: Metadata grid (animated collapse on mobile) ========== */}
       <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out sm:grid-rows-[1fr] sm:opacity-100 ${showMobileDetails ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
         <div className="overflow-hidden min-h-0">
-          <div className={`lh-meta grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-4 gap-y-4 px-3 pb-3 sm:px-4 sm:pb-4 sm:border-t pt-3 ${theme.tableBorder}`}>
+          {/* <div className={`lh-meta grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-x-4 gap-y-4 px-3 pb-3 sm:px-4 sm:pb-4 sm:border-t pt-3 ${theme.tableBorder}`}>
             <MetaCell tone="indigo" icon={<FaBuilding />} label="Configuration" value={lead.propType || lead.configuration || "Pending"} isDark={isDark} theme={theme} />
             <MetaCell tone="emerald" icon={<FaWallet />} label="Budget" value={lead.salesBudget !== "Pending" ? lead.salesBudget : lead.budget} accent isDark={isDark} theme={theme} />
             <MetaCell tone="amber" icon={<FaCalendarAlt />} label="Timeline" value={lead.planningPurchase || "Pending"} isDark={isDark} theme={theme} />
@@ -566,27 +588,12 @@ export default function LeadDetailsHeader({
             {assignedTo && <MetaCell tone="violet" icon={<FaUserCheck />} label="Owner" value={assignedTo} isDark={isDark} theme={theme} />}
             <MetaCell tone="pink" icon={<FaFlagCheckered />} label="Status" value={lead.status || "Assigned"} isDark={isDark} theme={theme} />
             <MetaCell tone="teal" icon={<FaCoins />} label="Loan" value={lead.loanPlanned || "Pending"} isDark={isDark} theme={theme} />
-          </div>
+          </div> */}
         </div>
 
       </div>
 
-      {/* == Revisit toggle (desktop) ===================================== */}
-      {isReturningLead && onTogglePrevLead && (
-        <div className={`px-3 pb-3 sm:px-4 sm:pb-4 border-t pt-3 ${theme.tableBorder}`}>
-          <button
-            type="button"
-            onClick={onTogglePrevLead}
-            disabled={isLoadingRevisit && !revisitHistory}
-            className={`flex items-center justify-center gap-2 text-[11px] font-semibold px-4 py-1.5 rounded-full border transition-all duration-200 cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-wait shadow-sm ${showPrevLead
-              ? "border-[rgba(5,150,105,0.5)] text-[#059669] bg-[rgba(5,150,105,0.10)]"
-              : `${theme.tableBorder} ${theme.textMuted} ${isDark ? "hover:bg-white/5" : "bg-white hover:bg-gray-50"}`
-              }`}
-          >
-            {isLoadingRevisit && !revisitHistory ? "Loading\u2026" : `${showPrevLead ? "Hide" : "Show"} Previous Lead`}
-          </button>
-        </div>
-      )}
+
     </div>
   );
 }

@@ -227,8 +227,13 @@ export async function promoteNextFromWaitlist(
   const orgId = await getOrganizationId(client);
 
   // Pre-migration guard: if the waitlist table doesn't exist yet, skip silently.
+  // The same applies while its organization_id is not a uuid: the original
+  // migration created it as INTEGER, tenants are uuids, and binding one to the
+  // other aborts this transaction, which would roll back the booking
+  // cancellation that called us. No row can have been written in that state
+  // (the same mismatch rejects every insert), so skipping loses nothing.
   const tableCheck = await client.query(
-    `SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_unit_waitlist' LIMIT 1`,
+    `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'inventory_unit_waitlist' AND column_name = 'organization_id' AND udt_name = 'uuid' LIMIT 1`,
   );
   if (tableCheck.rows.length === 0) return null;
 

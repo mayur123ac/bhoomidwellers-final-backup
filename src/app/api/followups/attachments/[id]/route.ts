@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
+import { requireFollowUpWrite } from "@/lib/leadWriteAccess";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES } from "@/lib/leadWriteAccess";
 import { generatePresignedUrl, deleteObjectFromR2 } from "@/lib/r2";
 import { getAttachmentById, deleteAttachmentRecord } from "@/lib/followUpAttachments";
 
@@ -8,19 +10,21 @@ import { getAttachmentById, deleteAttachmentRecord } from "@/lib/followUpAttachm
  * GET /api/followups/attachments/[id]
  *
  * Returns a short-lived presigned download URL for the attachment.
- * The user must be authenticated and the attachment must belong to their org.
+ * Chain: attachment → parent follow-up → lead → org → caller. The R2 key is
+ * only touched after the whole chain passes; every refusal is a plain 404/403
+ * with no key, url or file metadata.
  */
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const gate = await requireSession();
-    if (!gate.ok) return gate.response;
+    const pre = await requireCrmSession(LEAD_WRITE_ROLES);
+    if (!pre.ok) return pre.response;
 
     const { id } = await params;
     const attachmentId = Number(id);
-    if (!Number.isFinite(attachmentId)) {
+    if (!Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
       return NextResponse.json(
         { success: false, message: "Invalid attachment id" },
         { status: 400 }
@@ -30,6 +34,14 @@ export async function GET(
     const orgId = await getOrganizationId();
     const attachment = await getAttachmentById(orgId, attachmentId);
     if (!attachment) {
+      return NextResponse.json(
+        { success: false, message: "Attachment not found" },
+        { status: 404 }
+      );
+    }
+
+    const access = await requireFollowUpWrite(attachment.follow_up_id);
+    if (!access.ok) {
       return NextResponse.json(
         { success: false, message: "Attachment not found" },
         { status: 404 }
@@ -73,12 +85,13 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const gate = await requireSession();
-    if (!gate.ok) return gate.response;
+    const pre = await requireCrmSession(LEAD_WRITE_ROLES);
+    if (!pre.ok) return pre.response;
+    const gate = pre;
 
     const { id } = await params;
     const attachmentId = Number(id);
-    if (!Number.isFinite(attachmentId)) {
+    if (!Number.isSafeInteger(attachmentId) || attachmentId <= 0) {
       return NextResponse.json(
         { success: false, message: "Invalid attachment id" },
         { status: 400 }
@@ -94,10 +107,18 @@ export async function DELETE(
       );
     }
 
+    // Parent follow-up → lead → caller, before anything else is decided.
+    const access = await requireFollowUpWrite(attachment.follow_up_id);
+    if (!access.ok) {
+      return NextResponse.json(
+        { success: false, message: "Attachment not found" },
+        { status: 404 }
+      );
+    }
+
     // Authorization: uploader or admin can delete
-    const role = (gate.session.role || "").trim().toLowerCase().replace(/_/g, " ");
-    const isUploader = attachment.uploaded_by === gate.userId;
-    const isAdmin = role === "admin";
+    const isUploader = attachment.uploaded_by !== null && attachment.uploaded_by === gate.userId;
+    const isAdmin = gate.role === "admin";
     if (!isUploader && !isAdmin) {
       return NextResponse.json(
         { success: false, message: "Only the uploader or an admin can delete attachments." },

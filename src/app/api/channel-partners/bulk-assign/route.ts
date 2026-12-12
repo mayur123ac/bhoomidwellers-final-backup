@@ -16,7 +16,7 @@ import { transaction } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { getServerSession } from "@/lib/serverAuth";
 import { canAssignPartners } from "@/lib/cpRbac";
-import { parseAssignee, isActiveSourcingManager } from "@/lib/sourcingAssignment";
+import { parseAssignee, isActiveSourcingManager, recordPartnerReassignmentHistory } from "@/lib/sourcingAssignment";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +76,13 @@ export async function POST(req: NextRequest) {
     const actor = (session.name || "system").toString();
 
     const rows = await transaction(async (client) => {
+      const orgId = await getOrganizationId(client);
+      // Lock first, so the history below records the owner each partner really had.
+      const prev = await client.query(
+        `SELECT id, assigned_sourcing_manager_id FROM channel_partners
+          WHERE id = ANY($1::int[]) AND organization_id = $2 FOR UPDATE`,
+        [ids, orgId]
+      );
       // Timestamp and actor move only for partners whose owner actually changes, so
       // re-running the same assignment does not restamp rows that were already correct.
       const res = await client.query(
@@ -92,8 +99,16 @@ export async function POST(req: NextRequest) {
                 updated_by = $2
           WHERE id = ANY($3::int[]) AND organization_id = $4
           RETURNING id, name, assigned_sourcing_manager_id`,
-        [target, actor, ids, await getOrganizationId(client)]
+        [target, actor, ids, orgId]
       );
+      const actorIdRaw = Number(session._id ?? (session as any).id);
+      await recordPartnerReassignmentHistory(client, {
+        changes: prev.rows.map((r: any) => ({ cpId: r.id, previousId: r.assigned_sourcing_manager_id ?? null })),
+        newId: target,
+        actorUserId: Number.isInteger(actorIdRaw) ? actorIdRaw : null,
+        actorName: actor,
+        actorRole: session.role ? String(session.role) : null,
+      });
       return res.rows;
     });
 

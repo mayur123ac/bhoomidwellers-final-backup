@@ -28,13 +28,30 @@ async function loadPlatformInfo(orgId: string | undefined) {
   const aiCalling = { available: false };
   const leadNumberSorting = { enabled: false };
 
-  try {
-    if (orgId) {
+  // Two reads on purpose. The calling columns are not in every schema, and when
+  // they were selected together with lead_number_sorting_enabled a missing one
+  // threw away the other, so the sorting switch always read "off".
+  if (orgId) {
+    try {
+      const rows = await query<any>(
+        `SELECT lead_number_sorting_enabled
+           FROM organization_settings
+          WHERE organization_id = $1
+          LIMIT 1`,
+        [orgId]
+      );
+      if (rows.length > 0) {
+        leadNumberSorting.enabled = Boolean(rows[0].lead_number_sorting_enabled);
+      }
+    } catch {
+      // organization_settings may not exist
+    }
+
+    try {
       const rows = await query<any>(
         `SELECT
            bolna_api_key IS NOT NULL AND bolna_agent_id IS NOT NULL AS ai_calling,
-           manual_calling_provider AS call_provider,
-           lead_number_sorting_enabled
+           manual_calling_provider AS call_provider
          FROM organization_settings
          WHERE organization_id = $1
          LIMIT 1`,
@@ -47,11 +64,10 @@ async function loadPlatformInfo(orgId: string | undefined) {
           clickToCall.available = true;
           clickToCall.provider = r.call_provider;
         }
-        leadNumberSorting.enabled = Boolean(r.lead_number_sorting_enabled);
       }
+    } catch {
+      // Calling columns are absent in this schema.
     }
-  } catch {
-    // organization_settings may not exist
   }
 
   return { clickToCall, aiCalling, leadNumberSorting };

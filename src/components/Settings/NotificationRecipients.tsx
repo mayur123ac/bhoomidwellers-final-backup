@@ -38,7 +38,6 @@ import {
   StatusBadge,
   T,
   TextInput,
-  Toggle,
   api,
   useToast,
 } from "@/components/Settings/ui";
@@ -229,18 +228,16 @@ export default function NotificationRecipients({
       addresses.push(value.trim());
     };
 
-    if (draft.sendCurrentEmail) {
-      if (state.currentEmail && EMAIL_RE.test(state.currentEmail)) push(state.currentEmail);
-      else notes.push("Your account email is missing or invalid, so it will be skipped.");
-    }
+    // Every CRM email goes to the account email AND the verified alternative.
+    if (state.currentEmail && EMAIL_RE.test(state.currentEmail)) push(state.currentEmail);
+    else notes.push("Your account email is missing or invalid, so it will be skipped.");
 
-    if (draft.sendAlternativeEmail) {
-      // Only the LIVE address can ever be delivered to. A staged candidate is
-      // shown in the field but must not appear here, or the preview would
-      // promise delivery to an address that has not been proven.
-      if (state.alternativeEmail) push(state.alternativeEmail);
-      else notes.push("The alternative email is not verified yet, so it will be skipped.");
-    }
+    // Only the LIVE (verified) address can ever be delivered to. A staged
+    // candidate is shown in the field but must not appear here, or the preview
+    // would promise delivery to an address that has not been proven.
+    if (state.alternativeEmail) push(state.alternativeEmail);
+    else if (draft.alternativeEmail.trim())
+      notes.push("The alternative email is not verified yet, so it will be skipped.");
 
     return { addresses, notes };
   }, [state, draft]);
@@ -359,7 +356,7 @@ export default function NotificationRecipients({
     <>
       <Card
         title="Notification Recipients"
-        description="Choose every address that should receive CRM email. Both can be on at once."
+        description="All CRM email, including password reset codes, is sent to your account email and to your verified alternative email."
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-3">
             <span className="crm-caption" style={{ color: T.muted, fontWeight: 400 }} aria-live="polite">
@@ -407,9 +404,11 @@ export default function NotificationRecipients({
         >
           <Checkbox
             id="recipient-current"
-            checked={draft.sendCurrentEmail}
-            onChange={(next) => setDraft({ ...draft, sendCurrentEmail: next })}
+            checked
+            onChange={() => {}}
             label="Current account email"
+            disabled
+            disabledReason="Always receives CRM email."
           />
           <div className="mt-1 flex flex-wrap items-center gap-2 pl-7">
             <span className="crm-body font-medium break-all" style={{ color: T.text }}>
@@ -432,17 +431,15 @@ export default function NotificationRecipients({
         >
           <Checkbox
             id="recipient-alternative"
-            checked={draft.sendAlternativeEmail}
-            onChange={(next) => setDraft({ ...draft, sendAlternativeEmail: next })}
+            // On automatically once an address is verified; not user-switchable.
+            checked={Boolean(state.alternativeEmail)}
+            onChange={() => {}}
             label="Alternative email"
-            // Cannot be switched on without a live, verified address behind it.
-            // Disabled with a stated reason rather than silently ignored, so the
-            // box does not appear to do nothing when clicked.
-            disabled={!state.alternativeEmail}
+            disabled
             disabledReason={
               state.alternativeEmail
-                ? undefined
-                : "Add and verify an alternative address to enable this."
+                ? "Always receives CRM email once verified."
+                : "Add and verify an alternative address to start receiving CRM email there."
             }
           />
 
@@ -563,27 +560,6 @@ export default function NotificationRecipients({
           )}
         </div>
 
-        {/* ── Fallback ── */}
-        <div
-          className="mt-4 flex items-start justify-between gap-4 rounded-[14px] border p-4"
-          style={{ borderColor: T.border }}
-        >
-          <div>
-            <p className="crm-body font-medium" style={{ color: T.text }}>
-              Automatic fallback
-            </p>
-            <p className="mt-1 crm-secondary leading-relaxed" style={{ color: T.muted }}>
-              If delivery to the account email fails, notifications are sent automatically to the
-              verified alternative address — even when the alternative is switched off above. This
-              needs a verified alternative address to do anything.
-            </p>
-          </div>
-          <Toggle
-            checked={draft.fallbackEnabled}
-            onChange={(next) => setDraft({ ...draft, fallbackEnabled: next })}
-            label="Automatic fallback to the alternative address"
-          />
-        </div>
       </Card>
 
       {/* ── Disable-all confirmation ── */}

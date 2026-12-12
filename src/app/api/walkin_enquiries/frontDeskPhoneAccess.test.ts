@@ -53,7 +53,8 @@ const listRows = [
   },
 ];
 
-vi.mock("@/lib/db", () => ({
+vi.mock("@/lib/db", async () => ({
+  isDbError: (await vi.importActual<typeof import("@/lib/db")>("@/lib/db")).isDbError,
   query: vi.fn(),
   transaction: vi.fn(),
   recalculateSrNos: vi.fn(),
@@ -87,9 +88,19 @@ vi.mock("@/lib/sourcingAssignment", () => ({
   resolvePartnerOwner: vi.fn(async () => null),
 }));
 
-vi.mock("@/lib/walkInQueue", () => ({
-  isManagerEligible: vi.fn(async () => true),
-}));
+vi.mock("@/lib/walkInQueue", async () => {
+  // Real role bypass (Sales Managers skip the busy check while it is disabled),
+  // delegating to the mocked isManagerEligible for every other role.
+  const { isBusyTrackingBypassedForRole } = await vi.importActual<
+    typeof import("@/lib/salesManagerAvailability")
+  >("@/lib/salesManagerAvailability");
+  const isManagerEligible = vi.fn(async (..._a: any[]) => true);
+  return {
+    isManagerEligible,
+    isAssigneeEligibleForHandover: async (c: any, id: number, org: string, role: string) =>
+      isBusyTrackingBypassedForRole(role) ? true : isManagerEligible(c, id, org),
+  };
+});
 
 vi.mock("@/services/whatsapp.service", () => ({
   notifyCpLeadAssigned: vi.fn(),

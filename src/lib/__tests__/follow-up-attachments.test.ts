@@ -64,18 +64,18 @@ describe("follow_up_attachments schema", () => {
 // 2. Upload API — POST /api/followups/attachments
 // ═══════════════════════════════════════════════════════════════════════════════
 describe("Upload API — POST /api/followups/attachments", () => {
-  it("requires authentication", () => {
-    expect(uploadRoute).toContain("requireSession");
+  it("requires a CRM session (0a-2: six-role gate)", () => {
+    expect(uploadRoute).toContain("requireCrmSession");
   });
 
-  it("verifies follow-up belongs to user's organization", () => {
-    expect(uploadRoute).toContain("organization_id = $2");
-    expect(uploadRoute).toContain("getOrganizationId");
+  it("verifies follow-up → lead → org before any storage write", () => {
+    expect(uploadRoute).toContain("requireFollowUpWrite");
+    expect(uploadRoute.indexOf("requireFollowUpWrite")).toBeLessThan(uploadRoute.indexOf("uploadBufferToR2(r2Key"));
   });
 
-  it("returns 404 if follow-up not found in org", () => {
-    expect(uploadRoute).toContain('"Follow-up not found"');
-    expect(uploadRoute).toContain("404");
+  it("cleans up storage objects and rows when a later step fails", () => {
+    expect(uploadRoute).toContain("deleteObjectFromR2");
+    expect(uploadRoute).toContain("deleteAttachmentRecord");
   });
 
   it("rejects when no files are provided", () => {
@@ -104,8 +104,9 @@ describe("Upload API — POST /api/followups/attachments", () => {
 // 3. Download API — GET /api/followups/attachments/[id]
 // ═══════════════════════════════════════════════════════════════════════════════
 describe("Download API — GET /api/followups/attachments/[id]", () => {
-  it("requires authentication", () => {
-    expect(downloadDeleteRoute).toContain("requireSession");
+  it("requires a CRM session and the parent follow-up's lead", () => {
+    expect(downloadDeleteRoute).toContain("requireCrmSession");
+    expect(downloadDeleteRoute).toContain("requireFollowUpWrite");
   });
 
   it("scopes to organization", () => {
@@ -134,8 +135,9 @@ describe("Download API — GET /api/followups/attachments/[id]", () => {
 // 4. Delete API — DELETE /api/followups/attachments/[id]
 // ═══════════════════════════════════════════════════════════════════════════════
 describe("Delete API — DELETE /api/followups/attachments/[id]", () => {
-  it("requires authentication", () => {
-    expect(downloadDeleteRoute).toContain("requireSession");
+  it("requires a CRM session and the parent follow-up's lead", () => {
+    expect(downloadDeleteRoute).toContain("requireCrmSession");
+    expect(downloadDeleteRoute).toContain("requireFollowUpWrite");
   });
 
   it("scopes to organization", () => {
@@ -393,8 +395,10 @@ describe("Multi-tenant isolation", () => {
   });
 
   it("upload API reads org from server auth, not from request body", () => {
-    expect(uploadRoute).toContain("getOrganizationId()");
+    // The org comes out of the authorised follow-up gate, never from the request.
+    expect(uploadRoute).toContain("gate.orgId");
     expect(uploadRoute).not.toContain("body.organization_id");
+    expect(uploadRoute).not.toContain('formData.get("organization_id")');
   });
 
   it("download API reads org from server auth", () => {

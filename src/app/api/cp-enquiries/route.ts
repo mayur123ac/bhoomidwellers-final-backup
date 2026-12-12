@@ -45,6 +45,8 @@ import { normalizeRole } from "@/lib/cpRbac";
 import { CP_SOURCE_VALUES } from "@/lib/cpCommissionEngine";
 import { jsonCompressed } from "@/lib/apiResponse";
 import { resolvePhones } from "@/lib/phoneAccess";
+import { effectiveSmSql, ownedBySourcingSql } from "@/lib/sourcingOwnership";
+import { redactCpEnquiryRow } from "@/lib/sourcingProjection";
 
 export const dynamic = "force-dynamic";
 
@@ -86,9 +88,10 @@ const SELECT_SQL_LEAD_PRIMARY = `
     w.sourcing_manager_id,
     w.sourcing_manager_assigned_at,
     w.sourcing_manager_assigned_by,
-    COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id) AS effective_sourcing_manager_id,
+    ${effectiveSmSql("w", "cp")} AS effective_sourcing_manager_id,
     (w.sourcing_manager_id IS NULL AND cp.assigned_sourcing_manager_id IS NOT NULL)
       AS sourcing_manager_inherited,
+    cp.assigned_sourcing_manager_id AS partner_sourcing_manager_id,
     cp.assigned_sourcing_manager_at AS partner_assigned_at,
     cp.assigned_sourcing_manager_by AS partner_assigned_by,
     sm.name     AS sourcing_manager_name,
@@ -108,7 +111,7 @@ const SELECT_SQL_LEAD_PRIMARY = `
   LEFT JOIN channel_partners cp
          ON cp.id = w.channel_partner_id AND cp.organization_id = w.organization_id
   LEFT JOIN users sm
-    ON sm.id = COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id)
+    ON sm.id = ${effectiveSmSql("w", "cp")}
    AND sm.organization_id = w.organization_id
   LEFT JOIN users slm
     ON slm.id = cp.assigned_sales_manager_id
@@ -147,9 +150,10 @@ const SELECT_SQL_CP_PRIMARY = `
     w.sourcing_manager_id,
     w.sourcing_manager_assigned_at,
     w.sourcing_manager_assigned_by,
-    COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id) AS effective_sourcing_manager_id,
+    ${effectiveSmSql("w", "cp")} AS effective_sourcing_manager_id,
     (w.sourcing_manager_id IS NULL AND cp.assigned_sourcing_manager_id IS NOT NULL)
       AS sourcing_manager_inherited,
+    cp.assigned_sourcing_manager_id AS partner_sourcing_manager_id,
     cp.assigned_sourcing_manager_at AS partner_assigned_at,
     cp.assigned_sourcing_manager_by AS partner_assigned_by,
     sm.name     AS sourcing_manager_name,
@@ -171,7 +175,7 @@ const SELECT_SQL_CP_PRIMARY = `
    AND w.organization_id = cp.organization_id
    AND TRIM(w.source) = ANY($1)
   LEFT JOIN users sm
-    ON sm.id = COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id)
+    ON sm.id = ${effectiveSmSql("w", "cp")}
    AND sm.organization_id = cp.organization_id
   LEFT JOIN users slm
     ON slm.id = cp.assigned_sales_manager_id
@@ -197,6 +201,7 @@ const SELECT_SQL_CP_STANDALONE = `
     cp.created_at,
     cp.created_by,
     cp.assigned_sourcing_manager_id AS effective_sourcing_manager_id,
+    cp.assigned_sourcing_manager_id AS partner_sourcing_manager_id,
     cp.assigned_sourcing_manager_at AS partner_assigned_at,
     cp.assigned_sourcing_manager_by AS partner_assigned_by,
     cp.assigned_sales_manager_id,
@@ -321,11 +326,11 @@ export async function GET(req: NextRequest) {
     params.push(orgId);
     where.push(`w.organization_id = $${params.length}`);
 
-    const EFFECTIVE_SM = `COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id)`;
+    const EFFECTIVE_SM = effectiveSmSql("w", "cp");
 
     if (role === "sourcing manager") {
       params.push(Number(session._id));
-      where.push(`${EFFECTIVE_SM} = $${params.length}`);
+      where.push(ownedBySourcingSql(`$${params.length}`, "w", "cp"));
     } else {
       const smFilter = searchParams.get("sourcing_manager_id");
       if (smFilter === "unassigned") {
@@ -341,13 +346,16 @@ export async function GET(req: NextRequest) {
       params
     );
 
-    const secured = await resolvePhones(
+    const resolved = await resolvePhones(
       actor,
       rows,
       "CP_LINKED_LEAD",
       orgId,
       CP_PHONE_FIELDS_LEAD
     );
+    // 0a-1B: a Sourcing Manager's customer contact is masked and the customer's
+    // address, occupation and employer are withheld, whatever the phone policy says.
+    const secured = role === "sourcing manager" ? resolved.map(redactCpEnquiryRow) : resolved;
 
     return jsonCompressed(
       req,

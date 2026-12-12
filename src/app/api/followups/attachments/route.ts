@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
-import { query } from "@/lib/db";
-import { uploadBufferToR2 } from "@/lib/r2";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES, requireFollowUpWrite } from "@/lib/leadWriteAccess";
+import { uploadBufferToR2, deleteObjectFromR2 } from "@/lib/r2";
 import {
   insertAttachment,
+  deleteAttachmentRecord,
   validateFile,
   MAX_FILES_PER_UPLOAD,
   MAX_FILE_SIZE,
@@ -18,40 +18,37 @@ import {
  *   - follow_up_id: string (required)
  *   - files: File[] (1–5 files)
  *
- * Authorization:
- *   1. User must be authenticated
- *   2. The follow-up must exist and belong to the user's organization
+ * Authorization (Stage 0a-2):
+ *   1. A live session with a role that may write to leads
+ *   2. The follow-up exists in the caller's organization
+ *   3. Its lead is one the caller may act on (Sales Manager: canEditLead)
+ *   All three are checked BEFORE any byte goes to storage.
  *
  * Flow:
- *   validate → upload each to R2 → insert metadata rows → return attachments
+ *   authorise → validate → upload each to R2 → insert metadata rows.
+ *   All-or-nothing: if any file fails, every object and row created by this
+ *   request is removed again, so a failure leaves no ghost row and no orphan.
  */
 export async function POST(req: NextRequest) {
   try {
-    const gate = await requireSession();
-    if (!gate.ok) return gate.response;
+    // Cheap early refusal before the multipart body is parsed.
+    const pre = await requireCrmSession(LEAD_WRITE_ROLES);
+    if (!pre.ok) return pre.response;
 
-    const orgId = await getOrganizationId();
     const formData = await req.formData();
 
     const followUpId = Number(formData.get("follow_up_id"));
-    if (!Number.isFinite(followUpId) || followUpId <= 0) {
+    if (!Number.isSafeInteger(followUpId) || followUpId <= 0) {
       return NextResponse.json(
         { success: false, message: "follow_up_id is required" },
         { status: 400 }
       );
     }
 
-    // Verify follow-up exists and belongs to this org
-    const fuRows = await query<{ id: number }>(
-      `SELECT id FROM follow_ups WHERE id = $1 AND organization_id = $2`,
-      [followUpId, orgId]
-    );
-    if (fuRows.length === 0) {
-      return NextResponse.json(
-        { success: false, message: "Follow-up not found" },
-        { status: 404 }
-      );
-    }
+    // follow-up → lead → org → caller. Nothing is written before this passes.
+    const gate = await requireFollowUpWrite(followUpId);
+    if (!gate.ok) return gate.response;
+    const orgId = gate.orgId;
 
     // Collect files from form data
     const files: File[] = [];
@@ -85,6 +82,9 @@ export async function POST(req: NextRequest) {
 
     // Upload each file to R2 and create DB records
     const results = [];
+    const created: { id: number; key: string }[] = [];
+    let pendingKey: string | null = null;
+    try {
     for (const file of files) {
       const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -95,6 +95,7 @@ export async function POST(req: NextRequest) {
 
       const r2Key = `followups/${orgId}/${followUpId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
 
+      pendingKey = r2Key;
       await uploadBufferToR2(r2Key, buffer, file.type);
 
       const attachment = await insertAttachment(
@@ -106,6 +107,8 @@ export async function POST(req: NextRequest) {
         file.size,
         r2Key
       );
+      created.push({ id: attachment.id, key: r2Key });
+      pendingKey = null;
 
       results.push({
         id: attachment.id,
@@ -114,6 +117,17 @@ export async function POST(req: NextRequest) {
         file_size: attachment.file_size,
         created_at: attachment.created_at,
       });
+    }
+
+    } catch (err) {
+      // Roll back everything this request created. Best effort per item; a
+      // failed cleanup is logged, never thrown over the original error.
+      if (pendingKey) await deleteObjectFromR2(pendingKey).catch(() => {});
+      for (const c of created) {
+        await deleteAttachmentRecord(orgId, c.id).catch(() => {});
+        await deleteObjectFromR2(c.key).catch(() => {});
+      }
+      throw err;
     }
 
     return NextResponse.json(

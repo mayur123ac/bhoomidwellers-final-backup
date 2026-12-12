@@ -10,7 +10,10 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
-import { requireSession, getSessionUserId } from "@/lib/serverAuth";
+import { getSessionUserId } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES } from "@/lib/leadWriteAccess";
+import { canEditLead } from "@/lib/leadAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { broadcastReminderUpdated, type ReminderPayload } from "@/lib/reminderEvents";
 
@@ -20,7 +23,9 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const gate = await requireSession();
+  // Stage 0a-2: the six-role gate narrowed to the roles that work leads. HR,
+  // Sourcing Manager and Super Admin (no organization) are refused here.
+  const gate = await requireCrmSession(LEAD_WRITE_ROLES);
   if (!gate.ok) return gate.response;
 
   const userId = getSessionUserId(gate.session);
@@ -61,9 +66,12 @@ export async function PATCH(
 
   // ── Fetch the reminder (org-scoped) ─────────────────────────────────────
   const existing = await query<any>(
-    `SELECT r.*, w.name AS lead_name, w.phone AS lead_phone, u.name AS assigned_user_name
+    `SELECT r.*, w.name AS lead_name, w.phone AS lead_phone, u.name AS assigned_user_name,
+            w.assigned_to_user_id AS w_atu, w.assigned_receptionist_user_id AS w_aru,
+            w.overseeing_site_head_user_id AS w_osu, w.assigned_to AS w_at,
+            w.assigned_receptionist AS w_ar, w.overseeing_site_head AS w_os
        FROM lead_reminders r
-       JOIN walkin_enquiries w ON w.id = r.lead_id
+       JOIN walkin_enquiries w ON w.id = r.lead_id AND w.organization_id = r.organization_id
        JOIN users u ON u.id = r.assigned_user_id
       WHERE r.id = $1 AND r.organization_id = $2`,
     [reminderId, orgId],
@@ -87,9 +95,32 @@ export async function PATCH(
   }
 
   // ── Authorization ───────────────────────────────────────────────────────
+  // The caller must still be able to act on the reminder's lead. A Sales
+  // Manager who no longer owns it gets the same 404 as a missing reminder.
+  if (
+    !canEditLead({
+      sessionRole: gate.role,
+      sessionUserId: userId,
+      sessionName: gate.session.name ?? "",
+      lead: {
+        assigned_to_user_id: reminder.w_atu ?? null,
+        assigned_receptionist_user_id: reminder.w_aru ?? null,
+        overseeing_site_head_user_id: reminder.w_osu ?? null,
+        assigned_to: reminder.w_at ?? null,
+        assigned_receptionist: reminder.w_ar ?? null,
+        overseeing_site_head: reminder.w_os ?? null,
+      },
+    }) &&
+    gate.role !== "receptionist" // D12: receptionist behaviour preserved (own reminders)
+  ) {
+    return NextResponse.json(
+      { success: false, message: "Reminder not found." },
+      { status: 404 },
+    );
+  }
+
   const isOwner = reminder.assigned_user_id === userId;
-  const role = (gate.session.role ?? "").trim().toLowerCase().replace(/_/g, " ");
-  const isAdmin = role === "admin" || role === "super admin";
+  const isAdmin = gate.role === "admin";
 
   if (!isOwner && !isAdmin) {
     return NextResponse.json(
@@ -236,7 +267,9 @@ export async function PATCH(
   };
   broadcastReminderUpdated(orgId, payload);
 
-  return NextResponse.json({ success: true, data: payload });
+  // The response never echoes the customer phone (0a-1A); the caller does not need it back.
+  const { leadPhone: _phone, ...safePayload } = payload;
+  return NextResponse.json({ success: true, data: safePayload });
 }
 
 // ── DELETE: Soft-delete a reminder ──────────────────────────────────────────
@@ -245,7 +278,9 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const gate = await requireSession();
+  // Stage 0a-2: the six-role gate narrowed to the roles that work leads. HR,
+  // Sourcing Manager and Super Admin (no organization) are refused here.
+  const gate = await requireCrmSession(LEAD_WRITE_ROLES);
   if (!gate.ok) return gate.response;
 
   const userId = getSessionUserId(gate.session);
@@ -268,9 +303,12 @@ export async function DELETE(
 
   // ── Fetch the reminder (org-scoped) ─────────────────────────────────────
   const existing = await query<any>(
-    `SELECT r.*, w.name AS lead_name, w.phone AS lead_phone, u.name AS assigned_user_name
+    `SELECT r.*, w.name AS lead_name, w.phone AS lead_phone, u.name AS assigned_user_name,
+            w.assigned_to_user_id AS w_atu, w.assigned_receptionist_user_id AS w_aru,
+            w.overseeing_site_head_user_id AS w_osu, w.assigned_to AS w_at,
+            w.assigned_receptionist AS w_ar, w.overseeing_site_head AS w_os
        FROM lead_reminders r
-       JOIN walkin_enquiries w ON w.id = r.lead_id
+       JOIN walkin_enquiries w ON w.id = r.lead_id AND w.organization_id = r.organization_id
        JOIN users u ON u.id = r.assigned_user_id
       WHERE r.id = $1 AND r.organization_id = $2`,
     [reminderId, orgId],
@@ -294,9 +332,32 @@ export async function DELETE(
   }
 
   // ── Authorization: owner or admin ─────────────────────────────────────
+  // The caller must still be able to act on the reminder's lead. A Sales
+  // Manager who no longer owns it gets the same 404 as a missing reminder.
+  if (
+    !canEditLead({
+      sessionRole: gate.role,
+      sessionUserId: userId,
+      sessionName: gate.session.name ?? "",
+      lead: {
+        assigned_to_user_id: reminder.w_atu ?? null,
+        assigned_receptionist_user_id: reminder.w_aru ?? null,
+        overseeing_site_head_user_id: reminder.w_osu ?? null,
+        assigned_to: reminder.w_at ?? null,
+        assigned_receptionist: reminder.w_ar ?? null,
+        overseeing_site_head: reminder.w_os ?? null,
+      },
+    }) &&
+    gate.role !== "receptionist" // D12: receptionist behaviour preserved (own reminders)
+  ) {
+    return NextResponse.json(
+      { success: false, message: "Reminder not found." },
+      { status: 404 },
+    );
+  }
+
   const isOwner = reminder.assigned_user_id === userId;
-  const role = (gate.session.role ?? "").trim().toLowerCase().replace(/_/g, " ");
-  const isAdmin = role === "admin" || role === "super admin";
+  const isAdmin = gate.role === "admin";
 
   if (!isOwner && !isAdmin) {
     return NextResponse.json(
@@ -374,5 +435,7 @@ export async function DELETE(
   };
   broadcastReminderUpdated(orgId, payload);
 
-  return NextResponse.json({ success: true, data: payload });
+  // The response never echoes the customer phone (0a-1A); the caller does not need it back.
+  const { leadPhone: _phone, ...safePayload } = payload;
+  return NextResponse.json({ success: true, data: safePayload });
 }

@@ -26,6 +26,7 @@ import {
   checkAndRecordDevice,
   describeDevice,
   getPreferences,
+  getRecipients,
   resolveRecipients,
 } from "@/lib/emailRouting";
 import { EmailService } from "@/lib/email/EmailService";
@@ -322,24 +323,30 @@ async function sendAdminLoginNotification(
     template.subject = `[Admin] Employee login: ${ctx.name} - Bhoomi CRM`;
 
     for (const admin of admins) {
-      try {
-        await EmailService.sendAdminLoginNotification(
-          admin.email,
-          { ...template, subject: template.subject },
-          {
-            userId: ctx.userId,
-            actorName: ctx.name,
-            ip: ctx.ip,
-            userAgent: ctx.userAgent,
-          },
-          { adminId: admin.id, adminName: admin.name },
-          alertInput
-        );
-      } catch (err) {
-        console.error(
-          `[loginNotification] admin notify to ${admin.email} failed:`,
-          err instanceof Error ? err.message : String(err)
-        );
+      // Each admin's account email AND verified alternative email.
+      const resolved = await getRecipients(admin.id).catch(() => [] as string[]);
+      const addresses = resolved.length > 0 ? resolved : [admin.email];
+
+      for (const to of addresses) {
+        try {
+          await EmailService.sendAdminLoginNotification(
+            to,
+            { ...template, subject: template.subject },
+            {
+              userId: ctx.userId,
+              actorName: ctx.name,
+              ip: ctx.ip,
+              userAgent: ctx.userAgent,
+            },
+            { adminId: admin.id, adminName: admin.name },
+            alertInput
+          );
+        } catch (err) {
+          console.error(
+            `[loginNotification] admin notify to ${to} failed:`,
+            err instanceof Error ? err.message : String(err)
+          );
+        }
       }
     }
   } catch (err) {

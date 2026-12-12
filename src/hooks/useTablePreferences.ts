@@ -118,8 +118,15 @@ export function useTablePreferences({
       const saved = readPrefs(persistKey);
       if (saved?.order?.length) {
         const validSaved = saved.order.filter(k => columns.some(c => c.key === k));
-        const missing = defaultOrder.filter(k => !validSaved.includes(k));
-        setColOrder([...validSaved, ...missing]);
+        // Columns added since the layout was saved go next to their default
+        // neighbour (e.g. right after "CP Phone"), not at the far end.
+        const merged = [...validSaved];
+        defaultOrder.forEach((k, i) => {
+          if (merged.includes(k)) return;
+          const prev = defaultOrder.slice(0, i).reverse().find(p => merged.includes(p));
+          merged.splice(prev ? merged.indexOf(prev) + 1 : 0, 0, k);
+        });
+        setColOrder(merged);
       }
       if (saved?.hidden?.length) {
         setHiddenCols(new Set(saved.hidden.filter(k => !mandatoryKeys.has(k) && columns.some(c => c.key === k))));

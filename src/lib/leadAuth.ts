@@ -55,6 +55,24 @@ export function isReceptionistRole(role: unknown): boolean {
 }
 
 /**
+ * canEditLead() as a SQL predicate: ID-first, and the name fallback only where
+ * the FK is NULL and the viewer actually has a name.
+ *
+ * `a` is the walkin_enquiries alias; `me` and `nameParam` are already-registered
+ * placeholders ("$3"): the viewer's users.id and their lower-cased, trimmed name.
+ * Keep this in step with canEditLead below — the two express one rule.
+ */
+export function ownedLeadSql(a: string, me: string, nameParam: string): string {
+  return `(${a}.assigned_to_user_id = ${me}
+        OR ${a}.assigned_receptionist_user_id = ${me}
+        OR ${a}.overseeing_site_head_user_id = ${me}
+        OR (${nameParam} <> '' AND (
+              (${a}.assigned_to_user_id IS NULL AND lower(btrim(${a}.assigned_to)) = ${nameParam})
+           OR (${a}.assigned_receptionist_user_id IS NULL AND lower(btrim(${a}.assigned_receptionist)) = ${nameParam})
+           OR (${a}.overseeing_site_head_user_id IS NULL AND lower(btrim(${a}.overseeing_site_head)) = ${nameParam}))))`;
+}
+
+/**
  * Determines whether the calling session may edit a specific lead.
  *
  * A session can edit if:

@@ -42,8 +42,10 @@ async function currentState(userId: number) {
   const resolution = resolveRecipients(prefs);
 
   return {
-    sendCurrentEmail: prefs.sendCurrentEmail,
-    sendAlternativeEmail: prefs.sendAlternativeEmail,
+    // Reported as the routing engine actually behaves: every CRM email goes to
+    // the account email and, once verified, the alternative email.
+    sendCurrentEmail: true,
+    sendAlternativeEmail: Boolean(prefs.alternativeEmail && prefs.alternativeEmailVerified),
     currentEmail: prefs.currentEmail,
     /** Live and verified, or null. Never a candidate. */
     alternativeEmail: prefs.alternativeEmail,
@@ -146,43 +148,16 @@ export async function PATCH(req: NextRequest) {
   const afterAddressChange = await getPreferences(gate.userId);
   const liveAlternative = afterAddressChange?.alternativeEmail ?? null;
 
-  const sendCurrent =
-    body.sendCurrentEmail === undefined ? before.sendCurrentEmail : Boolean(body.sendCurrentEmail);
-
-  let sendAlternative =
-    body.sendAlternativeEmail === undefined
-      ? (afterAddressChange?.sendAlternativeEmail ?? false)
-      : Boolean(body.sendAlternativeEmail);
-
-  // The destination cannot be on without a live address behind it. Coerced
-  // rather than rejected: the user asking to enable an alternative while one is
-  // mid-verification is a reasonable thing to ask, and the correct answer is
-  // "not yet" rather than a validation failure that loses their other edits.
-  if (sendAlternative && !liveAlternative) sendAlternative = false;
+  // Fixed by product rule: every CRM email goes to the account email AND the
+  // verified alternative email. Client-sent values are ignored; the columns
+  // are written so stored state matches what lib/emailRouting.ts does.
+  const sendCurrent = true;
+  const sendAlternative = Boolean(liveAlternative && afterAddressChange?.alternativeEmailVerified);
 
   const fallbackEnabled =
     body.fallbackEnabled === undefined
       ? (afterAddressChange?.fallbackEnabled ?? true)
       : Boolean(body.fallbackEnabled);
-
-  // ── Turning everything off ──
-  // Allowed, but only when the client says it has shown the warning. The flag is
-  // not a security control — a direct API caller can set it — it exists so the
-  // UI cannot disable someone's security alerts through a mis-click.
-  //
-  // Skipped while a verification is pending: the user is mid-flow, and the
-  // transient "nothing enabled yet" state is not a response to disable email.
-  if (!sendCurrent && !sendAlternative && !verificationRequired && body.confirmDisableAll !== true) {
-    return NextResponse.json(
-      {
-        success: false,
-        code: "CONFIRM_DISABLE_ALL",
-        message:
-          "You are about to disable all email notifications, including security alerts. Confirm to continue.",
-      },
-      { status: 409 }
-    );
-  }
 
   await query(
     `INSERT INTO notification_preferences
@@ -200,14 +175,7 @@ export async function PATCH(req: NextRequest) {
 
   // Write through to the legacy column so anything still reading it agrees
   // during the transition described in phase 1's migration.
-  const legacy =
-    sendCurrent && sendAlternative
-      ? "both"
-      : sendCurrent
-        ? "primary"
-        : sendAlternative
-          ? "secondary"
-          : "none";
+  const legacy = sendAlternative ? "both" : "primary";
 
   await query(
     `UPDATE users SET notification_email_preference = $1, updated_at = NOW() WHERE id = $2`,

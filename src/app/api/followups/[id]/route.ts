@@ -18,7 +18,8 @@
 //   is identical to the attachments/[id] DELETE route's contract.
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES, requireFollowUpWrite } from "@/lib/leadWriteAccess";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { query, transaction } from "@/lib/db";
 import { canDeleteFollowUp } from "@/lib/followUpDeletionPermissions";
@@ -35,7 +36,7 @@ export async function DELETE(
 ) {
   try {
     // 1. Authentication
-    const gate = await requireSession();
+    const gate = await requireCrmSession(LEAD_WRITE_ROLES);
     if (!gate.ok) return gate.response;
 
     const { id } = await params;
@@ -58,6 +59,11 @@ export async function DELETE(
         { status: 403 }
       );
     }
+
+    // 3b. Stage 0a-2: the configurable role gate says WHO may delete; it never
+    // said WHICH leads. follow-up → lead → caller (Sales Manager: canEditLead).
+    const leadAccess = await requireFollowUpWrite(followUpId);
+    if (!leadAccess.ok) return leadAccess.response;
 
     // 4. Load the follow-up — scoped to org (prevents cross-org access)
     const fuRows = await query<{ id: number; lead_id: number; message: string }>(

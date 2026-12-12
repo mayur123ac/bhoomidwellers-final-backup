@@ -45,7 +45,8 @@ export async function POST(req: Request) {
   if (!comment.ok) return fail(422, comment.message);
 
   try {
-    const r = await createFeedback(g.viewer, leadId, cpId, comment.value);
+    const expectSm = parsePositiveInt(body.expectSourcingManagerId);
+    const r = await createFeedback(g.viewer, leadId, cpId, comment.value, expectSm);
     if (!r.ok) return fail(r.status, r.message);
     return NextResponse.json({ success: true, data: r.data }, { status: 201 });
   } catch (err) {

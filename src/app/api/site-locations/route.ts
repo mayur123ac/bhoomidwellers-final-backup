@@ -22,22 +22,28 @@ export async function GET() {
 
   const orgId = await getOrganizationId();
 
-  // Auto-provision default location if none exists (handles pre-migration orgs)
-  const existing = await query(
-    `SELECT id FROM site_locations WHERE organization_id = $1 LIMIT 1`,
+  // Auto-provision default location if missing, and sync name if org was renamed
+  const orgRows = await query<{ name: string }>(
+    `SELECT name FROM organizations WHERE id = $1 LIMIT 1`,
     [orgId]
   );
-  if (existing.length === 0) {
-    const orgRows = await query<{ name: string }>(
-      `SELECT name FROM organizations WHERE id = $1 LIMIT 1`,
+  if (orgRows.length > 0) {
+    const orgName = orgRows[0].name;
+    const existing = await query<{ id: number; name: string }>(
+      `SELECT id, name FROM site_locations WHERE organization_id = $1 AND is_default = true LIMIT 1`,
       [orgId]
     );
-    if (orgRows.length > 0) {
+    if (existing.length === 0) {
       await query(
         `INSERT INTO site_locations (organization_id, name, is_default)
          VALUES ($1, $2, true)
          ON CONFLICT DO NOTHING`,
-        [orgId, orgRows[0].name]
+        [orgId, orgName]
+      );
+    } else if (existing[0].name !== orgName) {
+      await query(
+        `UPDATE site_locations SET name = $1, updated_at = now() WHERE id = $2`,
+        [orgName, existing[0].id]
       );
     }
   }

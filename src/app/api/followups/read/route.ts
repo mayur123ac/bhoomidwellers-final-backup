@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
-import { requireSession } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
 import { broadcastFollowUp } from "@/lib/followUpEvents";
 import { broadcastToOrg } from "@/lib/supabase/broadcast";
 
@@ -21,7 +21,9 @@ export const dynamic = "force-dynamic";
 
 export async function PATCH(req: NextRequest) {
   try {
-    const gate = await requireSession();
+    // Part of the general follow-up API: HR, Sourcing Managers and values outside
+    // the six roles are refused (0a-1A).
+    const gate = await requireCrmSession(["admin", "site head", "receptionist", "sales manager"]);
     if (!gate.ok) return gate.response;
 
     const body = await req.json().catch(() => ({}));
@@ -63,6 +65,6 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ success: true, marked: rows.length, ids: rows.map(r => r.id) }, { status: 200 });
   } catch (err: any) {
     console.error("[PATCH /api/followups/read]", err);
-    return NextResponse.json({ success: false, message: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: "Failed to mark messages as read." }, { status: 500 });
   }
 }

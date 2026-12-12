@@ -1,5 +1,7 @@
 //receptionist frontend
 "use client";
+import EnquirySubmitNotice from "@/components/EnquirySubmitNotice";
+import { interpretEnquirySubmitError, type EnquirySubmitOutcome } from "@/lib/enquirySubmitOutcome";
 import {
   StatusChip,
   ContactCell,
@@ -17,6 +19,7 @@ import { useRouter } from "next/navigation";
 import { clearCrmSession, getStoredCrmUser, installLoggedOutBackGuard } from "@/lib/authSession";
 import { cleanupPushOnLogout } from "@/lib/pushNotifications";
 import { formatBudget, composeBudgetString } from "@/lib/formatBudget";
+import { CONFIG_OPTIONS as ENQUIRY_CONFIG_OPTIONS, OCCUPATIONS, PURPOSES } from "@/lib/enquiryDetails";
 import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
 import { useOrgName } from "@/lib/hooks/useOrgName";
 import { useDetailReturnView } from "@/lib/hooks/useDetailReturnView";
@@ -83,6 +86,7 @@ import PushNotificationInit from "@/components/PushNotificationInit";
 import BhoomiAiPanel from "@/components/bhoomi-ai/BhoomiAiPanel";
 import AdminAssistantDock from "@/components/AdminAssistantDock";
 import dynamic from "next/dynamic";
+import { isSalesFormNote } from "@/lib/siteVisitInsights";
 
 // Loaded on demand, matching /dashboard and /dashboard/sales. It pulls in
 // framer-motion and a month/week/day calendar that most front-desk sessions
@@ -295,47 +299,10 @@ const LEAD_SOURCES = [
   "Direct Walk-in", "Advertisement", "Referral", "Exhibition", "Channel Partner", "Website", "Call Center", "Others"
 ];
 
-// Full standardised Indian real-estate configuration list.
-// Order here determines order in both the combobox and all charts.
-const CONFIG_OPTIONS = [
-  // ── Residential Apartments ──────────────────────────────────────────────
-  "Studio",
-  "1 RK",
-  "1 BHK",
-  "1.5 BHK",
-  "2 BHK",
-  "2.5 BHK",
-  "3 BHK",
-  "3.5 BHK",
-  "4 BHK",
-  "4.5 BHK",
-  "5 BHK",
-  "5+ BHK",
-  "Duplex",
-  "Penthouse",
-  "Loft",
-  // ── Independent Residential ──────────────────────────────────────────────
-  "Villa",
-  "Bungalow",
-  "Row House",
-  "Townhouse",
-  "Independent House",
-  "Farm House",
-  // ── Land ─────────────────────────────────────────────────────────────────
-  "Residential Plot",
-  "NA Plot",
-  "Agricultural Land",
-  // ── Commercial ───────────────────────────────────────────────────────────
-  "Office",
-  "Retail Shop",
-  "Showroom",
-  "Commercial Space",
-  "Warehouse",
-  "Industrial Unit",
-  "Co-working Space",
-  // ── Fallback ─────────────────────────────────────────────────────────────
-  "Other",
-] as const;
+// Full standardised Indian real-estate configuration list, shared with the
+// Site Visit & Customer Insights form (lib/enquiryDetails.ts). Order there
+// determines order in both the combobox and all charts.
+const CONFIG_OPTIONS = ENQUIRY_CONFIG_OPTIONS;
 
 // Alias kept for chart bucketing (same array, just as mutable string[]).
 const CONFIG_KEYS: string[] = [...CONFIG_OPTIONS];
@@ -591,13 +558,26 @@ const ALL_LEADS_COLUMNS: { key: string; label: string; locked?: boolean; type?: 
   { key: "cp_name", label: "CP Name", type: 'text' },
   { key: "cp_company", label: "CP Company", type: 'text' },
   { key: "cp_phone", label: "CP Phone", type: 'text' },
+  { key: "sourcing_manager", label: "Sourcing Manager", type: 'text' },
   { key: "budget", label: "Budget", type: 'text' },
   { key: "phone", label: "Phone", type: 'text' },
   { key: "alt_phone", label: "Alt. Phone", type: 'text' },
   { key: "date_created", label: "Date Created", type: 'date' },
   { key: "backdated", label: "Backdated Entry", type: 'date' },
   { key: "sales_manager", label: "Sales Manager", type: 'text' },
+  { key: "sales_form", label: "Visit Report", type: 'text' },
 ];
+
+/** Sourcing Manager shown for CP-sourced leads only; "-" otherwise. */
+function sourcingManagerLabel(lead: any): string {
+  if (lead?.source !== "Channel Partner") return "-";
+  return String(lead.sourcing_manager_name || "").trim() || "-";
+}
+
+/** Whether the Sales Manager has submitted the sales form for this lead. */
+function salesFormLabel(lead: any): "Submitted" | "Not Submitted" {
+  return lead?.sales_form_submitted || lead?.sales_form_submitted_at ? "Submitted" : "Not Submitted";
+}
 
 /** Returns a comparable display value for a receptionist lead by ALL_LEADS_COLUMNS key. */
 function getLeadValueForColRecep(lead: any, key: string): string {
@@ -609,6 +589,8 @@ function getLeadValueForColRecep(lead: any, key: string): string {
     case 'cp_name': return String(lead.cp_name || '');
     case 'cp_company': return String(lead.cp_company || '');
     case 'cp_phone': return String(lead.cp_phone || '');
+    case 'sourcing_manager': return sourcingManagerLabel(lead);
+    case 'sales_form': return salesFormLabel(lead);
     case 'budget': return String(lead.salesBudget || lead.budget || '');
     case 'phone': return String(lead.phone || '');
     case 'alt_phone': return String(lead.altPhone || lead.alt_phone || '');
@@ -934,13 +916,16 @@ export default function ReceptionistDashboard() {
   const [isCpVisitModalOpen, setIsCpVisitModalOpen] = useState(false);
   const [isBankerVisitModalOpen, setIsBankerVisitModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Non-success outcome of the last enquiry POST (duplicate / retry / error).
+  const [submitNotice, setSubmitNotice] = useState<EnquirySubmitOutcome | null>(null);
   const isSubmittingRef = useRef(false);
   const getTodayString = () => new Date().toISOString().split("T")[0];
   const [enquiryForm, setEnquiryForm] = useState({
     fullName: "", mobile: "", altMobile: "", email: "", address: "", pinCode: "", city: "",
     occupation: "", organization: "", budgetMin: "", budgetMinUnit: "lakh", budgetMax: "", budgetMaxUnit: "lakh", configuration: "",
-    purpose: "", source: "", assignedTo: "", loanPlanned: "", sourceOther: "", referralName: "",
+    purpose: "", source: "", assignedTo: "", assignedToUserId: null as number | null, loanPlanned: "", sourceOther: "", referralName: "",
     budgetNotDisclosed: false,
+    budgetRange: false,
     cpDetails: { name: "", company: "", phone: "" },
     sourcingManagerId: "",   // users.id of the assigned Sourcing Manager (CP enquiries only)
     preferredLocation: "",
@@ -1064,7 +1049,8 @@ export default function ReceptionistDashboard() {
   const [isFetchingManagers, setIsFetchingManagers] = useState(true);
   const [siteHeads, setSiteHeads] = useState<any[]>([]);
   const combinedAssignees = useMemo(() => {
-    return [...salesManagers, ...siteHeads];
+    // Display filter only — the server rejects inactive assignees regardless.
+    return [...salesManagers, ...siteHeads.filter((s: any) => s.isActive !== false)];
   }, [salesManagers, siteHeads]);
 
   // When the manager list refreshes (presence poll or post-submit), invalidate
@@ -1074,7 +1060,7 @@ export default function ReceptionistDashboard() {
     if (!enquiryForm.assignedTo || enquiryForm.selfAssign) return;
     const sel = combinedAssignees.find((m: any) => m.name === enquiryForm.assignedTo);
     if (sel && sel.assignmentAvailability === "busy") {
-      setEnquiryForm(prev => ({ ...prev, assignedTo: "" }));
+      setEnquiryForm(prev => ({ ...prev, assignedTo: "", assignedToUserId: null }));
       setAssignedToError("The selected manager is now busy with another lead. Please select an available manager.");
     }
     // Intentionally omitting enquiryForm from deps — we only want this to fire
@@ -1125,7 +1111,6 @@ export default function ReceptionistDashboard() {
   const [showSalesForm, setShowSalesForm] = useState(false);
   const [showLoanForm, setShowLoanForm] = useState(false);
   const [showMobileActions, setShowMobileActions] = useState(false);
-  const [salesForm, setSalesForm] = useState({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "" });
   // Loan & Deal Tracking panel — independent of bookingData/fetchBookingForLead above,
   // which (when wired up) swaps the whole detail view to ClosedLeadBookingView.
   const [loanDealBooking, setLoanDealBooking] = useState<any>(null);
@@ -1151,7 +1136,6 @@ export default function ReceptionistDashboard() {
   }, []);
   const [customNote, setCustomNote] = useState("");
   const followUpEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const [showManagerDropdown, setShowManagerDropdown] = useState(false);
   const [searchAssigned, setSearchAssigned] = useState("");
   const [assignedCardsPage, setAssignedCardsPage] = useState(1);
@@ -1922,6 +1906,42 @@ export default function ReceptionistDashboard() {
    * nothing and nothing opens. Only then is the lead selected from this page's
    * own organization-scoped list.
    */
+  /**
+   * Opens one lead's detail view by id. The id is first re-checked server-side
+   * against the caller's organization (openNotificationLead), then taken from
+   * this page's org-scoped lists, or fetched through the same org-scoped,
+   * phone-masked list endpoint when it is not on the loaded page. Returns
+   * whether a lead was opened.
+   */
+  const openLeadById = useCallback(async (leadId: number | string): Promise<boolean> => {
+    const ok = await openNotificationLead(leadId);
+    if (!ok) {
+      console.warn("[leads] lead is not available for this organization:", leadId);
+      return false;
+    }
+    let lead =
+      directAssignedLeads.find((l: any) => Number(l.id) === Number(leadId)) ??
+      enquiries.find((l: any) => Number(l.id) === Number(leadId));
+    if (!lead) {
+      try {
+        const qs = new URLSearchParams({ q: String(leadId), searchColumn: "all", limit: "50" });
+        const res = await fetch(`/api/walkin_enquiries?${qs.toString()}`);
+        const json = res.ok ? await res.json() : null;
+        const rows: any[] = Array.isArray(json?.data) ? json.data : [];
+        lead = rows.find((l: any) => Number(l.id) === Number(leadId));
+      } catch { /* fall through */ }
+    }
+    if (!lead) return false;
+    setSelectedLead(lead);
+    setAssignedSubView("detail");
+    setDetailTab("personal");
+    setShowSalesForm(false);
+    setShowLoanForm(false);
+    setDetailReturnTab("recep-leads");
+    setActiveTab("assigned");
+    return true;
+  }, [directAssignedLeads, enquiries]);
+
   const openLeadFromNotification = useCallback(async (n: CrmNotification) => {
     setActivePopup(null);
     setActiveNotif(null);
@@ -2001,7 +2021,7 @@ export default function ReceptionistDashboard() {
   // has the full enriched shape regardless of which list it came from.
   const enrichLead = useCallback((lead: any) => {
     const lf = followUps.filter((f: any) => String(f.leadId) === String(lead.id));
-    const salesForms = lf.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
+    const salesForms = lf.filter((f: any) => isSalesFormNote(f.message));
     const latestMsg = salesForms.length > 0 ? salesForms[salesForms.length - 1].message : "";
     const g = (field: string) => { if (!latestMsg) return "Pending"; const m = latestMsg.match(new RegExp(`• ${field}: (.*)`)); return m ? m[1].trim() : "Pending"; };
 
@@ -2115,7 +2135,12 @@ export default function ReceptionistDashboard() {
     if (isSubmitting) return;
     setIsSubmitting(true);
 
+    setSubmitNotice(null);
     const assignTo = enquiryForm.selfAssign ? user.name : enquiryForm.assignedTo;
+    // Authoritative assignee id; the server validates org, active status and role.
+    const assignToUserId: number | null = enquiryForm.selfAssign
+      ? (Number(user?.id) || null)
+      : enquiryForm.assignedToUserId;
     const isReceptionist = enquiryForm.selfAssign;
 
     // Validate enquiry date when Auto Date is OFF
@@ -2189,6 +2214,7 @@ export default function ReceptionistDashboard() {
         : null,
       loan_planned: enquiryForm.loanPlanned || "Pending",
       assignedTo: assignTo,
+      assignedToUserId: assignToUserId,
       assigned_receptionist: isReceptionist ? user.name : null,
       status: "ASSIGNED",
       auto_date_enabled: autoDate,
@@ -2221,7 +2247,7 @@ export default function ReceptionistDashboard() {
           // form open so they can select a different available manager or accept
           // that the lead will be assigned automatically once the SM is free.
           await fetchSalesManagers();
-          setEnquiryForm(prev => ({ ...prev, assignedTo: "" }));
+          setEnquiryForm(prev => ({ ...prev, assignedTo: "", assignedToUserId: null }));
           setAssignedToError(`${assignTo} just became busy — lead queued. Select another manager or close to let the queue handle it.`);
           setIsSubmitting(false); isSubmittingRef.current = false;
           return;
@@ -2235,6 +2261,7 @@ export default function ReceptionistDashboard() {
               : isReceptionist ? `Lead self-assigned to you!` : `Lead assigned to ${assignTo}!`
         );
         setIsEnquiryModalOpen(false);
+        setSubmitNotice(null);
         setCpPhoneError("");
         setCpLookup(null);
         setMatchCandidates([]);
@@ -2243,21 +2270,25 @@ export default function ReceptionistDashboard() {
         setEnquiryForm({
           fullName: "", mobile: "", altMobile: "", email: "", address: "", pinCode: "", city: "", occupation: "", organization: "",
           budgetMin: "", budgetMinUnit: "lakh", budgetMax: "", budgetMaxUnit: "lakh",
-          configuration: "", purpose: "", source: "", assignedTo: "", loanPlanned: "", sourceOther: "", referralName: "", budgetNotDisclosed: false, cpDetails: { name: "", company: "", phone: "" }, sourcingManagerId: "", preferredLocation: "", selfAssign: false, enquiryDate: getTodayString(),
+          configuration: "", purpose: "", source: "", assignedTo: "", assignedToUserId: null, loanPlanned: "", sourceOther: "", referralName: "", budgetNotDisclosed: false, budgetRange: false, cpDetails: { name: "", company: "", phone: "" }, sourcingManagerId: "", preferredLocation: "", selfAssign: false, enquiryDate: getTodayString(),
           siteLocationId: siteLocations.find(l => l.is_default)?.id?.toString() || ""
         });
         refetchAll();
         fetchSalesManagers();
       } else {
+        // Structured outcomes (lib/enquirySubmitOutcome.ts): a duplicate offers
+        // to open the existing lead; a lock/DB timeout offers a retry. The form
+        // stays open with everything the receptionist typed.
         const err = await res.json().catch(() => null);
-        const msg = err?.message || `Server error (${res.status})`;
-        if (res.status === 409) {
-          showToast(msg);
-        } else {
-          alert(msg);
-        }
+        const outcome = interpretEnquirySubmitError(res.status, err, res.headers.get("Retry-After"));
+        setSubmitNotice(outcome);
+        if (outcome.kind === "duplicate") showToast(outcome.message);
       }
-    } catch { alert("Network Error while submitting."); }
+    } catch {
+      // Nothing came back: it may or may not have been saved. Retrying is safe —
+      // a saved copy makes the retry a 409 that links to it.
+      setSubmitNotice({ kind: "retry", message: "Network error while submitting. Please check your connection and try again.", retryAfterSeconds: 0 });
+    }
     finally { setIsSubmitting(false); isSubmittingRef.current = false; }
   };
 
@@ -2288,14 +2319,6 @@ export default function ReceptionistDashboard() {
   // ─────────────────────────────────────────────────────────────────────────
   // SALES WORKFLOW ACTIONS
   // ─────────────────────────────────────────────────────────────────────────
-  const prefillSalesForm = () => {
-    if (!selectedLead) return;
-    const sf = currentLeadFollowUps.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
-    if (sf.length === 0) return;
-    const msg = sf[sf.length - 1].message;
-    const g = (label: string) => { const m = msg.match(new RegExp(`• ${label}: (.*)`)); return m && m[1].trim() !== "N/A" ? m[1].trim() : ""; };
-    setSalesForm({ propertyType: g("Property Type").toUpperCase(), location: g("Location"), budget: g("Budget").toUpperCase(), useType: g("Use Type"), purchaseDate: g("Planning to Purchase"), loanPlanned: g("Loan Planned"), leadStatus: g("Lead Status"), siteVisit: "" });
-  };
 
   const handleSendCustomNote = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2305,34 +2328,6 @@ export default function ReceptionistDashboard() {
     try { await fetch("/api/followups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(nm) }); fetchFollowUps(); } catch (e) { console.error(e); }
   };
 
-  const handleSalesFormSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedLead) return;
-    setShowSalesForm(false);
-    setSalesForm({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "" });
-    try {
-      await fetch("/api/sales-form-submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          leadId: String(selectedLead.id),
-          salesManagerName: user.name,
-          formFields: {
-            propertyType: salesForm.propertyType,
-            location: salesForm.location,
-            budget: salesForm.budget,
-            useType: salesForm.useType,
-            purchaseDate: salesForm.purchaseDate,
-            loanPlanned: salesForm.loanPlanned,
-            leadStatus: salesForm.leadStatus,
-          },
-          siteVisitDate: salesForm.siteVisit || null,
-        }),
-      });
-      refetchAll();
-      fetchSalesManagers();
-    } catch (e) { console.error(e); }
-  };
 
   const handleBookingSuccess = (booking: any) => {
     setBookingData(booking);
@@ -3116,12 +3111,14 @@ export default function ReceptionistDashboard() {
                         "CP Name": l.cp_name || "",
                         "CP Company": l.cp_company || "",
                         "CP Phone": l.cp_phone || "",
+                        "Sourcing Manager": sourcingManagerLabel(l),
                         "Budget": l.salesBudget || l.budget || "",
                         "Phone": l.phone || "",
                         "Alt. Phone": l.altPhone || "",
                         "Date Created": l.date || "",
                         "Backdated Entry": l.autoDateEnabled === false && l.enquiryDate ? formatDate(l.enquiryDate).split(",")[0] : "",
                         "Sales Manager": l.assignedTo || "",
+                        "Visit Report": salesFormLabel(l),
                       })), `all-leads-${new Date().toISOString().slice(0, 10)}.csv`)}
                       icon={<FaDownload className="text-[11px] sm:text-xs" />}
                       isDark={isDark}
@@ -3294,6 +3291,8 @@ export default function ReceptionistDashboard() {
                                 return <td key={col.key} className={`${muted} truncate max-w-[120px]`}>{enquiry.cp_company || dashEl}</td>;
                               case "cp_phone":
                                 return <td key={col.key} className={`${muted} tabular-nums truncate max-w-[120px]`}>{enquiry.cp_phone || dashEl}</td>;
+                              case "sourcing_manager":
+                                return <td key={col.key} className={`${muted} truncate max-w-[140px]`}>{sourcingManagerLabel(enquiry)}</td>;
                               case "budget":
                                 return (
                                   <td key={col.key} className={`px-4 py-3 text-[13px] font-medium tabular-nums ${isDark ? "text-gray-200" : "text-gray-800"}`}>
@@ -3362,6 +3361,19 @@ export default function ReceptionistDashboard() {
                                     </span>
                                   </td>
                                 );
+                              case "sales_form": {
+                                const done = salesFormLabel(enquiry) === "Submitted";
+                                return (
+                                  <td key={col.key} className="px-4 py-3">
+                                    <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium tracking-tight ${done
+                                      ? isDark ? "bg-emerald-500/15 text-emerald-400" : "bg-emerald-50 text-emerald-700"
+                                      : isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-700"}`}>
+                                      <span className={`w-1.5 h-1.5 rounded-full ${done ? "bg-emerald-500" : "bg-amber-500"}`} />
+                                      {done ? "Submitted" : "Not Submitted"}
+                                    </span>
+                                  </td>
+                                );
+                              }
                               default:
                                 return <td key={col.key} className={muted}>{dashEl}</td>;
                             }
@@ -3893,10 +3905,6 @@ export default function ReceptionistDashboard() {
                         onReopen={handleReopenLead}
                         showSalesForm={showSalesForm}
                         setShowSalesForm={setShowSalesForm}
-                        salesForm={salesForm}
-                        setSalesForm={setSalesForm}
-                        onSubmitSalesForm={handleSalesFormSubmit}
-                        inputRef={inputRef}
                         showLoanForm={showLoanForm}
                         setShowLoanForm={setShowLoanForm}
                         showCallingButtons
@@ -4458,7 +4466,7 @@ export default function ReceptionistDashboard() {
                             <p className={`text-center text-[13px] py-12 ${t.textFaint}`}>No follow-up history recorded.</p>
                           ) : leadFollowUps.map((msg: any, idx: number) => {
                             const isLoan = msg.message?.includes("🏦 Loan Update");
-                            const isSF = msg.message?.includes("📝 Detailed Salesform Submitted");
+                            const isSF = isSalesFormNote(msg.message);
                             const isClosing = msg.message?.includes("✅ Lead Marked as Closing");
                             const isTransfer = msg.message?.includes("🔄 Lead Transferred");
                             const bubble = isLoan ? t.fupLoan : isSF ? t.fupSalesform : isClosing ? t.fupClosing : isTransfer ? t.fupTransfer : t.fupDefault;
@@ -4664,7 +4672,7 @@ export default function ReceptionistDashboard() {
                   </div>
                   <div className="p-6">
                     <label className={`block text-[12px] mb-2 font-semibold uppercase tracking-wider ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-                      Site Location *
+                      Site Location
                     </label>
                     {siteLocationsLoading ? (
                       <div className={`w-full rounded-xl px-4 py-3.5 text-[15px] border animate-pulse ${isDark ? "bg-[#242424] border-gray-700" : "bg-gray-100 border-gray-200"}`}>
@@ -4684,28 +4692,18 @@ export default function ReceptionistDashboard() {
                         </button>
                       </div>
                     ) : (
-                      <select
-                        value={enquiryForm.siteLocationId}
-                        onChange={e => setEnquiryForm({ ...enquiryForm, siteLocationId: e.target.value })}
-                        required
-                        className={`w-full rounded-xl px-4 py-3.5 text-[15px] outline-none transition-all border cursor-pointer appearance-none ${isDark
-                          ? "bg-[#242424] border-gray-700 text-white focus:border-[#C5A059]"
-                          : "bg-gray-50 border-gray-200 text-gray-900 focus:border-[#18392B] focus:bg-white"
-                          } focus:ring-1 focus:ring-[#C5A059]`}
-                        style={{
-                          backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M5 7.5L10 12.5L15 7.5' stroke='%23999' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
-                          backgroundRepeat: "no-repeat",
-                          backgroundPosition: "right 16px center",
-                          paddingRight: "44px",
-                        }}
+                      <div
+                        className={`w-full rounded-xl px-4 py-3.5 text-[15px] border ${isDark
+                          ? "bg-[#242424] border-gray-700 text-white"
+                          : "bg-gray-50 border-gray-200 text-gray-900"
+                        }`}
                       >
-                        <option value="">Select Site Location</option>
-                        {siteLocations.map(loc => (
-                          <option key={loc.id} value={String(loc.id)}>
-                            {loc.display_name || loc.name}
-                          </option>
-                        ))}
-                      </select>
+                        {siteLocations.find(l => l.is_default)?.display_name ||
+                         siteLocations.find(l => l.is_default)?.name ||
+                         siteLocations[0]?.display_name ||
+                         siteLocations[0]?.name ||
+                         "—"}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -4836,7 +4834,7 @@ export default function ReceptionistDashboard() {
                     <div className="md:col-span-2 mt-2">
                       <label className={`block text-[12px] mb-3 font-semibold uppercase tracking-wider ${isDark ? "text-gray-400" : "text-gray-500"}`}>Occupation</label>
                       <div className="flex flex-wrap gap-3">
-                        {["Salaried", "Self Employed", "Business owner", "House maker"].map(o => (
+                        {OCCUPATIONS.map(o => (
                           <button
                             key={o}
                             type="button"
@@ -4868,32 +4866,79 @@ export default function ReceptionistDashboard() {
                   <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-6">
 
                     <div>
+                      {/* Budget label row */}
                       <div className="flex items-center justify-between mb-2">
                         <label
                           className={`block text-[12px] font-semibold uppercase tracking-wider ${isDark ? "text-gray-400" : "text-gray-500"}`}
                         >
                           Budget {!enquiryForm.budgetNotDisclosed && "*"}
                         </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEnquiryForm({
-                              ...enquiryForm,
-                              budgetNotDisclosed: !enquiryForm.budgetNotDisclosed,
-                              budgetMin: "", budgetMax: "",
-                            })
-                          }
-                          className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${enquiryForm.budgetNotDisclosed
-                            ? "eq-selected-btn"
-                            : isDark
-                              ? "bg-[#242424] border-gray-700 text-gray-400 hover:border-[#C5A059]"
-                              : "bg-gray-50 border-gray-200 text-gray-500 hover:border-[#18392B]"
-                            }`}
-                        >
-                          {enquiryForm.budgetNotDisclosed ? "\u2713 Not Disclosed" : "Not Disclosed?"}
-                        </button>
+                        <div className="flex items-center gap-2.5">
+                          {/* Budget Range pill toggle */}
+                          {!enquiryForm.budgetNotDisclosed && (
+                            <button
+                              type="button"
+                              aria-label="Toggle budget range"
+                              onClick={() =>
+                                setEnquiryForm({
+                                  ...enquiryForm,
+                                  budgetRange: !enquiryForm.budgetRange,
+                                  budgetMax: "",
+                                  budgetMaxUnit: "lakh",
+                                })
+                              }
+                              className="flex items-center gap-1.5 select-none"
+                            >
+                              {/* Track */}
+                              <div
+                                className={`relative w-7 h-[15px] rounded-full transition-colors duration-200 ${
+                                  enquiryForm.budgetRange
+                                    ? "bg-[#C5A059]"
+                                    : isDark ? "bg-gray-700" : "bg-gray-300"
+                                }`}
+                              >
+                                {/* Thumb */}
+                                <div
+                                  className={`absolute top-[1.5px] w-3 h-3 rounded-full bg-white shadow-sm transition-all duration-200 ${
+                                    enquiryForm.budgetRange ? "left-[13px]" : "left-[1.5px]"
+                                  }`}
+                                />
+                              </div>
+                              <span
+                                className="text-[11px] font-semibold transition-colors duration-200"
+                                style={{
+                                  color: enquiryForm.budgetRange
+                                    ? isDark ? "#C5A059" : "#18392B"
+                                    : isDark ? "#6B7280" : "#9CA3AF",
+                                }}
+                              >
+                                Range
+                              </span>
+                            </button>
+                          )}
+                          {/* Not Disclosed pill */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEnquiryForm({
+                                ...enquiryForm,
+                                budgetNotDisclosed: !enquiryForm.budgetNotDisclosed,
+                                budgetMin: "", budgetMax: "",
+                              })
+                            }
+                            className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${enquiryForm.budgetNotDisclosed
+                              ? "eq-selected-btn"
+                              : isDark
+                                ? "bg-[#242424] border-gray-700 text-gray-400 hover:border-[#C5A059]"
+                                : "bg-gray-50 border-gray-200 text-gray-500 hover:border-[#18392B]"
+                              }`}
+                          >
+                            {enquiryForm.budgetNotDisclosed ? "\u2713 Not Disclosed" : "Not Disclosed?"}
+                          </button>
+                        </div>
                       </div>
 
+                      {/* Input area */}
                       {enquiryForm.budgetNotDisclosed ? (
                         <div
                           className={`w-full rounded-2xl border px-4 py-3.5 text-[15px] italic ${isDark
@@ -4903,9 +4948,10 @@ export default function ReceptionistDashboard() {
                         >
                           Customer has not disclosed a budget
                         </div>
-                      ) : (
+                      ) : enquiryForm.budgetRange ? (
+                        /* Range mode — Min + Max */
                         <div className="flex flex-col gap-2">
-                          {/* Minimum Budget */}
+                          {/* Minimum */}
                           <div>
                             <span className={`text-[10px] font-semibold uppercase tracking-wider mb-1 block ${isDark ? "text-gray-500" : "text-gray-400"}`}>Minimum</span>
                             <div
@@ -4914,9 +4960,7 @@ export default function ReceptionistDashboard() {
                                 : "bg-gray-50 border-gray-200 focus-within:border-[#18392B] focus-within:bg-white"
                                 } focus-within:ring-1 focus-within:ring-[#C5A059]`}
                             >
-                              <div className={`flex items-center pl-4 pr-2 text-[15px] font-medium ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-                                ₹
-                              </div>
+                              <div className={`flex items-center pl-4 pr-2 text-[15px] font-medium ${isDark ? "text-gray-400" : "text-gray-500"}`}>₹</div>
                               <input
                                 type="text"
                                 required
@@ -4924,26 +4968,15 @@ export default function ReceptionistDashboard() {
                                 pattern="[0-9]{1,3}"
                                 maxLength={3}
                                 value={enquiryForm.budgetMin}
-                                onChange={(e) =>
-                                  setEnquiryForm({
-                                    ...enquiryForm,
-                                    budgetMin: e.target.value.replace(/\D/g, "").slice(0, 3),
-                                  })
-                                }
-                                className={`flex-1 min-w-0 px-2 py-3 text-[15px] outline-none border-none ring-0 focus:outline-none focus:border-none focus:ring-0 bg-transparent ${isDark
-                                  ? "text-white placeholder:text-gray-500"
-                                  : "text-gray-900 placeholder:text-gray-400"
-                                  }`}
+                                onChange={(e) => setEnquiryForm({ ...enquiryForm, budgetMin: e.target.value.replace(/\D/g, "").slice(0, 3) })}
+                                className={`flex-1 min-w-0 px-2 py-3 text-[15px] outline-none border-none ring-0 focus:outline-none focus:border-none focus:ring-0 bg-transparent ${isDark ? "text-white placeholder:text-gray-500" : "text-gray-900 placeholder:text-gray-400"}`}
                                 placeholder="00"
                               />
                               <div className="relative flex items-center">
                                 <select
                                   value={enquiryForm.budgetMinUnit || "lakh"}
                                   onChange={(e) => setEnquiryForm({ ...enquiryForm, budgetMinUnit: e.target.value })}
-                                  className={`h-full appearance-none border-l pl-4 pr-10 py-3 text-[14px] font-medium outline-none cursor-pointer ${isDark
-                                    ? "bg-[#242424] text-white border-gray-700"
-                                    : "bg-gray-50 text-gray-900 border-gray-200"
-                                    }`}
+                                  className={`h-full appearance-none border-l pl-4 pr-10 py-3 text-[14px] font-medium outline-none cursor-pointer ${isDark ? "bg-[#242424] text-white border-gray-700" : "bg-gray-50 text-gray-900 border-gray-200"}`}
                                 >
                                   <option value="lakh">Lakh</option>
                                   <option value="crore">Crore</option>
@@ -4954,7 +4987,7 @@ export default function ReceptionistDashboard() {
                               </div>
                             </div>
                           </div>
-                          {/* Maximum Budget */}
+                          {/* Maximum */}
                           <div>
                             <span className={`text-[10px] font-semibold uppercase tracking-wider mb-1 block ${isDark ? "text-gray-500" : "text-gray-400"}`}>Maximum</span>
                             <div
@@ -4963,35 +4996,22 @@ export default function ReceptionistDashboard() {
                                 : "bg-gray-50 border-gray-200 focus-within:border-[#18392B] focus-within:bg-white"
                                 } focus-within:ring-1 focus-within:ring-[#C5A059]`}
                             >
-                              <div className={`flex items-center pl-4 pr-2 text-[15px] font-medium ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-                                ₹
-                              </div>
+                              <div className={`flex items-center pl-4 pr-2 text-[15px] font-medium ${isDark ? "text-gray-400" : "text-gray-500"}`}>₹</div>
                               <input
                                 type="text"
                                 inputMode="numeric"
                                 pattern="[0-9]{1,3}"
                                 maxLength={3}
                                 value={enquiryForm.budgetMax}
-                                onChange={(e) =>
-                                  setEnquiryForm({
-                                    ...enquiryForm,
-                                    budgetMax: e.target.value.replace(/\D/g, "").slice(0, 3),
-                                  })
-                                }
-                                className={`flex-1 min-w-0 px-2 py-3 text-[15px] outline-none border-none ring-0 focus:outline-none focus:border-none focus:ring-0 bg-transparent ${isDark
-                                  ? "text-white placeholder:text-gray-500"
-                                  : "text-gray-900 placeholder:text-gray-400"
-                                  }`}
+                                onChange={(e) => setEnquiryForm({ ...enquiryForm, budgetMax: e.target.value.replace(/\D/g, "").slice(0, 3) })}
+                                className={`flex-1 min-w-0 px-2 py-3 text-[15px] outline-none border-none ring-0 focus:outline-none focus:border-none focus:ring-0 bg-transparent ${isDark ? "text-white placeholder:text-gray-500" : "text-gray-900 placeholder:text-gray-400"}`}
                                 placeholder="00"
                               />
                               <div className="relative flex items-center">
                                 <select
                                   value={enquiryForm.budgetMaxUnit || "lakh"}
                                   onChange={(e) => setEnquiryForm({ ...enquiryForm, budgetMaxUnit: e.target.value })}
-                                  className={`h-full appearance-none border-l pl-4 pr-10 py-3 text-[14px] font-medium outline-none cursor-pointer ${isDark
-                                    ? "bg-[#242424] text-white border-gray-700"
-                                    : "bg-gray-50 text-gray-900 border-gray-200"
-                                    }`}
+                                  className={`h-full appearance-none border-l pl-4 pr-10 py-3 text-[14px] font-medium outline-none cursor-pointer ${isDark ? "bg-[#242424] text-white border-gray-700" : "bg-gray-50 text-gray-900 border-gray-200"}`}
                                 >
                                   <option value="lakh">Lakh</option>
                                   <option value="crore">Crore</option>
@@ -5003,14 +5023,48 @@ export default function ReceptionistDashboard() {
                             </div>
                           </div>
                         </div>
+                      ) : (
+                        /* Single budget mode */
+                        <div
+                          className={`flex items-stretch w-full rounded-2xl border overflow-hidden transition-all duration-200 ${isDark
+                            ? "bg-[#242424] border-gray-700 focus-within:border-[#C5A059]"
+                            : "bg-gray-50 border-gray-200 focus-within:border-[#18392B] focus-within:bg-white"
+                            } focus-within:ring-1 focus-within:ring-[#C5A059]`}
+                        >
+                          <div className={`flex items-center pl-4 pr-2 text-[15px] font-medium ${isDark ? "text-gray-400" : "text-gray-500"}`}>₹</div>
+                          <input
+                            type="text"
+                            required
+                            inputMode="numeric"
+                            pattern="[0-9]{1,3}"
+                            maxLength={3}
+                            value={enquiryForm.budgetMin}
+                            onChange={(e) => setEnquiryForm({ ...enquiryForm, budgetMin: e.target.value.replace(/\D/g, "").slice(0, 3) })}
+                            className={`flex-1 min-w-0 px-2 py-3 text-[15px] outline-none border-none ring-0 focus:outline-none focus:border-none focus:ring-0 bg-transparent ${isDark ? "text-white placeholder:text-gray-500" : "text-gray-900 placeholder:text-gray-400"}`}
+                            placeholder="00"
+                          />
+                          <div className="relative flex items-center">
+                            <select
+                              value={enquiryForm.budgetMinUnit || "lakh"}
+                              onChange={(e) => setEnquiryForm({ ...enquiryForm, budgetMinUnit: e.target.value })}
+                              className={`h-full appearance-none border-l pl-4 pr-10 py-3 text-[14px] font-medium outline-none cursor-pointer ${isDark ? "bg-[#242424] text-white border-gray-700" : "bg-gray-50 text-gray-900 border-gray-200"}`}
+                            >
+                              <option value="lakh">Lakh</option>
+                              <option value="crore">Crore</option>
+                            </select>
+                            <svg className={`pointer-events-none absolute right-4 w-3.5 h-3.5 ${isDark ? "text-gray-400" : "text-gray-500"}`} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                              <path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </div>
+                        </div>
                       )}
 
-                      <p
-                        className={`mt-1.5 text-[11px] ${isDark ? "text-gray-500" : "text-gray-400"}`}
-                      >
+                      <p className={`mt-1.5 text-[11px] ${isDark ? "text-gray-500" : "text-gray-400"}`}>
                         {enquiryForm.budgetNotDisclosed
-                          ? "Tap \"Not Disclosed\" again to enter an amount."
-                          : "Enter minimum budget. Maximum is optional."}
+                          ? "Tap \u201cNot Disclosed\u201d again to enter an amount."
+                          : enquiryForm.budgetRange
+                            ? "Enter minimum budget. Maximum is optional."
+                            : "Toggle \u201cRange\u201d to enter a minimum \u2013 maximum budget."}
                       </p>
                     </div>
 
@@ -5343,7 +5397,7 @@ export default function ReceptionistDashboard() {
                     <div className="md:col-span-2">
                       <label className={`block text-[12px] mb-3 font-semibold uppercase tracking-wider ${isDark ? "text-gray-400" : "text-gray-500"}`}>Purpose of Purchase</label>
                       <div className="flex flex-wrap gap-3">
-                        {["Personal use", "Investment", "Second home"].map(o => (
+                        {PURPOSES.map(o => (
                           <button
                             key={o} type="button"
                             onClick={() => setEnquiryForm({ ...enquiryForm, purpose: o })}
@@ -5607,7 +5661,7 @@ export default function ReceptionistDashboard() {
                       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-4">
                         <button
                           type="button"
-                          onClick={() => { setEnquiryForm({ ...enquiryForm, selfAssign: true, assignedTo: "" }); setAssignedToError(""); }}
+                          onClick={() => { setEnquiryForm({ ...enquiryForm, selfAssign: true, assignedTo: "", assignedToUserId: null }); setAssignedToError(""); }}
                           className={`px-6 py-3 rounded-xl border text-[14px] font-medium transition-all ${enquiryForm.selfAssign
                             ? "eq-selected-btn shadow-md"
                             : isDark ? "bg-[#242424] border-gray-700 text-gray-300" : "bg-gray-50 border-gray-200 text-gray-700 hover:border-[#18392B]"
@@ -5649,13 +5703,16 @@ export default function ReceptionistDashboard() {
                                           <span className={`inline-block w-1.5 h-1.5 rounded-full ${isOnline ? "bg-emerald-500" : isDark ? "bg-gray-500" : "bg-gray-400"}`} />
                                           {isOnline ? "Online" : "Offline"}
                                         </span>
-                                        <span className={`text-[10px] font-bold ${isBusy ? "text-orange-500" : "text-emerald-600"}`}>
-                                          {isBusy ? "BUSY" : "AVAILABLE"}
-                                        </span>
-                                        {sel.sales_form_exception && (
+                                        {/* null = busy tracking disabled for this role (Sales Managers, temporary) */}
+                                        {sel.assignmentAvailability != null && (
+                                          <span className={`text-[10px] font-bold ${isBusy ? "text-orange-500" : "text-emerald-600"}`}>
+                                            {isBusy ? "BUSY" : "AVAILABLE"}
+                                          </span>
+                                        )}
+                                        {sel.assignmentAvailability != null && sel.sales_form_exception && (
                                           <span
                                             className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-600 border border-emerald-200"
-                                            title="Exception: Can receive leads without submitting the sales form"
+                                            title="Exception: Can receive leads without submitting the site visit report"
                                           >
                                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="w-2.5 h-2.5 flex-shrink-0">
                                               <path fillRule="evenodd" d="M15 8A7 7 0 1 1 1 8a7 7 0 0 1 14 0ZM9 5a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM6.75 8a.75.75 0 0 0 0 1.5h.75v1.75a.75.75 0 0 0 1.5 0v-2.5A.75.75 0 0 0 8.25 8h-1.5Z" clipRule="evenodd" />
@@ -5691,7 +5748,7 @@ export default function ReceptionistDashboard() {
                                       title={isBusyItem ? "This manager is busy with an unprocessed lead" : undefined}
                                       onClick={() => {
                                         if (isBusyItem) return;
-                                        setEnquiryForm({ ...enquiryForm, assignedTo: m.name });
+                                        setEnquiryForm({ ...enquiryForm, assignedTo: m.name, assignedToUserId: Number(m.id) || null });
                                         setAssignedToError("");
                                         setShowManagerDropdown(false);
                                       }}
@@ -5699,7 +5756,7 @@ export default function ReceptionistDashboard() {
                                         if (isBusyItem) return;
                                         if (e.key === "Enter" || e.key === " ") {
                                           e.preventDefault();
-                                          setEnquiryForm({ ...enquiryForm, assignedTo: m.name });
+                                          setEnquiryForm({ ...enquiryForm, assignedTo: m.name, assignedToUserId: Number(m.id) || null });
                                           setAssignedToError("");
                                           setShowManagerDropdown(false);
                                         }
@@ -5721,13 +5778,16 @@ export default function ReceptionistDashboard() {
                                             }`} />
                                           {m.presence === "ONLINE" ? "Online" : "Offline"}
                                         </span>
-                                        <span className={`text-[10px] font-bold ${m.assignmentAvailability === "busy" ? "text-orange-500" : "text-emerald-600"}`}>
-                                          {m.assignmentAvailability === "busy" ? "BUSY" : "AVAILABLE"}
-                                        </span>
-                                        {m.sales_form_exception && (
+                                        {/* null = busy tracking disabled for this role (Sales Managers, temporary) */}
+                                        {m.assignmentAvailability != null && (
+                                          <span className={`text-[10px] font-bold ${m.assignmentAvailability === "busy" ? "text-orange-500" : "text-emerald-600"}`}>
+                                            {m.assignmentAvailability === "busy" ? "BUSY" : "AVAILABLE"}
+                                          </span>
+                                        )}
+                                        {m.assignmentAvailability != null && m.sales_form_exception && (
                                           <span
                                             className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-600 border border-emerald-200"
-                                            title="Exception: This manager can receive leads without submitting the sales form for their current lead"
+                                            title="Exception: This manager can receive leads without submitting the site visit report for their current lead"
                                           >
                                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" className="w-2.5 h-2.5 flex-shrink-0">
                                               <path fillRule="evenodd" d="M15 8A7 7 0 1 1 1 8a7 7 0 0 1 14 0ZM9 5a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM6.75 8a.75.75 0 0 0 0 1.5h.75v1.75a.75.75 0 0 0 1.5 0v-2.5A.75.75 0 0 0 8.25 8h-1.5Z" clipRule="evenodd" />
@@ -5896,6 +5956,29 @@ export default function ReceptionistDashboard() {
 
               </form>
             </div>
+
+            {submitNotice && (
+              <div className={`px-8 pt-4 ${isDark ? "bg-[#121212]" : "bg-white"}`}>
+                <EnquirySubmitNotice
+                  outcome={submitNotice}
+                  isDark={isDark}
+                  onOpenLead={async (leadId) => {
+                    const opened = await openLeadById(leadId);
+                    if (opened) {
+                      setIsEnquiryModalOpen(false);
+                      setShowManagerDropdown(false);
+                      setSubmitNotice(null);
+                    } else {
+                      showToast("That lead could not be opened from here.");
+                    }
+                  }}
+                  onRetry={() => {
+                    (document.getElementById("enquiryForm") as HTMLFormElement | null)?.requestSubmit();
+                  }}
+                  onDismiss={() => setSubmitNotice(null)}
+                />
+              </div>
+            )}
 
             {/* ── FOOTER ACTIONS ── */}
             <div className={`px-8 py-5 border-t flex flex-col sm:flex-row justify-end items-center gap-4 ${isDark ? "border-white/10 bg-[#121212]" : "border-gray-200 bg-white"}`}>

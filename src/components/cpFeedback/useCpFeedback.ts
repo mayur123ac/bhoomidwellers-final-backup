@@ -242,9 +242,22 @@ export function useCpFeedbackUnread(enabled = true): CpFeedbackUnread {
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
+    // One request at a time. A signal that arrives while one is in flight (a poll, a focus,
+    // a duplicate "changed" event, a mark-read acknowledgement) schedules exactly one trailing
+    // load, so a slow older response can never overwrite the newer confirmed count and bursts
+    // collapse into at most two reads. The server's number is the only number shown.
+    let inflight = false;
+    let again = false;
     const load = async () => {
-      const r = await api<CpFeedbackUnread>("/api/cp-feedback/unread");
-      if (alive && r.ok) setData(r.data);
+      if (inflight) { again = true; return; }
+      inflight = true;
+      try {
+        do {
+          again = false;
+          const r = await api<CpFeedbackUnread>("/api/cp-feedback/unread");
+          if (alive && r.ok) setData(r.data);
+        } while (again && alive);
+      } finally { inflight = false; }
     };
     void load();
     const t = window.setInterval(() => {

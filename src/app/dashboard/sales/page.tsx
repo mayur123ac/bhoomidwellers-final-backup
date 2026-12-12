@@ -103,6 +103,7 @@ import {
 } from "@/components/Tableui";
 import SalesManagerDashboardSummary from "@/components/sales/SalesManagerDashboardSummary";
 import CallsDueView from "@/components/sales/CallsDueView";
+import { isSalesFormNote } from "@/lib/siteVisitInsights";
 
 const SiteVisitOverview = dynamic(() => import("../../dashboard/SiteVisitOverview"), { ssr: false });
 
@@ -418,7 +419,7 @@ function useAdminData(onReminderDue?: (r: import("@/lib/followUpSync").ReminderS
 
       const mergedLeads = pgLeads.map((lead: any) => {
         const leadFups = fupsByLead.get(String(lead.id)) || EMPTY_FUPS;
-        const salesForms = leadFups.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
+        const salesForms = leadFups.filter((f: any) => isSalesFormNote(f.message));
         const latestFormMsg = salesForms.length > 0 ? salesForms[salesForms.length - 1].message : "";
 
         /* Memoised per lead: extractField is called ~10 times per lead and several
@@ -1373,6 +1374,7 @@ const SM_DB_COLUMNS: { key: string; label: string; locked?: boolean; defaultHidd
   { key: "cp_name", label: "CP NAME", type: 'text' },
   { key: "cp_company", label: "CP COMPANY", type: 'text' },
   { key: "cp_phone", label: "CP PHONE", type: 'text' },
+  { key: "sourcing_manager", label: "SOURCING MANAGER", type: 'text' },
   { key: "status", label: "STATUS", type: 'text' },
   { key: "lost_status", label: "LOST STATUS", type: 'text' },
   { key: "interest", label: "INTEREST", type: 'text' },
@@ -1391,6 +1393,12 @@ function getSortValueForCol(lead: any, key: string): string | number {
   }
 }
 
+/** Sourcing Manager shown for CP-sourced leads only; "-" otherwise. */
+function sourcingManagerLabel(lead: any): string {
+  if (lead?.source !== "Channel Partner") return "-";
+  return String(lead.sourcing_manager_name || "").trim() || "-";
+}
+
 /** Returns the display value of a lead for a given SM_DB column key. */
 function getLeadValueForCol(lead: any, key: string): string {
   switch (key) {
@@ -1403,6 +1411,7 @@ function getLeadValueForCol(lead: any, key: string): string {
     case 'cp_name': return String(lead.cpName || lead.cp_name || '');
     case 'cp_company': return String(lead.cpCompany || lead.cp_company || '');
     case 'cp_phone': return String(lead.cpPhone || lead.cp_phone || '');
+    case 'sourcing_manager': return sourcingManagerLabel(lead);
     case 'status': return lead.is_lost_lead ? 'LOST' : String(lead.status || 'Assigned');
     case 'lost_status': return lead.is_lost_lead ? 'Lost Lead' : 'Active';
     case 'interest': return String(lead.leadInterestStatus || '');
@@ -1531,9 +1540,6 @@ function SalesManagerView({
   }, []);
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
   const [showSalesForm, setShowSalesForm] = useState(false);
-  const [isSubmittingSalesForm, setIsSubmittingSalesForm] = useState(false);
-  const [salesForm, setSalesForm] = useState({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "", remark: "" });
-  const inputRef = useRef<HTMLInputElement>(null);
   const [showLoanForm, setShowLoanForm] = useState(false);
   const [showMobileActions, setShowMobileActions] = useState(false);
   const [customNote, setCustomNote] = useState("");
@@ -2170,6 +2176,7 @@ function SalesManagerView({
           message: optimistic.message,
           siteVisitDate: null,
           clientMessageId,
+          hasAttachments: !!hasFiles,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -2196,79 +2203,6 @@ function SalesManagerView({
     setTimeout(() => setToastMsg(null), 3000);
   };
 
-  const handleSalesFormSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!selectedLead || isSubmittingSalesForm) return;
-    setIsSubmittingSalesForm(true);
-
-    // Single atomic call — the server builds the follow-up message, writes the
-    // normalized columns, updates the lead status, and (if scheduled) inserts the
-    // site visit, all inside one transaction. No more partial writes.
-    const payload = {
-      leadId: String(selectedLead.id),
-      salesManagerName: adminUser.name,
-      createdBy: adminUser.role === "admin" ? "admin" : "sales",
-      formFields: {
-        propertyType: salesForm.propertyType,
-        location: salesForm.location,
-        budget: salesForm.budget,
-        useType: salesForm.useType,
-        purchaseDate: salesForm.purchaseDate,
-        loanPlanned: salesForm.loanPlanned,
-        leadStatus: salesForm.leadStatus,
-        remark: salesForm.remark,
-      },
-      siteVisitDate: salesForm.siteVisit || null,
-    };
-
-    try {
-      const res = await fetch("/api/sales-form-submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      let json: any = {};
-      try { json = await res.json(); } catch { /* non-JSON error body */ }
-
-      if (!res.ok || !json.success) {
-        // Keep the form open and populated so nothing is lost.
-        setToastMsg({
-          title: json.message || "Failed to submit sales form",
-          icon: <AlertTriangle className="w-5 h-5" />,
-          color: "red",
-        });
-        setTimeout(() => setToastMsg(null), 4000);
-        return;
-      }
-
-      // Success — reset the form and resync.
-      setShowSalesForm(false);
-      setSalesForm({
-        propertyType: "",
-        location: "",
-        budget: "",
-        useType: "",
-        purchaseDate: "",
-        loanPlanned: "",
-        siteVisit: "",
-        leadStatus: "",
-        remark: "",
-      });
-      refetch();
-    } catch (err) {
-      console.log(err);
-      setToastMsg({
-        title: "Network error while submitting sales form",
-        icon: <AlertTriangle className="w-5 h-5" />,
-        color: "red",
-      });
-      setTimeout(() => setToastMsg(null), 4000);
-    } finally {
-      setIsSubmittingSalesForm(false);
-    }
-  };
-  const prefillSalesForm = (targetLead?: any) => { const l = targetLead || selectedLead; if (!l) return; const fups = followUps.filter((f: any) => String(f.leadId) === String(l.id)); const sf = fups.filter((f: any) => f.message?.includes("Detailed Salesform Submitted")); if (sf.length === 0) return; const msg = sf[sf.length - 1].message; const g = (label: string) => { const m = msg.match(new RegExp(`• ${label}: (.*)`)); return m && m[1].trim() !== "N/A" ? m[1].trim() : ""; }; setSalesForm({ propertyType: g("Property Type").toUpperCase(), location: g("Location"), budget: g("Budget").toUpperCase(), useType: g("Use Type"), purchaseDate: g("Planning to Purchase"), loanPlanned: g("Loan Planned"), leadStatus: g("Lead Status"), remark: g("Remark"), siteVisit: "" }); };
 
 
   const CardsLoader = () => (
@@ -2462,6 +2396,7 @@ function SalesManagerView({
                       "CP Name": l.cpName || l.cp_name || "",
                       "CP Company": l.cpCompany || l.cp_company || "",
                       "CP Phone": l.cpPhone || l.cp_phone || "",
+                      "Sourcing Manager": sourcingManagerLabel(l),
                       "Status": l.status || "Assigned",
                       "Lost": l.is_lost_lead ? "Yes" : "No",
                       "Interest": l.leadInterestStatus || "",
@@ -2694,6 +2629,8 @@ function SalesManagerView({
                                     return <td key={col.key} className={`px-3 sm:px-4 py-3 text-[12px] sm:text-[13px] font-medium ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>{lead.cpCompany || lead.cp_company || "—"}</td>;
                                   case 'cp_phone':
                                     return <td key={col.key} className={`px-3 sm:px-4 py-3 font-mono text-[11px] sm:text-xs font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{lead.cpPhone || lead.cp_phone || "—"}</td>;
+                                  case 'sourcing_manager':
+                                    return <td key={col.key} className={`px-3 sm:px-4 py-3 text-[12px] sm:text-[13px] font-medium whitespace-nowrap ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>{sourcingManagerLabel(lead)}</td>;
                                   case 'status':
                                     return (
                                       <td key={col.key} className="px-3 sm:px-4 py-3">
@@ -3175,10 +3112,6 @@ function SalesManagerView({
                 onReopen={handleReopenLead}
                 showSalesForm={showSalesForm}
                 setShowSalesForm={setShowSalesForm}
-                salesForm={salesForm}
-                setSalesForm={setSalesForm}
-                onSubmitSalesForm={handleSalesFormSubmit}
-                inputRef={inputRef}
                 showLoanForm={showLoanForm}
                 setShowLoanForm={setShowLoanForm}
                 showCallingButtons
@@ -3276,9 +3209,9 @@ function SalesManagerView({
                                                 )}
                                                 {hist.historicalSalesForm && (
                                                   <div className={`border-t pt-2 ${t.tableBorder}`}>
-                                                    <p className="text-[9px] font-bold uppercase tracking-wider text-[#64748B] mb-1.5">Sales Form (Historical)</p>
+                                                    <p className="text-[9px] font-bold uppercase tracking-wider text-[#64748B] mb-1.5">Site Visit Report (Historical)</p>
                                                     <div className={`rounded-lg p-2 border text-[10px] whitespace-pre-wrap leading-relaxed ${isDark ? "bg-[rgba(100,116,139,0.06)] border-[rgba(100,116,139,0.20)] text-gray-300" : "bg-white border-[rgba(100,116,139,0.20)] text-gray-700"}`}>
-                                                      {hist.historicalSalesForm.replace("📝 Detailed Salesform Submitted:\n", "").trim()}
+                                                      {hist.historicalSalesForm.replace(/^(📝 Detailed Salesform Submitted|🏢 Site Visit & Customer Insights (submitted|updated)):\n/u, "").trim()}
                                                     </div>
                                                   </div>
                                                 )}

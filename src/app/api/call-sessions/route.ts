@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { requireSession } from "@/lib/serverAuth";
+import { requireSession, getSessionUserId } from "@/lib/serverAuth";
+import { canEditLead } from "@/lib/leadAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 
 export async function POST(req: Request) {
@@ -23,11 +24,23 @@ export async function POST(req: Request) {
 
     // Server resolves phone from DB — never trust client-supplied numbers.
     if (leadId) {
-      const rows = await query<{ phone: string }>(
-        `SELECT phone FROM walkin_enquiries WHERE id = $1 AND organization_id = $2`,
+      const rows = await query<any>(
+        `SELECT phone, assigned_to, assigned_to_user_id, assigned_receptionist,
+                assigned_receptionist_user_id, overseeing_site_head, overseeing_site_head_user_id
+           FROM walkin_enquiries WHERE id = $1 AND organization_id = $2`,
         [leadId, orgId]
       );
-      if (rows.length === 0) {
+      // The same lead-level rule that gates editing a lead: admin and site head
+      // org-wide, everyone else only on a lead assigned to them. A lead the caller
+      // may not work is reported as missing, so this cannot be used to probe ids
+      // or to read another colleague's customer's number.
+      const mayWork = rows.length > 0 && canEditLead({
+        sessionRole: gate.session.role ?? "",
+        sessionUserId: getSessionUserId(gate.session),
+        sessionName: gate.session.name ?? "",
+        lead: rows[0],
+      });
+      if (!mayWork) {
         return NextResponse.json(
           { success: false, message: "Lead not found" },
           { status: 404 }
@@ -36,7 +49,7 @@ export async function POST(req: Request) {
       phoneNumber = rows[0].phone;
     } else if (callerLeadId) {
       const rows = await query<{ phone: string }>(
-        `SELECT phone FROM caller_leads WHERE id = $1 AND organization_id = $2`,
+        `SELECT contact_no AS phone FROM caller_leads WHERE id = $1 AND organization_id = $2`,
         [callerLeadId, orgId]
       );
       if (rows.length === 0) {

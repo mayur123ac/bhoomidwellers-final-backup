@@ -270,7 +270,7 @@ export async function createImportBooking(
   // ── Lock the lead (same transition as the normal booking flow) ────────────
   await client.query(
     `UPDATE walkin_enquiries
-        SET status = 'Closing', updated_at = now()
+        SET status = 'Closing'
       WHERE id = $1 AND organization_id = $2`,
     [input.leadId, input.orgId]
   );

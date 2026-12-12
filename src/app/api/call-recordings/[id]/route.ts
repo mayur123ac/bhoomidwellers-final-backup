@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { requireSession } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
+import { requireCallSessionAccess } from "@/lib/leadWriteAccess";
 import { generatePresignedUrl, deleteObjectFromR2 } from "@/lib/r2";
 import { canDeleteRecording } from "@/lib/recordingPermissions";
 
@@ -10,32 +9,11 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const gate = await requireSession();
-    if (!gate.ok) return gate.response;
-
+    // recording → call session → lead → org → caller, before any key is read.
     const { id } = await params;
-    const sessionId = Number(id);
-    if (!Number.isFinite(sessionId)) {
-      return NextResponse.json(
-        { success: false, message: "Invalid session id" },
-        { status: 400 }
-      );
-    }
-
-    const orgId = await getOrganizationId();
-
-    const rows = await query<{ recording_r2_key: string | null }>(
-      `SELECT recording_r2_key FROM call_sessions
-       WHERE id = $1 AND organization_id = $2`,
-      [sessionId, orgId]
-    );
-
-    if (rows.length === 0) {
-      return NextResponse.json(
-        { success: false, message: "Call session not found" },
-        { status: 404 }
-      );
-    }
+    const access = await requireCallSessionAccess(id);
+    if (!access.ok) return access.response;
+    const rows = [{ recording_r2_key: access.call.recording_r2_key }];
 
     if (!rows[0].recording_r2_key) {
       return NextResponse.json(
@@ -77,19 +55,12 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const gate = await requireSession();
-    if (!gate.ok) return gate.response;
-
     const { id } = await params;
-    const sessionId = Number(id);
-    if (!Number.isFinite(sessionId)) {
-      return NextResponse.json(
-        { success: false, message: "Invalid session id" },
-        { status: 400 }
-      );
-    }
-
-    const orgId = await getOrganizationId();
+    const access = await requireCallSessionAccess(id);
+    if (!access.ok) return access.response;
+    const gate = { session: access.session, userId: access.userId };
+    const sessionId = access.call.id;
+    const orgId = access.orgId;
 
     // 1. Check role permission
     const allowed = await canDeleteRecording(orgId, gate.session.role);

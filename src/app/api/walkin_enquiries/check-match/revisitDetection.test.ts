@@ -18,11 +18,25 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
+// Duplicate lookups run INSIDE the transaction under the (org, phone) advisory
+// lock (lib/leadPhoneLock.ts). The lock itself is exercised against real Postgres
+// in __tests__/walkInAssignment.integration.test.ts; unit tests drive the
+// lookups directly and keep the real 24-hour policy (judgePhoneDuplicate).
+vi.mock("@/lib/leadPhoneLock", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/leadPhoneLock")>("@/lib/leadPhoneLock");
+  return {
+    ...actual,
+    lockLeadPhone: vi.fn(async () => undefined),
+    findPriorLeadsByPhone: vi.fn(async () => []),
+    findRevisitLead: vi.fn(async () => null),
+  };
+});
+
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
 vi.mock("@/lib/db", () => {
   const mockClient = {
-    query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager" }] })),
+    query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] })),
   };
   return {
     query: vi.fn(async () => []),
@@ -310,6 +324,9 @@ describe("GET /api/walkin_enquiries/check-match — multi-field matching", () =>
 
 import { transaction } from "@/lib/db";
 const mockTransaction = vi.mocked(transaction);
+import { findPriorLeadsByPhone, findRevisitLead } from "@/lib/leadPhoneLock";
+const mockPriorLeads = vi.mocked(findPriorLeadsByPhone);
+const mockRevisitLead = vi.mocked(findRevisitLead);
 
 function makePostRequest(body: Record<string, any>): Request {
   return new Request("http://localhost:3000/api/walkin_enquiries", {
@@ -330,9 +347,11 @@ describe("POST /api/walkin_enquiries — revisit checkbox creates correct visits
   beforeEach(async () => {
     vi.clearAllMocks();
     mockQuery.mockResolvedValue([] as any);
+    mockPriorLeads.mockReset(); mockPriorLeads.mockResolvedValue([]);
+    mockRevisitLead.mockReset(); mockRevisitLead.mockResolvedValue(null);
 
     const mockClient = {
-      query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager" }] })),
+      query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] })),
     };
     mockTransaction.mockImplementation(async (fn: any) => {
       const result = await fn(mockClient);
@@ -345,7 +364,7 @@ describe("POST /api/walkin_enquiries — revisit checkbox creates correct visits
 
   it("unchecked checkbox creates Visit 1 (UNIQUE)", async () => {
     // Prior lead exists but isRevisit is false
-    mockQuery.mockResolvedValue([makeDbRow({ id: 50 })] as any);
+    mockPriorLeads.mockResolvedValue([makeDbRow({ id: 50 })] as any);
 
     const res = await POST(makePostRequest({ isRevisit: false }));
     expect(res.status).toBe(201);
@@ -355,7 +374,7 @@ describe("POST /api/walkin_enquiries — revisit checkbox creates correct visits
   });
 
   it("checked checkbox creates Visit 2 (RETURNING_LEAD)", async () => {
-    mockQuery.mockResolvedValue([makeDbRow({ id: 50 })] as any);
+    mockPriorLeads.mockResolvedValue([makeDbRow({ id: 50 })] as any);
 
     const res = await POST(makePostRequest({ isRevisit: true, revisitLeadId: 50 }));
     expect(res.status).toBe(201);
@@ -366,7 +385,7 @@ describe("POST /api/walkin_enquiries — revisit checkbox creates correct visits
 
   it("creates Visit 3 from an existing Visit 2", async () => {
     // The "most recent" prior lead is visit 2 (itself a RETURNING_LEAD)
-    mockQuery.mockResolvedValue([
+    mockPriorLeads.mockResolvedValue([
       makeDbRow({ id: 75, lead_classification: "RETURNING_LEAD", seconds_ago: 200_000 }),
     ] as any);
 
@@ -382,9 +401,8 @@ describe("POST /api/walkin_enquiries — revisit checkbox creates correct visits
   it("multi-field revisit fallback: revisitLeadId used when phone doesn't match", async () => {
     // Primary phone query returns no match, but the client found a match via email/alt_phone.
     // First call (phone check) returns empty:
-    mockQuery
-      .mockResolvedValueOnce([] as any)    // phone check: no match
-      .mockResolvedValueOnce([makeDbRow({ id: 88, seconds_ago: 200_000 })] as any); // fallback id check
+    mockPriorLeads.mockResolvedValueOnce([]);                                        // phone check: no match
+    mockRevisitLead.mockResolvedValueOnce(makeDbRow({ id: 88, seconds_ago: 200_000 }) as any); // fallback id check
 
     const res = await POST(makePostRequest({
       isRevisit: true,
@@ -397,7 +415,7 @@ describe("POST /api/walkin_enquiries — revisit checkbox creates correct visits
   });
 
   it("does not silently convert to revisit — requires explicit checkbox", async () => {
-    mockQuery.mockResolvedValue([makeDbRow({ id: 50 })] as any);
+    mockPriorLeads.mockResolvedValue([makeDbRow({ id: 50 })] as any);
 
     // No isRevisit flag at all
     const res = await POST(makePostRequest({}));

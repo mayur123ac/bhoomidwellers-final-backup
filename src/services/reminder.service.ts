@@ -72,6 +72,10 @@ export async function processReminders(
        JOIN users u ON u.id = r.assigned_user_id
       WHERE r.status = 'pending'
         AND r.remind_at <= NOW()
+        -- A deactivated user is not a notification recipient: their reminders stay
+        -- pending (no follow-up note, no push, no event) and fire if they are
+        -- reactivated.
+        AND u.is_active = true
         ${orgClause}
       ORDER BY r.remind_at ASC
       LIMIT $1
@@ -132,7 +136,7 @@ export async function processReminders(
           id: row.id,
           leadId: row.lead_id,
           leadName: row.lead_name,
-          leadPhone: row.lead_phone,
+          // No leadPhone: the due event carries no customer phone (0a-1A, S5).
           assignedUserId: row.assigned_user_id,
           assignedUserName: row.assigned_user_name,
           createdByName: row.created_by_name,

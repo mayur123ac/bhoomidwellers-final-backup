@@ -174,6 +174,16 @@ vi.mock("@/services/reminder.service", () => ({
 }));
 vi.mock("@/lib/serverAuth", () => ({
   getServerSession: () => mockGetServerSession(),
+  // 0a-1A: the process route's session path now goes through the central gate
+  // (requireCrmSession → requireSession). Model requireSession from the same
+  // mocked session so each case below keeps controlling one thing.
+  requireSession: async () => {
+    const session = await mockGetServerSession();
+    if (!session?.role) {
+      return { ok: false, response: new Response(JSON.stringify({ success: false }), { status: 401 }) };
+    }
+    return { ok: true, session, userId: 1 };
+  },
 }));
 vi.mock("@/lib/tenantContext", () => ({
   getOrganizationId: () => mockGetOrganizationId(),
@@ -283,6 +293,21 @@ describe("Cron endpoint auth", () => {
     expect(body.success).toBe(true);
     expect(body.via).toBe("session");
   });
+
+  // 0a-1A: only a live Admin of the organization may run the processor with a
+  // session. Super Admin is a platform role and was removed from this list.
+  it.each(["super_admin", "super admin", "hr", "sourcing_manager", "senior_sales_manager", "caller", "admin2"])(
+    "rejects %j session on POST",
+    async (role) => {
+      mockGetServerSession.mockResolvedValue({ role, name: "Not An Admin" });
+      mockGetOrganizationId.mockResolvedValue("org-uuid-123");
+      mockProcessReminders.mockResolvedValue({ processed: 1, failed: 0, errors: [] });
+
+      const res = await POST(makeReq());
+      expect(res.status).toBe(401);
+      expect(mockProcessReminders).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects non-admin session on GET", async () => {
     mockGetServerSession.mockResolvedValue({ role: "sales_manager", name: "Test SM" });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/serverAuth";
 import { query } from "@/lib/db";
+import { getPreferences, resolveRecipients } from "@/lib/emailRouting";
 import {
   NOTIFICATION_GROUPS,
   defaultPreferences,
@@ -33,42 +34,22 @@ async function loadDelivery(userId: number): Promise<{
   disabled: boolean;
 }> {
   try {
-    const rows = await query<{
-      email: string;
-      is_verified: boolean;
-      is_primary: boolean;
-    }>(
-      `SELECT
-         COALESCE(nr.email, u.email) AS email,
-         COALESCE(nr.is_verified, true) AS is_verified,
-         COALESCE(nr.is_primary, true) AS is_primary
-       FROM users u
-       LEFT JOIN notification_recipients nr ON nr.user_id = u.id
-       WHERE u.id = $1`,
-      [userId]
-    );
-
-    const addresses: string[] = [];
-    const notes: string[] = [];
-
-    if (rows.length === 0) {
+    // The same resolver that decides where mail is actually sent, so this screen
+    // shows the addresses a notification will reach: the account address plus
+    // the verified alternative. (It used to read notification_recipients, a
+    // table that does not exist, so the list was always empty.)
+    const prefs = await getPreferences(userId);
+    if (!prefs) {
       return { addresses: [], notes: ["No email address on file."], disabled: true };
     }
 
-    // Deduplicate
-    const seen = new Set<string>();
-    for (const r of rows) {
-      if (r.email && !seen.has(r.email)) {
-        seen.add(r.email);
-        addresses.push(r.email);
-        if (!r.is_verified && !r.is_primary) {
-          notes.push(`${r.email} is not verified yet.`);
-        }
-      }
-    }
-
+    const { addresses, notes } = resolveRecipients(prefs);
     if (addresses.length === 0) {
-      return { addresses: [], notes: ["No email address configured."], disabled: true };
+      return {
+        addresses: [],
+        notes: notes.length > 0 ? notes : ["No email address configured."],
+        disabled: true,
+      };
     }
 
     return { addresses, notes, disabled: false };

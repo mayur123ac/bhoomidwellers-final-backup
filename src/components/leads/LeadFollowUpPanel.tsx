@@ -5,6 +5,8 @@ import FollowUpComposer from "@/components/FollowUpComposer";
 import FollowUpAttachments from "@/components/FollowUpAttachments";
 import ManualCallBubble from "@/components/ManualCallBubble";
 import type { LeadDetailsTheme } from "./types";
+import { isSalesFormNote } from "@/lib/siteVisitInsights";
+import FollowUpSiteVisitReports from "@/components/siteVisitInsights/FollowUpSiteVisitReports";
 
 // ---------------------------------------------------------------------------
 // EnquiryDetailsBubble — full enquiry info in System (Front Desk) card
@@ -177,10 +179,21 @@ export default function LeadFollowUpPanel({
           </div>
         </div>
 
+        {/* Submitted Site Visit Reports (read-only) */}
+        {Number(lead.id) > 0 && (
+          <FollowUpSiteVisitReports
+            key={lead.id}
+            leadId={Number(lead.id)}
+            refreshKey={followUps.length}
+            theme={theme}
+            formatDate={formatDate}
+          />
+        )}
+
         {/* Follow-up messages */}
         {followUps.map((msg: any, idx: number) => {
           const isLoan = msg.message?.includes("\u{1F3E6} Loan Update");
-          const isSF = msg.message?.includes("\u{1F4DD} Detailed Salesform Submitted");
+          const isSF = isSalesFormNote(msg.message);
           const isClosing = msg.message?.includes("\u2705 Lead Marked as Closing");
           const isTransfer = msg.message?.includes("\u{1F504} Lead Transferred");
           const bubble = isLoan ? theme.fupLoan : isSF ? theme.fupSalesform : isClosing ? theme.fupClosing : isTransfer ? theme.fupTransfer : theme.fupDefault;

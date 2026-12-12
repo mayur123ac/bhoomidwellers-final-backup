@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useCallback } from "react";
 import { supabase } from "./client";
-import { subscribe, unsubscribe, refreshNow } from "./realtimeTokenManager";
+import { subscribe, unsubscribe, refreshNow, tokenMatches } from "./realtimeTokenManager";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
 // ── Capacitor foreground helper (duplicated from followUpSync to avoid
@@ -72,6 +72,7 @@ export function useRealtimeOrg({ organizationId, events, enabled = true }: UseRe
     async function connect() {
       const data = await subscribe();
       if (!data || cancelledRef.current) return;
+      if (!tokenMatches(data, organizationId)) return; // stored org is not the session's org
 
       // Build the channel with all event listeners
       let ch = supabase.channel(`org:${organizationId}`, {

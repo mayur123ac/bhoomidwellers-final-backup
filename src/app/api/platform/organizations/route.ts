@@ -172,27 +172,15 @@ export async function POST(req: NextRequest) {
         throw Object.assign(new Error("An organization with that name already exists."), { status: 409 });
       }
 
-      // Duplicate admin identity. `users.email` has NO unique constraint here —
-      // uniqueness is an application rule, the same one /api/employees applies.
-      // It must be checked GLOBALLY rather than per organization, because the
-      // login route resolves an identifier with
-      // `LOWER(email) = $1 OR LOWER(name) = $1 ... LIMIT 1`; a second row sharing
-      // either column makes which account you reach depend on row order. That is
-      // also why the name is compared against both columns.
-      const dupUser = await client.query(
-        `SELECT id FROM users
-          WHERE deleted_at IS NULL
-            AND (LOWER(email) = $1 OR LOWER(name) = $1
-              OR LOWER(email) = LOWER($2) OR LOWER(name) = LOWER($2))
-          LIMIT 1`,
-        [adminEmail, adminName]
-      );
-      if (dupUser.rows.length > 0) {
-        throw Object.assign(
-          new Error("That admin email or name is already in use by another account."),
-          { status: 409 }
-        );
-      }
+      // No duplicate-admin check needed here. Phase 1D made login fully
+      // organization-scoped: Path A uses `WHERE organization_id = $org_id`,
+      // Path B uses `WHERE organization_id IS NULL`. The two paths are
+      // structurally independent, so the same email or name can safely exist
+      // in multiple organizations without any login ambiguity. The
+      // users_org_email_unique_idx partial index (organization_id, LOWER(email))
+      // already enforces within-org uniqueness at the DB level; since this is
+      // the first user in a brand-new organization that constraint can never
+      // trigger here.
 
       const slug = await deriveSlug(client, organizationName);
 

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRoles } from "@/lib/serverAuth";
-import { query } from "@/lib/db";
+import { getOrganizationId } from "@/lib/tenantContext";
+import { generateApiKey } from "@/lib/apiKeys";
+import { transaction } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -19,59 +21,56 @@ export async function POST(
   }
 
   try {
+    const orgId = await getOrganizationId();
     const body = await req.json();
-    const graceMinutes = Math.max(0, parseInt(body.graceMinutes ?? "0", 10));
+    const graceMinutes = Math.max(0, parseInt(body.graceMinutes ?? "0", 10) || 0);
 
-    // Load the existing key
-    const existing = await query<any>(
-      `SELECT name, scopes, rate_limit_per_min, ip_whitelist, organization_id
-       FROM api_keys
-       WHERE id = $1 AND revoked_at IS NULL
-       LIMIT 1`,
-      [keyId]
-    );
+    // The format authenticateApiKey() accepts (`bk_live_<id>_<secret>`).
+    const { plaintext: rawKey, prefix, hash } = generateApiKey();
 
-    if (existing.length === 0) {
+    // One transaction: a failure after the insert must not leave two live keys.
+    const rotated = await transaction(async (client) => {
+      // Load the existing key — only if it belongs to this tenant. Without the
+      // organization predicate any admin could rotate, and so receive the
+      // plaintext replacement for, another tenant's key.
+      const existing = await client.query(
+        `SELECT name, scopes, rate_limit_per_min, ip_whitelist, organization_id
+           FROM api_keys
+          WHERE id = $1 AND organization_id = $2 AND revoked_at IS NULL
+          LIMIT 1`,
+        [keyId, orgId]
+      );
+      if (existing.rows.length === 0) return false;
+      const old = existing.rows[0];
+
+      // Create the replacement key
+      await client.query(
+        `INSERT INTO api_keys (name, key_hash, key_prefix, scopes, rate_limit_per_min,
+                               ip_whitelist, organization_id, created_by)
+         VALUES ($1, $2, $3, $4::text[], $5, $6::text[], $7, $8)`,
+        [
+          old.name, hash, prefix,
+          old.scopes ?? [],
+          old.rate_limit_per_min,
+          old.ip_whitelist ?? [],
+          old.organization_id,
+          gate.userId,
+        ]
+      );
+
+      // Revoke the old key (with optional grace period)
+      await client.query(
+        `UPDATE api_keys
+            SET revoked_at = NOW() + $2 * INTERVAL '1 minute',
+                revoked_reason = $3
+          WHERE id = $1 AND organization_id = $4`,
+        [keyId, graceMinutes, graceMinutes > 0 ? "Rotated (grace period)" : "Rotated", orgId]
+      );
+      return true;
+    });
+
+    if (!rotated) {
       return NextResponse.json({ success: false, message: "Key not found." }, { status: 404 });
-    }
-
-    const old = existing[0];
-
-    // Generate new key
-    const { randomBytes, createHash } = await import("node:crypto");
-    const rawKey = `bhd_${randomBytes(32).toString("hex")}`;
-    const prefix = rawKey.slice(0, 12);
-    const hash = createHash("sha256").update(rawKey).digest("hex");
-
-    // Create the replacement key
-    await query(
-      `INSERT INTO api_keys (name, key_hash, key_prefix, scopes, rate_limit_per_min,
-                             ip_whitelist, organization_id, created_by)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8)`,
-      [
-        old.name, hash, prefix,
-        JSON.stringify(old.scopes ?? []),
-        old.rate_limit_per_min,
-        JSON.stringify(old.ip_whitelist ?? []),
-        old.organization_id,
-        gate.userId,
-      ]
-    );
-
-    // Revoke the old key (with optional grace period)
-    if (graceMinutes > 0) {
-      await query(
-        `UPDATE api_keys SET revoked_at = NOW() + $1 * INTERVAL '1 minute',
-                             revoke_reason = 'Rotated (grace period)'
-         WHERE id = $2`,
-        [graceMinutes, keyId]
-      );
-    } else {
-      await query(
-        `UPDATE api_keys SET revoked_at = NOW(), revoke_reason = 'Rotated'
-         WHERE id = $1`,
-        [keyId]
-      );
     }
 
     return NextResponse.json({

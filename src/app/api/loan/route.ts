@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { requireSession, requireRoles } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES, authorizeLeadForSession } from "@/lib/leadWriteAccess";
 
 // C5: loan_updates is an append-only activity log — every POST inserts a NEW row
 // (it never updates in place), so the timeline is the history. The authoritative
@@ -70,9 +72,12 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     // MT-05: from the authenticated session, never from the request body.
-    const orgId = await getOrganizationId();
-    const gate = await requireSession();
+    // Stage 0a-2: a loan update writes a timeline follow-up on the lead, so it
+    // needs the same gate as any follow-up write (four lead roles; a Sales
+    // Manager only on a lead they own).
+    const gate = await requireCrmSession(LEAD_WRITE_ROLES);
     if (!gate.ok) return gate.response;
+    const orgId = await getOrganizationId();
 
     const body = await req.json();
 
@@ -82,6 +87,8 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+    const access = await authorizeLeadForSession(gate, body.leadId);
+    if (!access.ok) return access.response;
 
     // 🔒 Final-state lock guard
     const leadRows = await query(

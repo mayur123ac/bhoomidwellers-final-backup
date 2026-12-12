@@ -186,16 +186,40 @@ describe("GET /api/reminders authorization", () => {
     expect(whereClause).not.toMatch(/r\.assigned_user_id\s*=\s*\$/);
   });
 
-  // ── Bonus: super_admin also gets whole-site view ───────────────────────
-  it("super_admin sees all organization reminders", async () => {
+  // ── 0a-1A: super_admin is not a CRM role and no longer reads the whole site ──
+  it("super_admin is refused (ROLE_NOT_SUPPORTED) and nothing is queried", async () => {
     const session = makeSession("super_admin");
     mockRequireSession.mockResolvedValue(makeGate(session));
     mockGetSessionUserId.mockReturnValue("user-uuid-sa");
 
+    const res = await GET(makeReq());
+
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("ROLE_NOT_SUPPORTED");
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it.each(["senior sales manager", "Senior_Sales_Manager", "caller", "closing manager", "admin2", ""])(
+    "unsupported role %j is refused before any query",
+    async (role) => {
+      mockRequireSession.mockResolvedValue(makeGate(makeSession(role)));
+      mockGetSessionUserId.mockReturnValue("user-uuid-x");
+
+      const res = await GET(makeReq());
+
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("ROLE_NOT_SUPPORTED");
+      expect(mockQuery).not.toHaveBeenCalled();
+    },
+  );
+
+  it("the whole-site list excludes reminders assigned to deactivated users", async () => {
+    mockRequireSession.mockResolvedValue(makeGate(makeSession("admin")));
+    mockGetSessionUserId.mockReturnValue("user-uuid-admin");
+
     await GET(makeReq());
 
     const [sql] = mockQuery.mock.calls[0];
-    const whereClause = sql.split("WHERE")[1];
-    expect(whereClause).not.toMatch(/r\.assigned_user_id\s*=\s*\$/);
+    expect(sql).toMatch(/u\.is_active\s*=\s*true/);
   });
 });

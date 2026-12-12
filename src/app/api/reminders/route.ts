@@ -10,7 +10,11 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
-import { requireSession, getSessionUserId } from "@/lib/serverAuth";
+import { getSessionUserId } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES } from "@/lib/leadWriteAccess";
+import { canEditLead, ownedLeadSql } from "@/lib/leadAuth";
+import { resolvePhone, resolvePhones } from "@/lib/phoneAccess";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { broadcastReminderCreated, type ReminderPayload } from "@/lib/reminderEvents";
 
@@ -19,7 +23,9 @@ export const dynamic = "force-dynamic";
 // ── POST: Create reminder ───────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  const gate = await requireSession();
+  // Stage 0a-2: reminders are a lead-work tool. HR and Sourcing Manager are
+  // refused, as is any role outside the six; the lead check is below.
+  const gate = await requireCrmSession(LEAD_WRITE_ROLES);
   if (!gate.ok) return gate.response;
 
   const userId = getSessionUserId(gate.session);
@@ -90,19 +96,37 @@ export async function POST(req: NextRequest) {
   const type = reminderType && validTypes.includes(reminderType) ? reminderType : "follow_up";
 
   // ── Verify lead belongs to this organization ────────────────────────────
-  const leadRows = await query<{ id: number; name: string; phone: string; status: string; is_lost_lead: boolean }>(
-    `SELECT id, name, phone, status, COALESCE(is_lost_lead, false) AS is_lost_lead
+  const leadRows = await query<any>(
+    `SELECT id, name, phone, status, COALESCE(is_lost_lead, false) AS is_lost_lead,
+            assigned_to_user_id, assigned_to,
+            assigned_receptionist_user_id, assigned_receptionist,
+            overseeing_site_head_user_id, overseeing_site_head
        FROM walkin_enquiries
       WHERE id = $1 AND organization_id = $2`,
     [numericLeadId, orgId],
   );
 
-  if (leadRows.length === 0) {
+  // A Sales Manager can only set reminders on leads they own; a lead they do
+  // not own reads exactly like a lead that does not exist.
+  if (
+    leadRows.length === 0 ||
+    (gate.role === "sales manager" &&
+      !canEditLead({
+        sessionRole: gate.role,
+        sessionUserId: userId,
+        sessionName: gate.session.name ?? "",
+        lead: leadRows[0],
+      }))
+  ) {
     return NextResponse.json(
       { success: false, message: "Lead not found." },
       { status: 404 },
     );
   }
+
+  // The assignee is the caller by construction (never read from the body), so
+  // it is in this organization and active — requireSession refuses a
+  // deactivated account before this point.
 
   // ── INSERT reminder + follow_up atomically ──────────────────────────────
   const dateLabel = remindAtDate.toLocaleString("en-IN", {
@@ -167,10 +191,24 @@ export async function POST(req: NextRequest) {
     cancelledAt: null,
     createdAt: reminder.created_at?.toISOString?.() ?? new Date().toISOString(),
   };
+  // The broadcast helper drops the phone and sends to the assignee only.
   broadcastReminderCreated(orgId, payload);
 
+  // The caller gets the phone the organization's policy lets THEM see for this
+  // lead, not the raw number (this route has no lead-ownership check yet — 0a-2).
+  const responsePayload: ReminderPayload = {
+    ...payload,
+    leadPhone: await resolvePhone(
+      { _id: gate.session._id, name: gate.session.name, role: gate.session.role },
+      lead,
+      "LEAD_PHONE",
+      orgId,
+      lead.phone,
+    ),
+  };
+
   return NextResponse.json(
-    { success: true, data: payload },
+    { success: true, data: responsePayload },
     { status: 201 },
   );
 }
@@ -178,7 +216,7 @@ export async function POST(req: NextRequest) {
 // ── GET: List reminders ─────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const gate = await requireSession();
+  const gate = await requireCrmSession(LEAD_WRITE_ROLES);
   if (!gate.ok) return gate.response;
 
   const userId = getSessionUserId(gate.session);
@@ -200,9 +238,10 @@ export async function GET(req: NextRequest) {
 
   // ── Role-based scoping ──────────────────────────────────────────────────
   // Admin / Site Head: see all org reminders (unless filtered to "me")
-  // Everyone else: only own reminders
-  const role = (gate.session.role ?? "").trim().toLowerCase().replace(/_/g, " ");
-  const isWholeSite = role === "admin" || role === "site head" || role === "super admin";
+  // Everyone else: only own reminders.
+  // (Super Admin is a platform role with no organization and was removed from this
+  // list in 0a-1A; the central gate refuses it before this point.)
+  const isWholeSite = gate.role === "admin" || gate.role === "site head";
   const onlyMine = !isWholeSite || assignedTo === "me";
 
   // ── Build query ─────────────────────────────────────────────────────────
@@ -214,6 +253,17 @@ export async function GET(req: NextRequest) {
     conditions.push(`r.assigned_user_id = $${paramIdx}`);
     queryParams.push(userId);
     paramIdx++;
+  } else {
+    // The whole-site list never shows reminders that belong to deactivated users:
+    // they cannot act on them and must not keep surfacing in other people's views.
+    conditions.push(`u.is_active = true`);
+  }
+
+  if (gate.role === "sales manager") {
+    // A Sales Manager sees reminders only on leads they currently own.
+    conditions.push(ownedLeadSql("w", `$${paramIdx}`, `$${paramIdx + 1}`));
+    queryParams.push(userId, (gate.session.name ?? "").trim().toLowerCase());
+    paramIdx += 2;
   }
 
   if (leadIdParam) {
@@ -261,6 +311,9 @@ export async function GET(req: NextRequest) {
             r.cancelled_at, r.created_at, r.updated_at,
             w.name AS lead_name, w.phone AS lead_phone, w.sr_no,
             w.budget, w.configuration, w.property_type,
+            w.assigned_to_user_id, w.assigned_to,
+            w.assigned_receptionist_user_id, w.assigned_receptionist,
+            w.overseeing_site_head_user_id, w.overseeing_site_head,
             u.name AS assigned_user_name
        FROM lead_reminders r
        JOIN walkin_enquiries w ON w.id = r.lead_id
@@ -272,7 +325,17 @@ export async function GET(req: NextRequest) {
   );
 
   const hasMore = rows.length > limit;
-  const pagedRows = hasMore ? rows.slice(0, limit) : rows;
+  const rawRows = hasMore ? rows.slice(0, limit) : rows;
+
+  // Customer phones go through the organization's phone policy (scope LEAD_PHONE):
+  // the assigned employee and Admin see the number; others get it masked.
+  const pagedRows = await resolvePhones(
+    { _id: gate.session._id, name: gate.session.name, role: gate.session.role },
+    rawRows,
+    "LEAD_PHONE",
+    orgId,
+    ["lead_phone"],
+  );
 
   const data = pagedRows.map((r: any) => ({
     id: r.id,

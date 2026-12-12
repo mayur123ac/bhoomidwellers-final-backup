@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES } from "@/lib/leadWriteAccess";
 import { getOrganizationId } from "@/lib/tenantContext";
+import { query } from "@/lib/db";
+import { ownedLeadSql } from "@/lib/leadAuth";
 import { getAttachmentsByFollowUps } from "@/lib/followUpAttachments";
 
 /**
@@ -14,7 +17,7 @@ import { getAttachmentsByFollowUps } from "@/lib/followUpAttachments";
  */
 export async function POST(req: NextRequest) {
   try {
-    const gate = await requireSession();
+    const gate = await requireCrmSession(LEAD_WRITE_ROLES);
     if (!gate.ok) return gate.response;
 
     const orgId = await getOrganizationId();
@@ -35,7 +38,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const attachments = await getAttachmentsByFollowUps(orgId, ids);
+    // Only follow-ups on leads the caller may see. Ids the caller cannot reach
+    // are dropped silently, so the response never confirms they exist.
+    const me = gate.userId;
+    const nameParam = (gate.session.name ?? "").trim().toLowerCase();
+    const orgWide = gate.role !== "sales manager";
+    const params: unknown[] = [orgId, ids];
+    let ownership = "TRUE";
+    if (!orgWide) {
+      params.push(me, nameParam);
+      ownership = ownedLeadSql("w", "$3", "$4");
+    }
+    const visible = await query<{ id: number }>(
+      `SELECT f.id
+         FROM follow_ups f
+         JOIN walkin_enquiries w ON w.id = f.lead_id AND w.organization_id = f.organization_id
+        WHERE f.organization_id = $1 AND f.id = ANY($2::int[]) AND ${ownership}`,
+      params
+    );
+    const visibleIds = visible.map((r) => r.id);
+    if (visibleIds.length === 0) return NextResponse.json({ success: true, data: [] });
+
+    const attachments = await getAttachmentsByFollowUps(orgId, visibleIds);
 
     return NextResponse.json({
       success: true,

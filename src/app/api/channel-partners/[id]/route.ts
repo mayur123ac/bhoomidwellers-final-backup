@@ -4,7 +4,7 @@
 // channel_partners.phone is resolved through the CP_ENQUIRY phone policy before
 // it leaves this handler. Raw phone never reaches an unauthorized client.
 import { NextRequest, NextResponse } from "next/server";
-import { query } from "@/lib/db";
+import { query, transaction } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { getServerSession } from "@/lib/serverAuth";
 import {
@@ -15,7 +15,7 @@ import {
   canAssignPartners,
   canSeePartnerCommercials,
 } from "@/lib/cpRbac";
-import { parseAssignee, isActiveAssignableTarget } from "@/lib/sourcingAssignment";
+import { parseAssignee, isActiveAssignableTarget, recordPartnerReassignmentHistory } from "@/lib/sourcingAssignment";
 import { resolvePhone } from "@/lib/phoneAccess";
 
 export const dynamic = "force-dynamic";
@@ -288,10 +288,30 @@ export async function PATCH(
     // partner in another organization matches 0 rows and 404s below.
     values.push(await getOrganizationId());
 
-    const rows = await query(
-      `UPDATE channel_partners SET ${sets.join(", ")} WHERE id = $${values.length - 1} AND organization_id = $${values.length} RETURNING *`,
-      values
-    );
+    const updateSql = `UPDATE channel_partners SET ${sets.join(", ")} WHERE id = $${values.length - 1} AND organization_id = $${values.length} RETURNING *`;
+    // An ownership change runs in one transaction with the partner row locked, so
+    // the history written for its inheriting leads records the owner that was
+    // actually replaced, and a failed history insert rolls the reassignment back.
+    const rows = assignee.kind === "absent"
+      ? await query(updateSql, values)
+      : await transaction(async (client) => {
+        const prev = await client.query(
+          `SELECT assigned_sourcing_manager_id FROM channel_partners
+            WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+          [Number(id), values[values.length - 1]]
+        );
+        if (prev.rows.length === 0) return [];
+        const res = await client.query(updateSql, values);
+        const actorIdRaw = Number(auth.session._id ?? (auth.session as any).id);
+        await recordPartnerReassignmentHistory(client, {
+          changes: [{ cpId: Number(id), previousId: prev.rows[0].assigned_sourcing_manager_id ?? null }],
+          newId: assignee.kind === "id" ? assignee.id : null,
+          actorUserId: Number.isInteger(actorIdRaw) ? actorIdRaw : null,
+          actorName: updatedBy,
+          actorRole: auth.session.role ? String(auth.session.role) : null,
+        });
+        return res.rows;
+      });
 
     if (rows.length === 0) {
       return NextResponse.json(

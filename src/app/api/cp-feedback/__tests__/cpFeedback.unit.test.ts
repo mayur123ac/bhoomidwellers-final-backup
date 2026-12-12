@@ -91,6 +91,8 @@ describe("separation from follow-ups and routine activity", () => {
   const files = [
     "src/lib/cpFeedback.ts",
     "src/lib/cpFeedbackSync.ts",
+    "src/lib/cpFeedbackReport.ts",
+    "scripts/migrations/2026-12-09_cp_feedback_site_visit_report.sql",
     "src/app/api/channel-partners/[id]/feedback/route.ts",
     "src/components/cpFeedback/useCpFeedback.ts",
     ...fs.readdirSync(path.join(root, "src/app/api/cp-feedback"), { recursive: true })

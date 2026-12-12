@@ -82,8 +82,12 @@ vi.mock("@/lib/passwords", () => ({
 vi.mock("@/lib/db", () => ({
   query: vi.fn(async (sql: string, params: any[] = []) => {
     if (mockQueryThrows) throw new Error("DB error");
-    if (sql.includes("SELECT") && sql.includes("permissions")) {
-      return [{ permissions: { can_change_password: true }, email: "test@example.com", name: "Test User" }];
+    // The admin's switch is read from user_permissions (lib/permissions.ts); no row = allowed.
+    if (sql.includes("user_permissions")) {
+      return sql.includes("SELECT") ? [{ can_change_password: true }] : [];
+    }
+    if (/^\s*SELECT/.test(sql) && sql.includes("FROM users")) {
+      return [{ email: "test@example.com", name: "Test User" }];
     }
     if (sql.includes("INSERT INTO email_change_otps")) {
       capturedInsertParams = params;

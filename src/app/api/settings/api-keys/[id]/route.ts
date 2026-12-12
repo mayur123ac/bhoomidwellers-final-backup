@@ -33,16 +33,16 @@ export async function PATCH(
       vals.push(body.name);
     }
     if (body.scopes !== undefined) {
-      sets.push(`scopes = $${idx++}::jsonb`);
-      vals.push(JSON.stringify(body.scopes));
+      sets.push(`scopes = $${idx++}::text[]`);
+      vals.push((Array.isArray(body.scopes) ? body.scopes : []).map(String));
     }
     if (body.rateLimitPerMin !== undefined) {
       sets.push(`rate_limit_per_min = $${idx++}`);
       vals.push(body.rateLimitPerMin);
     }
     if (body.ipWhitelist !== undefined) {
-      sets.push(`ip_whitelist = $${idx++}::jsonb`);
-      vals.push(JSON.stringify(body.ipWhitelist));
+      sets.push(`ip_whitelist = $${idx++}::text[]`);
+      vals.push((Array.isArray(body.ipWhitelist) ? body.ipWhitelist : []).map(String));
     }
     if (body.expiresAt !== undefined) {
       sets.push(`expires_at = $${idx++}`);
@@ -87,7 +87,7 @@ export async function DELETE(
     const reason = url.searchParams.get("reason") || "Manual revocation";
 
     await query(
-      `UPDATE api_keys SET revoked_at = NOW(), revoke_reason = $1 WHERE id = $2 AND organization_id = $3`,
+      `UPDATE api_keys SET revoked_at = NOW(), revoked_reason = $1 WHERE id = $2 AND organization_id = $3`,
       [reason, keyId, orgId]
     );
 

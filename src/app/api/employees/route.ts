@@ -318,7 +318,7 @@ export async function PUT(req: Request) {
       if (updated.length === 0) {
         return NextResponse.json({ message: "User not found." }, { status: 404 });
       }
-      return NextResponse.json({ message: "Sales form exception updated." }, { status: 200 });
+      return NextResponse.json({ message: "Site visit report exception updated." }, { status: 200 });
     }
 
     // ── STATUS TOGGLE ──

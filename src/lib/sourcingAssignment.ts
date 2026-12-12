@@ -14,6 +14,7 @@
 import type { PoolClient } from "pg";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { query } from "@/lib/db";
+import { CP_SOURCE_VALUES } from "@/lib/cpCommissionEngine";
 
 /** Matches "Sourcing Manager", "sourcing_manager", " SOURCING MANAGER " alike. */
 export const SOURCING_MANAGER_ROLE_PREDICATE =
@@ -205,4 +206,63 @@ export async function claimPartnerForSourcingManager(
     [partnerId, await getOrganizationId(client)]
   );
   return existing.rows[0]?.assigned_sourcing_manager_id ?? null;
+}
+
+/**
+ * Append lead-level history for a partner-level ownership change.
+ *
+ * A lead with no Sourcing Manager of its own inherits its partner's
+ * (COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id)), so moving
+ * the partner silently moves every such lead. Without this, those leads' owner
+ * changed with nothing in cp_assignment_history, and the previous owner was lost
+ * once channel_partners.assigned_sourcing_manager_* was overwritten.
+ *
+ * Append-only: existing history rows, lead columns and the partner's creator /
+ * registration fields are never touched. Leads that carry their own manager are
+ * skipped, because their effective owner did not change. Must run in the same
+ * transaction as the channel_partners UPDATE, after it, with the partner rows
+ * locked (SELECT … FOR UPDATE) so previousId is the value actually replaced.
+ */
+export async function recordPartnerReassignmentHistory(
+  client: PoolClient,
+  args: {
+    changes: { cpId: number; previousId: number | null }[];
+    newId: number | null;
+    actorUserId: number | null;
+    actorName: string;
+    actorRole: string | null;
+  }
+): Promise<number> {
+  const changed = args.changes.filter((c) => String(c.previousId ?? "") !== String(args.newId ?? ""));
+  if (changed.length === 0) return 0;
+  const res = await client.query(
+    `INSERT INTO cp_assignment_history (
+       lead_id, previous_sourcing_manager_id, new_sourcing_manager_id,
+       assigned_by_user_id, assigned_by_name, assigned_by_role,
+       action, assigned_at, organization_id
+     )
+     SELECT w.id, c.previous_id, $3::int,
+            $4::int, $5, $6,
+            CASE WHEN $3::int IS NULL THEN 'cleared'
+                 WHEN c.previous_id IS NULL THEN 'assigned'
+                 ELSE 'reassigned' END,
+            now(), w.organization_id
+       FROM unnest($1::int[], $2::int[]) AS c(cp_id, previous_id)
+       JOIN walkin_enquiries w
+         ON w.channel_partner_id = c.cp_id
+        AND w.organization_id = $7
+        AND w.sourcing_manager_id IS NULL
+        AND TRIM(w.source) = ANY($8::text[])`,
+    [
+      changed.map((c) => c.cpId),
+      changed.map((c) => c.previousId),
+      args.newId,
+      args.actorUserId,
+      args.actorName,
+      args.actorRole,
+      await getOrganizationId(client),
+      CP_SOURCE_VALUES as unknown as string[],
+    ]
+  );
+  return res.rowCount ?? 0;
 }

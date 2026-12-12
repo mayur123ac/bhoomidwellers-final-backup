@@ -1029,7 +1029,7 @@ export function ColumnFilterDropdown({
                 ref={dropRef}
                 onClick={(e) => e.stopPropagation()}
                 style={{ top: coords.top, left: coords.left, width: 260, zIndex: 9999 }}
-                className={`fixed shadow-2xl rounded-xl border overflow-hidden animate-[menuIn_150ms_ease-out] ${panelCls}`}
+                className={`fixed left-2 right-auto lg:left-auto lg:right-2 max-w-[calc(100vw-1rem)] shadow-2xl rounded-xl border overflow-hidden animate-[menuIn_150ms_ease-out] ${panelCls}`}
                 role="dialog"
                 aria-label={`Filter ${columnLabel}`}
             >

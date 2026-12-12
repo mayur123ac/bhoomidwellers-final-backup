@@ -16,9 +16,11 @@ import { query, isDbError } from "@/lib/db";
 import { requireRoles } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { normalizeRole } from "@/lib/cpRbac";
-import { canEditLead, ORG_WIDE_LEAD_ROLES } from "@/lib/leadAuth";
+import { canEditLead, ORG_WIDE_LEAD_ROLES, ownedLeadSql } from "@/lib/leadAuth";
+import { effectiveSourcingManagerId, isEffectiveSourcingOwner, ownedBySourcingSql } from "@/lib/sourcingOwnership";
 import { resolveSender, type CpSender } from "@/lib/cpChat";
 import { sendPushToUser } from "@/lib/fcm/sendPush";
+import { loadReportCards, type FeedbackReportCard } from "@/lib/cpFeedbackReport";
 
 // ── Roles ───────────────────────────────────────────────────────────────────
 
@@ -83,7 +85,9 @@ function leadOwnership(row: ThreadAccessRow) {
  * Who may read a thread (and therefore reply to and react on it):
  *  - Admin, Site Head: any thread in the organization.
  *  - The feedback's author, always.
- *  - Sourcing Manager: the CP is assigned to them, or the lead itself is (D2).
+ *  - Sourcing Manager: they are the lead's EFFECTIVE Sourcing Manager (0a-1B): the
+ *    lead's own assignment first, the partner's only when the lead has none. A
+ *    partner's other Sourcing Managers, and a previous owner, do not qualify.
  *  - Sales Manager / Senior SM: they own the lead (canEditLead, ID first).
  */
 export function canReadThread(v: FeedbackViewer, row: ThreadAccessRow): boolean {
@@ -91,8 +95,7 @@ export function canReadThread(v: FeedbackViewer, row: ThreadAccessRow): boolean 
   if (isOrgWide(v)) return true;
   if (Number(row.author_user_id) === v.userId) return true;
   if (isSourcing(v)) {
-    return Number(row.cp_assigned_sourcing_manager_id) === v.userId
-      || Number(row.lead_sourcing_manager_id) === v.userId;
+    return isEffectiveSourcingOwner(v.userId, row.lead_sourcing_manager_id, row.cp_assigned_sourcing_manager_id);
   }
   return canEditLead({
     sessionRole: v.role, sessionUserId: v.userId, sessionName: v.name, lead: leadOwnership(row),
@@ -117,24 +120,13 @@ export function readableThreadSql(v: FeedbackViewer, p: (value: unknown) => stri
   if (isOrgWide(v)) return "TRUE";
   const me = p(v.userId);
   if (isSourcing(v)) {
-    return `(f.author_user_id = ${me} OR cp.assigned_sourcing_manager_id = ${me} OR w.sourcing_manager_id = ${me})`;
+    return `(f.author_user_id = ${me} OR ${ownedBySourcingSql(me)})`;
   }
   return `(f.author_user_id = ${me} OR ${ownedLeadSql("w", me, p(v.name.trim().toLowerCase()))})`;
 }
 
-/**
- * canEditLead() as SQL: ID-first, and the name fallback only where the FK is
- * NULL and the viewer actually has a name.
- */
-export function ownedLeadSql(a: string, me: string, nameParam: string): string {
-  return `(${a}.assigned_to_user_id = ${me}
-        OR ${a}.assigned_receptionist_user_id = ${me}
-        OR ${a}.overseeing_site_head_user_id = ${me}
-        OR (${nameParam} <> '' AND (
-              (${a}.assigned_to_user_id IS NULL AND lower(btrim(${a}.assigned_to)) = ${nameParam})
-           OR (${a}.assigned_receptionist_user_id IS NULL AND lower(btrim(${a}.assigned_receptionist)) = ${nameParam})
-           OR (${a}.overseeing_site_head_user_id IS NULL AND lower(btrim(${a}.overseeing_site_head)) = ${nameParam}))))`;
-}
+/** canEditLead() as SQL. The single definition lives in leadAuth.ts (moved in 0a-1A so the follow-up routes can share it). */
+export { ownedLeadSql };
 
 /** Minimal parameter collector for building SQL with numbered placeholders. */
 export function paramList(initial: unknown[] = []) {
@@ -194,6 +186,8 @@ export const FEEDBACK_SELECT_SQL = `
          (f.deleted_at IS NOT NULL) AS is_deleted,
          f.created_at::text        AS cursor_ts,
          f.last_activity_at::text  AS activity_ts,
+         -- via to_jsonb so reads keep working before the 2026-12-09 migration
+         to_jsonb(f) ->> 'site_visit_report_id' AS site_visit_report_id,
          au.name AS author_name, au.role AS author_current_role,
          cp.name AS cp_name, cp.company_name AS cp_company,
          ${LEAD_COLUMNS_SQL},
@@ -270,6 +264,8 @@ export interface FeedbackEntryDto {
     status: string | null; loan: string | null;
   };
   comment: string | null;
+  /** Set when this message announces a Site Visit Report (null once deleted). */
+  report: FeedbackReportCard | null;
   deleted: boolean;
   edited: boolean;
   author: CpSender & { id: number };
@@ -308,11 +304,22 @@ const emptyReactions = (): ReactionSummary => ({ up: 0, down: 0, mine: null });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ThreadRow = ThreadAccessRow & { id: string; is_deleted: boolean; channel_partner_id: number; lead_id: number } & Record<string, any>;
 
-export async function assembleEntries(v: FeedbackViewer, rows: ThreadRow[]): Promise<FeedbackEntryDto[]> {
+export async function assembleEntries(
+  v: FeedbackViewer,
+  rows: ThreadRow[],
+  // The unified interactions API sets this so a Site Visit Report read failure
+  // costs the cards, not the threads. Default (false): behaviour unchanged.
+  opts: { tolerateReportFailure?: boolean } = {},
+): Promise<FeedbackEntryDto[]> {
   if (rows.length === 0) return [];
   const ids = rows.map(r => r.id);
 
-  const [replyRows, reactionRows, readRows] = await Promise.all([
+  const reportIds = rows.filter(r => !r.is_deleted && r.site_visit_report_id).map(r => Number(r.site_visit_report_id));
+
+  const [reportCards, replyRows, reactionRows, readRows] = await Promise.all([
+    opts.tolerateReportFailure
+      ? loadReportCards(v.orgId, reportIds).catch(() => new Map<string, FeedbackReportCard>())
+      : loadReportCards(v.orgId, reportIds),
     query(
       `SELECT r.id, r.feedback_id, r.quoted_reply_id, r.author_user_id, r.author_role,
               CASE WHEN r.deleted_at IS NULL THEN r.comment END AS comment,
@@ -417,12 +424,14 @@ export async function assembleEntries(v: FeedbackViewer, rows: ThreadRow[]): Pro
         loan: blank(row.lead_loan),
       },
       comment: row.comment,
+      report: row.is_deleted ? null : reportCards.get(`${row.site_visit_report_id}:${row.lead_id}`) ?? null,
       deleted: !!row.is_deleted,
       edited: row.edited_at != null,
       author: author(row.author_user_id, row.author_current_role, row.author_name, row.author_role),
       createdAt: row.created_at,
       mine,
-      canEdit: mine && !row.is_deleted,
+      // A report message mirrors a submitted report, so its text is not editable.
+      canEdit: mine && !row.is_deleted && !row.site_visit_report_id,
       canDelete: (mine || isAdmin) && !row.is_deleted,
       canReply: !row.is_deleted,
       reactions: reactions.get(reactionKey(row.id, null)) ?? emptyReactions(),
@@ -536,8 +545,8 @@ export async function notifyThread(
     const candidates = new Set<number>(
       [
         thread.author_user_id,
-        thread.cp_assigned_sourcing_manager_id,
-        thread.lead_sourcing_manager_id,
+        // Only the lead's effective Sourcing Manager, never every manager of the partner.
+        effectiveSourcingManagerId(thread.lead_sourcing_manager_id, thread.cp_assigned_sourcing_manager_id),
         ...replierRows.map(r => r.author_user_id),
       ]
         .map(Number)
@@ -546,7 +555,8 @@ export async function notifyThread(
     if (candidates.size === 0) return;
 
     const users = await query<{ id: number; name: string; role: string }>(
-      `SELECT id, name, role FROM users WHERE organization_id = $1 AND id = ANY($2::int[])`,
+      `SELECT id, name, role FROM users
+        WHERE organization_id = $1 AND id = ANY($2::int[]) AND is_active = true`,
       [v.orgId, [...candidates]]
     );
 

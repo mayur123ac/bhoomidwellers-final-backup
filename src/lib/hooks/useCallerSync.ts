@@ -5,6 +5,7 @@
 
 import { useRef, useMemo } from "react";
 import { useRealtimeOrg } from "../supabase/useRealtimeOrg";
+import { useCrmIdentity } from "../useCrmIdentity";
 
 export type SyncEvent =
   | { type: "connected"; ts: number }
@@ -27,14 +28,7 @@ export function useCallerSync(options: UseCallerSyncOptions) {
   const optsRef = useRef(options);
   optsRef.current = options;
 
-  const orgId = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = localStorage.getItem("crmUser");
-      if (!raw) return null;
-      return JSON.parse(raw)?.org || null;
-    } catch { return null; }
-  }, []);
+  const { org: orgId } = useCrmIdentity();
 
   const events = useMemo(() => ({
     "caller.leads_uploaded": (payload: Record<string, unknown>) => {

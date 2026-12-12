@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useMemo } from "react";
 import { useRealtimeOrg } from "./supabase/useRealtimeOrg";
+import { useCrmIdentity } from "./useCrmIdentity";
 
 export type LostLeadUpdate = {
   type?: string;
@@ -73,19 +74,19 @@ export function useLostLeadEvents(onLeadUpdate: (lead: LeadRecord) => void, onFa
   const onFallbackRef = useRef(onFallbackSync);
   onFallbackRef.current = onFallbackSync;
 
-  const orgId = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = localStorage.getItem("crmUser");
-      if (!raw) return null;
-      return JSON.parse(raw)?.org || null;
-    } catch { return null; }
-  }, []);
+  const { org: orgId } = useCrmIdentity();
 
+  // lead.lost_updated is sent to every browser of the organization and its payload is
+  // a whole enquiry row. It is an INVALIDATION SIGNAL here (0a-1B): the row is never
+  // applied to the UI. The lead list is refetched through the authenticated API, which
+  // returns only the leads this user may see. onLeadUpdate stays in the signature for
+  // callers, but nothing received on the channel is passed to it.
+  const resyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (resyncTimerRef.current) clearTimeout(resyncTimerRef.current); }, []);
   const events = useMemo(() => ({
-    "lead.lost_updated": (payload: Record<string, unknown>) => {
-      const lead = payload.lead as LeadRecord | undefined;
-      if (lead) onUpdateRef.current(lead);
+    "lead.lost_updated": (_payload: Record<string, unknown>) => {
+      if (resyncTimerRef.current) clearTimeout(resyncTimerRef.current);
+      resyncTimerRef.current = setTimeout(() => { onFallbackRef.current?.(); }, 500);
     },
   }), []);
 

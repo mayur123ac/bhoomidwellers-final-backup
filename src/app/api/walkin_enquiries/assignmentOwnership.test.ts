@@ -20,6 +20,20 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
+// Duplicate lookups run INSIDE the transaction under the (org, phone) advisory
+// lock (lib/leadPhoneLock.ts). The lock itself is exercised against real Postgres
+// in __tests__/walkInAssignment.integration.test.ts; unit tests drive the
+// lookups directly and keep the real 24-hour policy (judgePhoneDuplicate).
+vi.mock("@/lib/leadPhoneLock", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/leadPhoneLock")>("@/lib/leadPhoneLock");
+  return {
+    ...actual,
+    lockLeadPhone: vi.fn(async () => undefined),
+    findPriorLeadsByPhone: vi.fn(async () => []),
+    findRevisitLead: vi.fn(async () => null),
+  };
+});
+
 // ── Shared capture ───────────────────────────────────────────────────────────
 // We need the INSERT params from INSIDE the transaction mock. A module-scope
 // variable works because tests are serial inside one describe block.
@@ -139,12 +153,12 @@ describe("POST /api/walkin_enquiries — assignment ownership regression", () =>
         query: vi.fn(async (sql: string, params: any[]) => {
           if (sql && sql.includes("INSERT INTO walkin_enquiries")) {
             (globalThis as any).__lastInsertParams = params;
-            return { rows: [{ id: 999, normalized_role: "sales manager" }] };
+            return { rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] };
           }
           if (params && params[1] === "Priya Desk") {
-            return { rows: [{ id: 42, normalized_role: "receptionist" }] };
+            return { rows: [{ id: 42, normalized_role: "receptionist", is_active: true }] };
           }
-          return { rows: [{ id: 999, normalized_role: "sales manager" }] };
+          return { rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] };
         }),
       };
       return fn(client);
@@ -314,28 +328,28 @@ describe("P1-6 POST /api/walkin_enquiries — receptionist self-assignment enfor
         query: vi.fn(async (sql: string, params: any[]) => {
           if (sql && sql.includes("INSERT INTO walkin_enquiries")) {
             (globalThis as any).__lastInsertParams = params;
-            return { rows: [{ id: 999, normalized_role: "sales manager" }] };
+            return { rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] };
           }
           const name = params?.[1];
           if (name === "Priya Desk") {
-            return { rows: [{ id: 42, normalized_role: "receptionist" }] };
+            return { rows: [{ id: 42, normalized_role: "receptionist", is_active: true }] };
           }
           if (name === "Sunita Front") {
-            return { rows: [{ id: 800, normalized_role: "receptionist" }] };
+            return { rows: [{ id: 800, normalized_role: "receptionist", is_active: true }] };
           }
           if (name === "Site Head A") {
-            return { rows: [{ id: 801, normalized_role: "site head" }] };
+            return { rows: [{ id: 801, normalized_role: "site head", is_active: true }] };
           }
           if (name === "Admin Boss") {
-            return { rows: [{ id: 802, normalized_role: "admin" }] };
+            return { rows: [{ id: 802, normalized_role: "admin", is_active: true }] };
           }
           if (name === "Super Boss") {
-            return { rows: [{ id: 803, normalized_role: "super admin" }] };
+            return { rows: [{ id: 803, normalized_role: "super admin", is_active: true }] };
           }
           if (name === "Sourcing Mgr A") {
-            return { rows: [{ id: 804, normalized_role: "sourcing manager" }] };
+            return { rows: [{ id: 804, normalized_role: "sourcing manager", is_active: true }] };
           }
-          return { rows: [{ id: 999, normalized_role: "sales manager" }] };
+          return { rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] };
         }),
       };
       return fn(client);

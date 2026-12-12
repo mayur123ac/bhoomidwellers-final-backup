@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import {
   FaUser, FaCoins,
   FaDesktop, FaWhatsapp,
   FaChartBar, FaComments,
+  FaBolt, FaPhone, FaComment, FaEnvelope, FaFolder, FaRobot,
 } from "react-icons/fa";
 import dynamic from "next/dynamic";
 import LeadDetailsHeader from "./LeadDetailsHeader";
@@ -13,6 +14,9 @@ import LeadPersonalInfo from "./LeadPersonalInfo";
 import LeadDealStagePanel from "./LeadDealStagePanel";
 import LeadFollowUpPanel from "./LeadFollowUpPanel";
 import LeadCpFeedbackPanel from "./LeadCpFeedbackPanel";
+import LeadInteractionTimeline from "@/components/interactions/LeadInteractionTimeline";
+import SiteVisitInsightsForm from "@/components/siteVisitInsights/SiteVisitInsightsForm";
+import FollowUpSiteVisitReports from "@/components/siteVisitInsights/FollowUpSiteVisitReports";
 import { useCpFeedbackUnread, canUseCpFeedbackClient } from "@/components/cpFeedback/useCpFeedback";
 import type { LeadPermissions, LeadUser, LeadDetailsTheme } from "./types";
 
@@ -20,6 +24,9 @@ const LoanDealView = dynamic(() => import("@/components/LoanDealView"), { ssr: f
 const LoanDealForm = dynamic(() => import("@/components/LoanDealForm"), { ssr: false });
 const CallingButtons = dynamic(() => import("@/components/CallingButtons"), { ssr: false });
 const BolnaCallWidget = dynamic(() => import("@/components/BolnaCallWidget"), { ssr: false });
+const ManualCallBubble = dynamic(() => import("@/components/ManualCallBubble"), { ssr: false });
+const EmailTabContent = dynamic(() => import("@/components/leads/EmailTabContent"), { ssr: false });
+const AiAgentTabContent = dynamic(() => import("@/components/leads/AiAgentTabContent"), { ssr: false });
 
 // ---------------------------------------------------------------------------
 // Props
@@ -64,13 +71,10 @@ export interface LeadDetailsPanelProps extends LeadDetailsTheme {
   onReopen: () => void;
   onDeleteLead?: () => void;
 
-  // Sales form
+  // Site Visit & Customer Insights (formerly the Sales Form). The form loads and
+  // saves its own reports; the panel only toggles it. (Prop names are unchanged.)
   showSalesForm: boolean;
   setShowSalesForm: (v: boolean) => void;
-  salesForm: any;
-  setSalesForm: (v: any) => void;
-  onSubmitSalesForm: (e: React.FormEvent<HTMLFormElement>) => void;
-  inputRef?: React.RefObject<HTMLInputElement | null>;
 
   // Loan form
   showLoanForm: boolean;
@@ -95,92 +99,65 @@ export interface LeadDetailsPanelProps extends LeadDetailsTheme {
 
   formatDate: (d: string) => string;
 }
-function BudgetField({
-  value,
-  onChange,
-  className,
-  isDark,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  className: string;
-  isDark: boolean;
-}) {
-  // Parse existing range value: "40 LAKH - 1 CRORE" or legacy "40LAC"
-  const parseExisting = (raw: string) => {
-    const s = String(raw || "");
-    if (s.includes(" - ")) {
-      const [l, r] = s.split(" - ").map(p => p.trim());
-      const pMin = l.match(/^(\d+)\s*(LAKH|LAC|CRORE|CR)/i);
-      const pMax = r.match(/^(\d+)\s*(LAKH|LAC|CRORE|CR)/i);
-      return {
-        minD: pMin?.[1] || "", minU: /cr/i.test(pMin?.[2] || "") ? "CR" as const : "LAC" as const,
-        maxD: pMax?.[1] || "", maxU: /cr/i.test(pMax?.[2] || "") ? "CR" as const : "LAC" as const,
-      };
-    }
-    const d = (s.match(/^\d+/)?.[0] ?? "").slice(0, 3);
-    const u = /cr/i.test(s) ? "CR" as const : "LAC" as const;
-    return { minD: d, minU: u, maxD: "", maxU: u };
-  };
-
-  const init = parseExisting(value);
-  const [minDigits, setMinDigits] = useState(init.minD);
-  const [minUnit, setMinUnit] = useState(init.minU);
-  const [maxDigits, setMaxDigits] = useState(init.maxD);
-  const [maxUnit, setMaxUnit] = useState(init.maxU);
-
-  const compose = (mnD: string, mnU: string, mxD: string, mxU: string) => {
-    const uLabel = (u: string) => u === "CR" ? "CRORE" : "LAKH";
-    const minStr = mnD ? `${mnD} ${uLabel(mnU)}` : "";
-    const maxStr = mxD ? `${mxD} ${uLabel(mxU)}` : "";
-    if (minStr && maxStr && minStr !== maxStr) return `${minStr} - ${maxStr}`;
-    return minStr || maxStr || "";
-  };
-
-  const labelCls = `block text-[9px] font-bold mb-0.5 ${isDark ? "text-[#d946a8]/70" : "text-[#9E217B]/70"}`;
-  const selectCls = `absolute right-1 top-1/2 -translate-y-1/2 h-[calc(100%-6px)] rounded-md px-2 text-[10px] font-bold outline-none cursor-pointer border-l ${isDark
-    ? "bg-transparent text-[#d946a8] border-white/10"
-    : "bg-transparent text-[#9E217B] border-gray-200"
-    }`;
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div>
-        <span className={labelCls}>Min Budget *</span>
-        <div className="relative">
-          <input required type="text" inputMode="numeric" maxLength={3}
-            value={minDigits}
-            onChange={(e) => { const d = e.target.value.replace(/\D/g, "").slice(0, 3); setMinDigits(d); onChange(compose(d, minUnit, maxDigits, maxUnit)); }}
-            placeholder="00" className={`${className} pr-20`}
-          />
-          <select value={minUnit} aria-label="Min budget unit"
-            onChange={(e) => { const u = e.target.value as "LAC" | "CR"; setMinUnit(u); onChange(compose(minDigits, u, maxDigits, maxUnit)); }}
-            className={selectCls}>
-            <option value="LAC">Lakh</option><option value="CR">Crore</option>
-          </select>
-        </div>
-      </div>
-      <div>
-        <span className={labelCls}>Max Budget</span>
-        <div className="relative">
-          <input type="text" inputMode="numeric" maxLength={3}
-            value={maxDigits}
-            onChange={(e) => { const d = e.target.value.replace(/\D/g, "").slice(0, 3); setMaxDigits(d); onChange(compose(minDigits, minUnit, d, maxUnit)); }}
-            placeholder="00" className={`${className} pr-20`}
-          />
-          <select value={maxUnit} aria-label="Max budget unit"
-            onChange={(e) => { const u = e.target.value as "LAC" | "CR"; setMaxUnit(u); onChange(compose(minDigits, minUnit, maxDigits, u)); }}
-            className={selectCls}>
-            <option value="LAC">Lakh</option><option value="CR">Crore</option>
-          </select>
-        </div>
-      </div>
-    </div>
-  );
-}
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Calls tab: renders call-type follow-ups using the existing ManualCallBubble
+// ---------------------------------------------------------------------------
+
+function CallsContent({ followUps, isDark, theme, onRefetch, formatDate }: {
+  followUps: any[]; isDark: boolean; theme: any; onRefetch: () => void; formatDate: (d: string) => string;
+}) {
+  const calls = (followUps ?? []).filter((f: any) => f.followUpType === "call");
+  if (!calls.length) {
+    return (
+      <div className="flex flex-col items-center justify-center py-6 gap-1.5">
+        <FaPhone className={`text-xl ${isDark ? "text-gray-600" : "text-gray-300"}`} />
+        <p className={`text-xs ${isDark ? "text-gray-500" : "text-gray-400"}`}>No calls logged yet</p>
+        <p className={`text-[10px] ${isDark ? "text-gray-600" : "text-gray-300"}`}>Use Manual Call or Browser Call to initiate</p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {calls.map((call: any, i: number) => (
+        <div key={call._id || i} className={`rounded-xl p-3 border ${isDark ? "bg-white/[0.03] border-white/10" : "bg-gray-50 border-gray-100"}`}>
+          <div className="flex items-center justify-between mb-1.5 gap-2">
+            <span className={`text-[11px] font-semibold ${isDark ? "text-gray-300" : "text-gray-700"}`}>
+              {call.salesManagerName || "Staff"}
+            </span>
+            <span className={`text-[10px] flex-shrink-0 ${isDark ? "text-gray-500" : "text-gray-400"}`}>
+              {formatDate(call.createdAt)}
+            </span>
+          </div>
+          <ManualCallBubble
+            message={call.message}
+            createdAt={call.createdAt}
+            textClass={theme.textMuted ?? ""}
+            onRecordingDeleted={onRefetch}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Activity tabs (below Deal Stage panel)
+// ---------------------------------------------------------------------------
+
+const ACTIVITY_TABS = [
+  { id: "updates", label: "Updates", icon: FaBolt, badge: 0, color: "text-amber-500" },
+  { id: "calls", label: "Calls", icon: FaPhone, badge: 0, color: "text-gray-500" },
+  { id: "sms", label: "SMS", icon: FaComment, badge: 0, color: "text-green-500" },
+  { id: "email", label: "Email", icon: FaEnvelope, badge: 0, color: "text-blue-500" },
+  { id: "files", label: "Files", icon: FaFolder, badge: 0, color: "text-orange-400" },
+  { id: "whatsapp", label: "WhatsApp", icon: FaWhatsapp, badge: 0, color: "text-green-500" },
+  { id: "aiagent", label: "AI Agent", icon: FaRobot, badge: 0, color: "text-purple-500" },
+] as const;
+type ActivityTab = typeof ACTIVITY_TABS[number]["id"];
 
 export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
   const {
@@ -194,7 +171,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
     onOpenBookingView, onOpenBookingForm,
     onOpenLostModal, onOpenReminderModal, onOpenWhatsApp,
     onRestore, onReopen, onDeleteLead,
-    showSalesForm, setShowSalesForm, salesForm, setSalesForm, onSubmitSalesForm, inputRef,
+    showSalesForm, setShowSalesForm,
     showLoanForm, setShowLoanForm,
     showBolnaCall, showCallingButtons, showExtendedFields,
     isReturningLead, showPrevLead, onTogglePrevLead, isLoadingRevisit, revisitHistory,
@@ -202,8 +179,9 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
     formatDate,
   } = props;
 
-  const [detailTab, setDetailTab] = useState<"personal" | "loan">("personal");
+  const [detailTab, setDetailTab] = useState<"personal" | "loan" | "smfeedback">("personal");
   const [rightPanel, setRightPanel] = useState<"dealstage" | "followups" | "smchat">("dealstage");
+  const [activityTab, setActivityTab] = useState<ActivityTab>("updates");
   // CP Feedback: only roles in the feature see the button (the API enforces it too).
   const canUseCpFeedback = canUseCpFeedbackClient(currentUser?.role) && lead?.source === "Channel Partner";
   const cpFeedbackUnread = useCpFeedbackUnread(canUseCpFeedback);
@@ -219,8 +197,28 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
     setDealStageData({ tracked: data.tracked, currentOrdinal: data.currentOrdinal });
   }, []);
 
-  const formInput = `w-full text-xs rounded-lg px-3 py-2 ${theme.inputBg} ${theme.inputFocus} ${theme.text} outline-none`;
-  const formSelect = `w-full text-xs rounded-lg px-3 py-2 ${theme.inputBg} ${theme.inputFocus} ${theme.text} outline-none`;
+  // Refs for auto-scroll when switching to follow-ups / SM chat
+  const rightColScrollRef = useRef<HTMLDivElement>(null); // the overflow-y-auto content div
+  const rightColWrapRef = useRef<HTMLDivElement>(null);   // the full right column wrapper
+
+  // When switching away from deal-stage: scroll to bottom on desktop (shows latest
+  // messages + composer), or bring the right column into view on mobile.
+  useEffect(() => {
+    if (rightPanel === "dealstage") return;
+    const t = setTimeout(() => {
+      const isDesktop = typeof window !== "undefined" && window.innerWidth >= 1024;
+      if (isDesktop) {
+        if (rightColScrollRef.current) {
+          rightColScrollRef.current.scrollTop = rightColScrollRef.current.scrollHeight;
+        }
+      } else {
+        if (rightColWrapRef.current) {
+          rightColWrapRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+    }, 200);
+    return () => clearTimeout(t);
+  }, [rightPanel]);
 
   return (
     <div className="flex flex-col gap-2 animate-fadeIn">
@@ -303,70 +301,16 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
         <div className="lp-left w-full lg:w-[44%] xl:w-[42%] flex flex-col gap-2 lg:h-full lg:min-h-0">
 
           {showSalesForm ? (
-            /* Sales Form */
-            <div className={`lp-fade flex-1 lg:min-h-0 overflow-y-auto custom-scrollbar rounded-xl p-3 border ${theme.chatPanel}`} style={theme.chatPanelGl}>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className={`text-xs font-bold ${theme.text}`}>Fill Sales Data</h3>
-                <button onClick={() => setShowSalesForm(false)} className={`text-[10px] cursor-pointer ${theme.textMuted}`}>Cancel</button>
-              </div>
-              <form onSubmit={onSubmitSalesForm} className="flex flex-col gap-2.5">
-                <div>
-                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Property Type *</label>
-                  <select required value={salesForm.propertyType} onChange={(e) => setSalesForm({ ...salesForm, propertyType: e.target.value })} className={formSelect}>
-                    <option value="" disabled>Select Type</option>
-                    <option>1 BHK</option><option>2 BHK</option><option>3 BHK</option><option>4 BHK</option><option>5 BHK</option>
-                    <option>Row House</option><option>Penthouse</option><option>Duplex</option><option>Villa</option><option>Plot</option>
-                    <option>Commercial</option><option>Shop</option><option>Office</option><option>Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Location *</label>
-                  <input required value={salesForm.location} onChange={(e) => setSalesForm({ ...salesForm, location: e.target.value })} className={formInput} placeholder="Location" />
-                </div>
-                <div>
-                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Budget *</label>
-                  <BudgetField
-                    value={salesForm.budget}
-                    onChange={(v) => setSalesForm({ ...salesForm, budget: v })}
-                    className={formInput}
-                    isDark={isDark}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Type of Use *</label>
-                  <select required value={salesForm.useType} onChange={(e) => setSalesForm({ ...salesForm, useType: e.target.value })} className={formSelect}>
-                    <option value="" disabled>Select Type</option><option>Self-use</option><option>Investment</option>
-                  </select>
-                </div>
-                <div>
-                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Planning to Buy *</label>
-                  <select required value={salesForm.purchaseDate} onChange={(e) => setSalesForm({ ...salesForm, purchaseDate: e.target.value })} className={formSelect}>
-                    <option value="" disabled>Select Option</option><option>Immediately</option><option>Within 3 months</option><option>3-6 months</option><option>After 6 months</option><option>Just looking</option>
-                  </select>
-                </div>
-                <div>
-                  <label className={`block text-[10px] font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Loan Required? *</label>
-                  <select required value={salesForm.loanPlanned} onChange={(e) => setSalesForm({ ...salesForm, loanPlanned: e.target.value })} className={formSelect}>
-                    <option value="" disabled>Select Option</option><option>Yes</option><option>No</option><option>Not Sure</option>
-                  </select>
-                </div>
-                <div className={`border-t pt-2 ${theme.tableBorder}`}>
-                  <label className={`block text-xs font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Lead Interest Status *</label>
-                  <select required value={salesForm.leadStatus} onChange={(e) => setSalesForm({ ...salesForm, leadStatus: e.target.value })} className={formSelect}>
-                    <option value="" disabled>Select Status</option><option>Interested</option><option>Not Interested</option><option>NON GENUINE DEMAND (NGD)</option>
-                  </select>
-                </div>
-                <div className={`border-t pt-2 ${theme.tableBorder}`}>
-                  <label className={`block text-xs font-bold mb-1 ${isDark ? "text-[#d946a8]" : "text-[#9E217B]"}`}>Remark</label>
-                  <textarea value={salesForm.remark ?? ""} onChange={(e) => setSalesForm({ ...salesForm, remark: e.target.value })} placeholder="Any additional notes..." className={`${formInput} focus:border-orange-500`} />
-                </div>
-                <div className={`border-t pt-2 ${theme.tableBorder}`}>
-                  <label className="text-xs text-orange-400 font-bold mb-1 block">Schedule a Site Visit?</label>
-                  <input ref={inputRef} type="datetime-local" value={salesForm.siteVisit} onChange={(e) => setSalesForm({ ...salesForm, siteVisit: e.target.value })} onClick={() => inputRef?.current?.showPicker()} className={`${formInput} focus:border-orange-500`} />
-                </div>
-                <button type="submit" className={`mt-auto w-full font-bold py-2.5 rounded-xl transition-colors text-xs ${theme.btnPrimary}`}>Submit Salesform</button>
-              </form>
-            </div>
+            /* Site Visit & Customer Insights (replaces the Sales Form) */
+            <SiteVisitInsightsForm
+              key={lead.id}
+              leadId={Number(lead.id)}
+              currentUserId={currentUser?.id ?? null}
+              isDark={isDark}
+              theme={theme}
+              onClose={() => setShowSalesForm(false)}
+              onSubmitted={(msg) => { onShowToast(msg); onRefetch(); }}
+            />
           ) : showLoanForm ? (
             /* Loan Form */
             <LoanDealForm
@@ -397,12 +341,21 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
                   <FaUser className="text-[9px]" /> Personal Info
                 </button>
                 <button
+                  onClick={() => setDetailTab("smfeedback")}
+                  className={`flex-1 py-1.5 text-[11px] sm:text-xs font-bold rounded-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${detailTab === "smfeedback" ? theme.btnWarning : `${theme.textMuted} hover:opacity-80`
+                    }`}
+                >
+                  <FaChartBar className="text-[9px]" /> SM Feedback
+                </button>
+                <button
                   onClick={() => setDetailTab("loan")}
                   className={`flex-1 py-1.5 text-[11px] sm:text-xs font-bold rounded-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${detailTab === "loan" ? theme.btnSecondary : `${theme.textMuted} hover:opacity-80`
                     }`}
                 >
                   <FaCoins className="text-[9px]" /> Loan Tracking
                 </button>
+
+
               </div>
 
               {/* Tab content */}
@@ -421,6 +374,14 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
                     showExtendedFields={showExtendedFields}
                     renderAfterPersonalInfo={renderAfterPersonalInfo}
                   />
+                ) : detailTab === "smfeedback" ? (
+                  <FollowUpSiteVisitReports
+                    leadId={Number(lead.id)}
+                    refreshKey={dealStageRefreshKey}
+                    theme={theme}
+                    formatDate={formatDate}
+                    noBubble
+                  />
                 ) : (
                   <LoanDealView lead={lead} booking={loanDealBooking} loanUpdate={loanDealLatest} isDark={isDark} t={theme} />
                 )}
@@ -430,7 +391,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
               <div className="lp-actions grid grid-cols-4 gap-1.5 flex-shrink-0">
                 <button
                   type="button"
-                  onClick={() => { if (lead.phone) window.open(`tel:${lead.phone}`); }}
+                  onClick={() => { if (lead.phone) window.open(`tel:${lead.phone}`); setRightPanel("dealstage"); setActivityTab("calls"); }}
                   title="Browser Call"
                   aria-label="Browser Call"
                   className={`flex flex-col items-center justify-center rounded-lg border py-2 gap-0.5 transition-colors cursor-pointer text-[10px] ${isDark
@@ -457,7 +418,8 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
                   </button>
                 )}
                 {showCallingButtons && (
-                  <CallingButtons leadId={lead.id} phone={lead.phone} leadName={lead.name} isDark={isDark} />
+                  <CallingButtons leadId={lead.id} phone={lead.phone} leadName={lead.name} isDark={isDark}
+                    onCallInitiated={() => { setRightPanel("dealstage"); setActivityTab("calls"); }} />
                 )}
               </div>
             </div>
@@ -465,7 +427,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
         </div>
 
         {/* ── RIGHT COLUMN ─────────────────────────────────────── */}
-        <div className="lp-right w-full lg:w-[56%] xl:w-[58%] flex flex-col gap-2 lg:h-full lg:min-h-0">
+        <div ref={rightColWrapRef} className="lp-right w-full lg:w-[56%] xl:w-[58%] flex flex-col gap-2 lg:h-full lg:min-h-0">
           {/* Right column tabs */}
           {/* <div className={`flex items-center gap-1 border p-0.5 rounded-lg flex-shrink-0 ${theme.tableWrap}`}>
             <button
@@ -491,43 +453,171 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
           </div> */}
 
           {/* Right column content */}
-          <div key={rightPanel} className="lp-fade flex-1 min-h-[500px] lg:min-h-full overflow-y-auto custom-scrollbar">
-            {rightPanel === "smchat" ? (
-              <LeadCpFeedbackPanel
-                lead={lead}
+          <div ref={rightColScrollRef} key={rightPanel} className="lp-fade flex-1 min-h-[500px] lg:min-h-full overflow-y-auto custom-scrollbar">
+            {rightPanel === "smchat" || rightPanel === "followups" ? (
+              // One lead-scoped timeline for follow-ups, CP Feedback, reports and reminders.
+              // Whether it is on is decided by the server (INTERACTIONS_API_ENABLED): while it is
+              // off, `legacy` below renders exactly as before, and the two never show together.
+              <LeadInteractionTimeline
+                leadId={Number(lead.id) || null}
                 currentUser={currentUser}
                 isDark={isDark}
-                theme={theme}
-                onBack={() => setRightPanel("dealstage")}
-              />
-            ) : rightPanel === "followups" ? (
-              <LeadFollowUpPanel
-                lead={lead}
-                followUps={followUps}
-                customNote={customNote}
-                setCustomNote={setCustomNote}
-                onSendNote={onSendFollowUp}
-                onDeleteFollowUp={onDeleteFollowUp}
-                onRetryFollowUp={onRetryFollowUp}
-                canDeleteFollowUps={canDeleteFollowUps}
-                deletingFollowUpId={deletingFollowUpId}
-                attView={attView}
-                onRefetch={onRefetch}
-                onReminderClick={onOpenReminderModal}
-                isDark={isDark}
-                theme={theme}
-                formatDate={formatDate}
-                onClose={() => setRightPanel("dealstage")}
+                composer="staff"
+                // Below the lg breakpoint the right column stacks under the details and has no fixed
+                // height, so the timeline needs its own: it then scrolls inside itself and keeps the
+                // composer on screen. From lg up the column is the full-height pane it always was.
+                heightClass="h-[75vh] lg:h-full"
+                refreshSignal={followUps.length}
+                frame={{
+                  title: "Activity",
+                  subtitle: `${lead?.name || "Lead"} #${lead?.sr_no || lead?.id}`,
+                  onBack: () => setRightPanel("dealstage"),
+                  backLabel: "Back to Deal Stage",
+                }}
+                legacy={rightPanel === "smchat" ? (
+                  <LeadCpFeedbackPanel
+                    lead={lead}
+                    currentUser={currentUser}
+                    isDark={isDark}
+                    theme={theme}
+                    onBack={() => setRightPanel("dealstage")}
+                  />
+                ) : (
+                  <LeadFollowUpPanel
+                    lead={lead}
+                    followUps={followUps}
+                    customNote={customNote}
+                    setCustomNote={setCustomNote}
+                    onSendNote={onSendFollowUp}
+                    onDeleteFollowUp={onDeleteFollowUp}
+                    onRetryFollowUp={onRetryFollowUp}
+                    canDeleteFollowUps={canDeleteFollowUps}
+                    deletingFollowUpId={deletingFollowUpId}
+                    attView={attView}
+                    onRefetch={onRefetch}
+                    onReminderClick={onOpenReminderModal}
+                    isDark={isDark}
+                    theme={theme}
+                    formatDate={formatDate}
+                    onClose={() => setRightPanel("dealstage")}
+                  />
+                )}
               />
             ) : (
-              <LeadDealStagePanel
-                leadId={Number(lead.id)}
-                isDark={isDark}
-                theme={theme}
-                userRole={currentUser.role}
-                refreshKey={dealStageRefreshKey}
-                onDataLoaded={handleDealStageLoaded}
-              />
+              <div className="flex flex-col gap-2">
+                <LeadDealStagePanel
+                  leadId={Number(lead.id)}
+                  isDark={isDark}
+                  theme={theme}
+                  userRole={currentUser.role}
+                  refreshKey={dealStageRefreshKey}
+                  onDataLoaded={handleDealStageLoaded}
+                />
+
+                {/* ── Activity tabs ─────────────────────────────── */}
+                <div className={`rounded-xl border flex flex-col ${isDark ? "bg-[#141424] border-[#2a2a3a]" : "bg-white border-[#D1D5DB]"}`}>
+                  {/* Tab bar */}
+
+
+                  <div className="flex gap-0.5 overflow-x-auto px-2 pt-2 pb-1 custom-scrollbar flex-shrink-0">
+                    {ACTIVITY_TABS.map((tab) => {
+                      const Icon = tab.icon;
+                      const active = activityTab === tab.id;
+                      const disabled = ["sms", "files", "whatsapp"].includes(
+                        String(tab.id).toLowerCase()
+                      );
+
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            if (disabled) return;
+                            setActivityTab(tab.id);
+                          }}
+                          title={disabled ? `${tab.label} is currently unavailable` : tab.label}
+                          className={`relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors flex-shrink-0 ${disabled
+                            ? "opacity-40 grayscale cursor-not-allowed pointer-events-auto"
+                            : active
+                              ? isDark
+                                ? "bg-[#9E217B]/25 text-[#d946a8] cursor-pointer"
+                                : "bg-[#9E217B]/10 text-[#9E217B] cursor-pointer"
+                              : isDark
+                                ? "text-gray-400 hover:text-gray-200 hover:bg-white/5 cursor-pointer"
+                                : "text-gray-500 hover:text-gray-700 hover:bg-gray-100 cursor-pointer"
+                            }`}
+                        >
+                          <Icon
+                            className={`text-[11px] flex-shrink-0 ${disabled
+                              ? "text-gray-400"
+                              : active
+                                ? ""
+                                : tab.color
+                              }`}
+                          />
+
+                          <span>{tab.label}</span>
+
+                          {tab.badge > 0 && (
+                            <span
+                              className={`text-[9px] min-w-[14px] h-[14px] flex items-center justify-center rounded-full font-bold px-0.5 ${disabled
+                                ? "bg-gray-400/10 text-gray-400"
+                                : isDark
+                                  ? "bg-[#9E217B]/30 text-[#d946a8]"
+                                  : "bg-[#9E217B]/10 text-[#9E217B]"
+                                }`}
+                            >
+                              {tab.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Tab content */}
+                  <div className="p-3">
+                    {activityTab === "calls" ? (
+                      <CallsContent
+                        followUps={followUps}
+                        isDark={isDark}
+                        theme={theme}
+                        onRefetch={onRefetch}
+                        formatDate={formatDate}
+                      />
+                    ) : activityTab === "email" ? (
+                      <EmailTabContent
+                        leadId={Number(lead.id)}
+                        leadEmail={lead.email ?? null}
+                        leadName={lead.name ?? null}
+                        followUps={followUps}
+                        isDark={isDark}
+                        theme={theme}
+                        onRefetch={onRefetch}
+                      />
+                    ) : activityTab === "aiagent" ? (
+                      <AiAgentTabContent
+                        leadId={Number(lead.id)}
+                        leadName={lead.name ?? null}
+                        isDark={isDark}
+                        onLeadNavigate={(id) => {
+                          // Build the lead URL and open it; parent apps may handle this differently
+                          const url = new URL(window.location.href);
+                          url.searchParams.set("lead", String(id));
+                          window.location.href = url.toString();
+                        }}
+                      />
+                    ) : (
+                      <div className="flex items-center justify-center py-5 min-h-[80px]">
+                        <p className={`text-xs ${isDark ? "text-gray-500" : "text-gray-400"}`}>
+                          No {ACTIVITY_TABS.find((t) => t.id === activityTab)?.label.toLowerCase()} yet
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         </div>

@@ -89,11 +89,11 @@ async function recoverBatch(
         await client.query(
           `UPDATE deal_stage_outbox
               SET status = 'failed',
-                  attempts = $1,
+                  attempts = $1::int,
                   error_message = $2,
                   next_retry_at = CASE
                     WHEN $3::boolean THEN NULL
-                    ELSE NOW() + make_interval(secs => LEAST(pow(2, $1) * 30, 3600))
+                    ELSE NOW() + make_interval(secs => LEAST(pow(2, $1::int) * 30, 3600))
                   END
             WHERE id = $4`,
           [newAttempts, errorMsg, isDeadLetter, event.id],

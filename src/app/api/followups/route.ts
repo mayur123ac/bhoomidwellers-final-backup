@@ -4,10 +4,14 @@ import { query, transaction } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { jsonCompressed } from "@/lib/apiResponse";
 import { requireSession, requireRoles } from "@/lib/serverAuth";
-import { broadcastFollowUp, type FollowUpPayload } from "@/lib/followUpEvents";
+import { requireCrmSession } from "@/lib/crmRoles";
+import { LEAD_WRITE_ROLES, authorizeLeadForSession, parseId } from "@/lib/leadWriteAccess";
+import { ownedLeadSql } from "@/lib/leadAuth";
+import { broadcastFollowUp, toFollowUpSignal, type FollowUpPayload } from "@/lib/followUpEvents";
 import { broadcastToOrg } from "@/lib/supabase/broadcast";
 import { pushFollowUp } from "@/lib/fcm/feedPushHandler";
 import { insertOutboxEvent, buildEventKey } from "@/lib/dealStageOutbox";
+import { looksLikeReservedSalesNote } from "@/lib/siteVisitInsights";
 
 /**
  * GET follow-ups.
@@ -187,7 +191,7 @@ async function handleInternalMessage(
         readAt: null,
     };
     broadcastFollowUp(imOrgId, { type: "followup:created", followUp: imFollowUp });
-    broadcastToOrg(imOrgId, "followup.created", { followUp: imFollowUp });
+    broadcastToOrg(imOrgId, "followup.created", { ...toFollowUpSignal({ _id: imFollowUp._id, leadId: imFollowUp.leadId }) });
 
     return NextResponse.json(
       {
@@ -278,7 +282,7 @@ async function handleInternalMessage(
       readAt: null,
   };
   broadcastFollowUp(smReplyOrgId, { type: "followup:created", followUp: smReplyFollowUp });
-  broadcastToOrg(smReplyOrgId, "followup.created", { followUp: smReplyFollowUp });
+  broadcastToOrg(smReplyOrgId, "followup.created", { ...toFollowUpSignal(smReplyFollowUp) });
 
   return NextResponse.json(
     {
@@ -293,10 +297,22 @@ async function handleInternalMessage(
   );
 }
 
+/**
+ * Who may read the general follow-up API (surface A, plan section 11.8).
+ *
+ *   admin, site head   the whole organization
+ *   receptionist       the whole organization, unchanged — decision D12 is still open,
+ *                      so today's read behaviour is preserved on purpose
+ *   sales manager      only leads canEditLead() allows (ownedLeadSql in SQL);
+ *                      another lead's ?lead_id is a 404, never an empty 200
+ *   everyone else      403. HR has no business here, and a Sourcing Manager reads a
+ *                      partner's history through the CP overview (surface B), never
+ *                      through this route. Values outside the six roles are refused
+ *                      by the central gate.
+ */
 export async function GET(req: Request) {
   try {
-    // Every follow-up note for every lead.
-    const gate = await requireSession();
+    const gate = await requireCrmSession(["admin", "site head", "receptionist", "sales manager"]);
     if (!gate.ok) return gate.response;
 
     const sp = new URL(req.url).searchParams;
@@ -312,6 +328,26 @@ export async function GET(req: Request) {
     // follow-up note for every lead" — unscoped it returns the entire table
     // across every organization, which is the single largest leak in this route.
     const orgId = await getOrganizationId();
+    const isSalesManager = gate.role === "sales manager";
+    const myName = String(gate.session.name ?? "").trim().toLowerCase();
+
+    // A Sales Manager asking for one lead must own it. Checked on the lead row
+    // itself (organization-scoped), so a foreign or non-existent id is
+    // indistinguishable: both are "Lead not found".
+    if (isSalesManager && leadId) {
+      const leadNum = Number(leadId);
+      const owned = Number.isInteger(leadNum) ? await query<any>(
+        `SELECT 1 FROM walkin_enquiries w
+          WHERE w.id = $1 AND w.organization_id = $2
+            AND ${ownedLeadSql("w", "$3", "$4")}
+          LIMIT 1`,
+        [leadNum, orgId, gate.userId, myName]
+      ) : [];
+      if (owned.length === 0) {
+        return NextResponse.json({ success: false, message: "Lead not found" }, { status: 404 });
+      }
+    }
+
     const data = leadId
       ? await query(
           `${SELECT_COLUMNS} WHERE lead_id = $1 AND organization_id = $2 ORDER BY created_at ASC`,
@@ -334,7 +370,22 @@ export async function GET(req: Request) {
              ORDER BY created_at ASC`,
             [orgId, gate.userId]
           )
-        : await query(`${SELECT_COLUMNS} WHERE organization_id = $1 ORDER BY created_at ASC`, [orgId]);
+        : isSalesManager
+          ? await query(
+              // The whole-list form for a Sales Manager: only follow-ups on leads
+              // they may edit (id first, name only where the FK is still NULL).
+              `${SELECT_COLUMNS}
+               WHERE organization_id = $1
+                 AND EXISTS (
+                   SELECT 1 FROM walkin_enquiries w
+                    WHERE w.id = lead_id
+                      AND w.organization_id = $1
+                      AND ${ownedLeadSql("w", "$2", "$3")}
+                 )
+               ORDER BY created_at ASC`,
+              [orgId, gate.userId, myName]
+            )
+          : await query(`${SELECT_COLUMNS} WHERE organization_id = $1 ORDER BY created_at ASC`, [orgId]);
 
     // Compressed: this is the single largest response the app produces.
     return jsonCompressed(req, { success: true, data }, { status: 200 });
@@ -350,27 +401,69 @@ export async function GET(req: Request) {
 // POST: Save a new follow-up message
 export async function POST(req: Request) {
   try {
-    const gate = await requireSession();
+    // Stage 0a-2: only the four roles that work leads may write follow-ups.
+    // HR, Sourcing Manager and any role outside the six are refused (Sourcing
+    // Managers use the CP Feedback path, which has its own gate).
+    const gate = await requireCrmSession(LEAD_WRITE_ROLES);
     if (!gate.ok) return gate.response;
 
-    const body = await req.json();
-    const { leadId, salesManagerName, createdBy, message, siteVisitDate } = body;
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ success: false, message: "Invalid JSON body" }, { status: 400 });
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ success: false, message: "Invalid request body" }, { status: 400 });
+    }
+    // salesManagerName / createdBy / organization ids in the body are NOT trusted:
+    // the author comes from the session below.
+    const { leadId, message, siteVisitDate } = body;
 
     // ── Internal messaging branch ────────────────────────────────────────────
     // Two new follow-up kinds share this route because they ARE follow-ups: the
     // whole point is one permanent record per lead, not a second message store.
     // Anything without follow_up_type falls through to the original behaviour
     // untouched, so every existing caller is unaffected.
+    // Report notes ("📝 Detailed Salesform Submitted:", "🏢 Site Visit &
+    // Customer Insights …") are parsed by the lead tables for Property Type,
+    // Budget and Lead Status. Only the report routes may write them; a typed
+    // note with the same heading would silently overwrite what every dashboard
+    // shows for the lead.
+    if (looksLikeReservedSalesNote(message)) {
+      return NextResponse.json(
+        { success: false, message: "This note heading is reserved for site visit reports. Please use the Site Visit Report form." },
+        { status: 400 }
+      );
+    }
+
     const requestedType = String(body.follow_up_type || "").trim();
     if (requestedType === "internal_message" || requestedType === "sm_reply") {
       return await handleInternalMessage(requestedType, body, gate);
     }
 
-    if (!leadId || (message == null)) {
+    if (leadId == null || leadId === "" || message == null) {
       return NextResponse.json(
         { success: false, message: "Missing fields: leadId and message are required" },
         { status: 400 }
       );
+    }
+    if (typeof message !== "string") {
+      return NextResponse.json({ success: false, message: "message must be a string" }, { status: 400 });
+    }
+    // An empty message is only legitimate for an attachment-only send; the
+    // composer sets hasAttachments for that case.
+    if (message.trim() === "" && body.hasAttachments !== true) {
+      return NextResponse.json({ success: false, message: "message must not be empty" }, { status: 400 });
+    }
+    if (siteVisitDate != null && typeof siteVisitDate !== "string") {
+      return NextResponse.json({ success: false, message: "siteVisitDate must be a string" }, { status: 400 });
+    }
+    if (body.clientMessageId != null && (typeof body.clientMessageId !== "string" || body.clientMessageId.length > 200)) {
+      return NextResponse.json({ success: false, message: "clientMessageId is invalid" }, { status: 400 });
+    }
+    if (parseId(leadId) === null) {
+      return NextResponse.json({ success: false, message: "A valid lead id is required." }, { status: 400 });
     }
 
     // The lead must exist — a follow-up against a missing id is orphaned data.
@@ -382,18 +475,14 @@ export async function POST(req: Request) {
     // it changes the deal itself — /api/loan, /api/sales-form-submit and
     // /api/site-visits all still refuse, and the Salesform/Loan buttons stay
     // hidden behind isLeadLocked in the UI.
+    const access = await authorizeLeadForSession(gate, leadId);
+    if (!access.ok) return access.response;
+    const orgId = access.orgId;
     const leadRows = await query<{ id: number; name: string; assigned_to: string | null }>(
       `SELECT id, name, assigned_to FROM walkin_enquiries WHERE id = $1 AND organization_id = $2`,
-      [leadId, await getOrganizationId()]
+      [access.lead.id, orgId]
     );
-    if (leadRows.length === 0) {
-      return NextResponse.json(
-        { success: false, message: "Lead not found" },
-        { status: 404 }
-      );
-    }
-
-    const orgId = await getOrganizationId();
+    const authorName = gate.session.name || gate.session.email || "sales";
     const clientMsgId = body.clientMessageId ? String(body.clientMessageId) : null;
 
     // Wrap in a transaction so the follow-up INSERT and deal-stage outbox
@@ -408,11 +497,13 @@ export async function POST(req: Request) {
          VALUES ($1, $2, $3, $7, $4, $5, $6)
          ON CONFLICT (organization_id, client_message_id) WHERE client_message_id IS NOT NULL
          DO UPDATE SET lead_id = follow_ups.lead_id  -- no-op, returns the existing row
+         WHERE follow_ups.lead_id = EXCLUDED.lead_id
+           AND follow_ups.created_by_id IS NOT DISTINCT FROM EXCLUDED.created_by_id
          RETURNING *`,
         [
           String(leadId),
           message,
-          salesManagerName || createdBy || "sales",
+          authorName,
           siteVisitDate || null,
           orgId,
           clientMsgId,
@@ -421,6 +512,9 @@ export async function POST(req: Request) {
       );
 
       const row = res.rows[0];
+      // clientMessageId already used by a different lead or author: refuse
+      // rather than hand back someone else's row.
+      if (!row) return null;
 
       // Deal stage hook: a follow-up note constitutes evidence of contact.
       // Internal messages (receptionist ⇄ SM) are excluded — they are
@@ -439,6 +533,13 @@ export async function POST(req: Request) {
 
       return row;
     });
+
+    if (!m) {
+      return NextResponse.json(
+        { success: false, message: "clientMessageId already used" },
+        { status: 409 }
+      );
+    }
 
     const followUpData: FollowUpPayload = {
       _id: String(m.id),
@@ -460,7 +561,7 @@ export async function POST(req: Request) {
     // Broadcast to all connected clients in this organization.
     // Fire-and-forget — never delays the HTTP response.
     broadcastFollowUp(orgId, { type: "followup:created", followUp: followUpData });
-    broadcastToOrg(orgId, "followup.created", { followUp: followUpData });
+    broadcastToOrg(orgId, "followup.created", { ...toFollowUpSignal(followUpData) });
 
     // Push notification to the assigned user (skip if the creator IS the assigned user)
     const fuLead = leadRows[0];

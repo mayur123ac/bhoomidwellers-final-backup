@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   FaCircle, FaUsers, FaWalking, FaExclamationTriangle, FaTimes, FaChartLine,
   FaShieldAlt, FaBriefcase, FaChartPie, FaInfoCircle, FaHistory, FaClock,
-  FaCog, FaSave, FaCalendarAlt, FaSlidersH, FaGripVertical
+  FaCog, FaSave, FaCalendarAlt, FaSlidersH, FaGripVertical, FaUserSlash, FaUserCheck
 } from "react-icons/fa";
 import { MdChevronLeft, MdChevronRight } from "react-icons/md";
 import ColumnFilterDropdown, { useColumnFilters, FilterableColumnHeader, type FilterableColumn } from "@/components/ColumnFilterDropdown";
@@ -14,6 +14,7 @@ import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import AttendanceReportButton from "@/components/AttendanceReportButton";
 import { useShiftTiming } from "@/hooks/useShiftTiming";
 import { useRealtimeOrg } from "@/lib/supabase/useRealtimeOrg";
+import { useCrmIdentity } from "@/lib/useCrmIdentity";
 import { computeSessionSeconds, formatDurationHM, formatDurationHMS } from "@/lib/attendance/sessionDuration";
 const IST = "Asia/Kolkata";
 const fmtTimeSec = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: IST });
@@ -280,14 +281,7 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
   }, [selectedDate]);
 
   // Resolve org ID for Supabase Realtime
-  const orgId = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = localStorage.getItem("crmUser");
-      if (!raw) return null;
-      return JSON.parse(raw)?.org || null;
-    } catch { return null; }
-  }, []);
+  const { org: orgId } = useCrmIdentity();
 
   const selectedUserRef = useRef(selectedUser);
   selectedUserRef.current = selectedUser;
@@ -374,6 +368,8 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
 
   const activeCount = sessions.filter(s => s.status === 'ACTIVE').length;
   const idleCount = sessions.filter(s => s.status === 'IDLE').length;
+  const presentCount = sessions.filter(s => s.attendance_status === 'Present').length;
+  const absentCount = sessions.filter(s => s.attendance_status === 'Absent').length;
 
   // Keys that are non-filterable (rendered as plain <th> or special cells)
   const NON_FILTERABLE_KEYS = useMemo(() => new Set([SR_NO_KEY, "today_working_hours", "live_timer", "attendance_col"]), []);
@@ -567,7 +563,7 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
             <span className={`text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Real-time tracking of team attendance and engagement.</span>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mb-5">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4 mb-5">
             <div className={`p-4 rounded-[20px] flex items-center justify-between shadow-sm ${isDark ? "bg-[#1C1C1E] shadow-sm" : "bg-white shadow-[0_2px_12px_rgba(0,0,0,0.03)]"}`}>
               <div>
                 <p className={`text-[11px] uppercase font-bold tracking-wider mb-1 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Online</p>
@@ -588,6 +584,20 @@ export default function LiveActivityView({ theme, isDark }: { theme: any; isDark
                 <h3 className={`text-2xl font-bold tracking-tight ${isDark ? "text-white" : "text-black"}`}>{idleCount}</h3>
               </div>
               <FaWalking className={`w-5 h-5 ${isDark ? "text-[#FF9F0A]" : "text-[#FF9500]"}`} />
+            </div>
+            <div className={`p-4 rounded-[20px] flex items-center justify-between shadow-sm ${isDark ? "bg-[#1C1C1E] shadow-sm" : "bg-white shadow-[0_2px_12px_rgba(0,0,0,0.03)]"}`}>
+              <div>
+                <p className={`text-[11px] uppercase font-bold tracking-wider mb-1 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Present</p>
+                <h3 className={`text-2xl font-bold tracking-tight ${isDark ? "text-[#32D74B]" : "text-[#34C759]"}`}>{presentCount}</h3>
+              </div>
+              <FaUserCheck className={`w-5 h-5 ${isDark ? "text-[#32D74B]" : "text-[#34C759]"}`} />
+            </div>
+            <div className={`p-4 rounded-[20px] flex items-center justify-between shadow-sm ${isDark ? "bg-[#1C1C1E] shadow-sm" : "bg-white shadow-[0_2px_12px_rgba(0,0,0,0.03)]"}`}>
+              <div>
+                <p className={`text-[11px] uppercase font-bold tracking-wider mb-1 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Absentees</p>
+                <h3 className={`text-2xl font-bold tracking-tight ${isDark ? "text-[#FF453A]" : "text-[#FF3B30]"}`}>{absentCount}</h3>
+              </div>
+              <FaUserSlash className={`w-5 h-5 ${isDark ? "text-[#FF453A]" : "text-[#FF3B30]"}`} />
             </div>
             <div className={`p-4 rounded-[20px] flex items-center justify-between shadow-sm ${isDark ? "bg-[#1C1C1E] shadow-sm" : "bg-white shadow-[0_2px_12px_rgba(0,0,0,0.03)]"}`}>
               <div>

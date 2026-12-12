@@ -552,3 +552,14 @@ The migration also adds triggers that enforce:
   - Each poll runs two queries: the delta and the cursor/fingerprint.
   - The fingerprint query aggregates every thread on the CP that the viewer can read. That is cheap at today's volumes but grows with the number of threads per CP. If it becomes slow, replace it with a per-CP version counter.
   - Unread badges still use their own 30 s poll of `/api/cp-feedback/unread`.
+
+## Site Visit Report messages (2026-12-08)
+
+The first submit of a Site Visit Report on a lead with a Channel Partner posts one message in CP Feedback, in the same transaction as the report. Admin, Site Head, Sales Manager and Senior Sales Manager submissions post; receptionist submissions do not.
+
+- **Storage:** `cp_feedback.site_visit_report_id` (migration `2026-12-09_cp_feedback_site_visit_report.sql`), unique per report. No report content is copied.
+- **Card:** built at read time by `lib/cpFeedbackReport.ts` from an explicit column list. Visibility is the thread's own rule (`canReadThread`).
+- **Money:** budget, quoted prices, customer offers and special offers are included. Own contribution and the financial profile are never selected.
+- **Edits:** updating the report refreshes the card (`last_activity_at`) without a new message or push. The message text cannot be edited. Deleting it keeps its slot, so it is not re-posted.
+- **No backfill:** reports submitted before the migration get no message.
+- **Before the migration:** reports submit and CP Feedback works as before; nothing is posted.

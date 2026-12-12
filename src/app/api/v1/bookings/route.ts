@@ -36,8 +36,11 @@ export const GET = withApiKey("/api/v1/bookings", "bookings:read", async (ctx) =
   const project = ctx.searchParams.get("project");
   const since = ctx.searchParams.get("since");
 
-  const where: string[] = ["TRUE"];
-  const params: unknown[] = [];
+  // The API key is the tenant for v1 — there is no session here. Bound first so
+  // it can never be the optional predicate; a key with no organization matches
+  // nothing rather than everything.
+  const params: unknown[] = [ctx.key.organization_id];
+  const where: string[] = ["organization_id = $1"];
 
   if (status) {
     params.push(status);

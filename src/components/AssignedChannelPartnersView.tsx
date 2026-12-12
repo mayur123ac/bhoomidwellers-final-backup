@@ -31,6 +31,8 @@ import SharedColumnFilterDropdown, {
 } from "@/components/ColumnFilterDropdown";
 import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
 import { AdjustColumnsPopover, AdjustColumnsButton } from "@/components/AdjustColumnsPanel";
+import LeadInteractionTimeline from "@/components/interactions/LeadInteractionTimeline";
+import { useInteractionsEnabled } from "@/components/interactions/useLeadInteractions";
 
 interface Props {
   isDark: boolean;
@@ -123,6 +125,8 @@ function AssignedChannelPartnersView({
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<"profile" | "enquiries" | "visits" | "followups" | "bookings">("profile");
+  const timelineOn = useInteractionsEnabled(!!detailFor);
+  const [followUpLeadId, setFollowUpLeadId] = useState<number | null>(null);
 
   // Fetch the full history whenever a partner is opened. Kept keyed on the id so
   // reopening the same partner after an edit elsewhere re-reads rather than
@@ -726,9 +730,9 @@ function AssignedChannelPartnersView({
                                   </p>
                                   <p className={`text-[11px] ${t.textMuted}`}>
                                     <FaPhone className="inline text-[8px] mr-1" />
-                                    {e.client_phone
-                                      ? `${String(e.client_phone).slice(0, 1)}${"*".repeat(Math.max(0, String(e.client_phone).length - 6))}${String(e.client_phone).slice(-4)}`
-                                      : "No phone"}
+                                    {/* The overview already masks this for a Sourcing Manager (0a-1B); the
+                                        browser no longer masks it a second time. */}
+                                    {e.client_phone ? String(e.client_phone) : "No phone"}
                                     {real(e.email) ? ` · ${e.email}` : ""}
                                   </p>
                                 </div>
@@ -802,7 +806,34 @@ function AssignedChannelPartnersView({
                   )}
 
                   {detailTab === "followups" && (
-                    detail.followUps.length === 0
+                    // Unified, lead-scoped timeline while the server has it on; otherwise the
+                    // original flat list below, untouched.
+                    timelineOn === true && detail.enquiries.length === 0 ? (
+                      <p data-testid="followups-no-leads" className={`py-10 text-center text-xs ${t.textMuted}`}>
+                        No leads assigned to you under this partner.
+                      </p>
+                    ) : timelineOn === true ? (
+                      (() => {
+                        const selected = detail.enquiries.find((e: { id: number }) => e.id === followUpLeadId) ?? detail.enquiries[0];
+                        return (
+                          <div className="flex flex-col gap-3" data-testid="followups-timeline-tab">
+                            <div className="flex items-center gap-2">
+                              <label htmlFor="followup-lead-picker" className={`text-[11px] flex-shrink-0 ${t.textMuted}`}>Lead</label>
+                              <select id="followup-lead-picker" value={selected.id} onChange={(e) => setFollowUpLeadId(Number(e.target.value))}
+                                className={`min-w-0 flex-1 text-xs rounded-lg px-2 py-1.5 border ${t.modalBlock} ${t.text}`}>
+                                {detail.enquiries.map((e: { id: number; sr_no?: number | string | null; client_name?: string | null }) => (
+                                  <option key={e.id} value={e.id}>#{String(e.sr_no || e.id).padStart(3, "0")} · {e.client_name || "No client yet"}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="h-[460px]">
+                              <LeadInteractionTimeline key={String(selected.id)} leadId={Number(selected.id)}
+                                currentUser={{ name: null, role: "sourcing manager" }} isDark={isDark} composer="none" />
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : detail.followUps.length === 0
                       ? emptyActivity("No follow-ups or notes yet", "Notes recorded on this partner's client leads appear here.")
                       : (
                         <div className="space-y-3">

@@ -11,6 +11,7 @@
 
 import { useRef, useMemo } from "react";
 import { useRealtimeOrg } from "../supabase/useRealtimeOrg";
+import { useCrmIdentity } from "../useCrmIdentity";
 
 export type WhatsAppSyncEvent =
   | { type: "connected"; ts: number }
@@ -124,17 +125,7 @@ export function useWhatsAppSync(options: Options) {
 
   const enabled = options.enabled !== false;
 
-  const crmUser = useMemo(() => {
-    if (typeof window === "undefined") return { org: null, role: "", name: "", userId: null as number | null };
-    try {
-      const raw = localStorage.getItem("crmUser");
-      if (!raw) return { org: null, role: "", name: "", userId: null as number | null };
-      const u = JSON.parse(raw);
-      const rawId = u?._id ?? u?.id;
-      const userId: number | null = rawId != null && Number.isFinite(Number(rawId)) ? Number(rawId) : null;
-      return { org: u?.org || null, role: u?.role || "", name: u?.name || u?.email || "", userId };
-    } catch { return { org: null, role: "", name: "", userId: null as number | null }; }
-  }, []);
+  const crmUser = useCrmIdentity();
 
   const events = useMemo(() => ({
     "whatsapp.message_created": (payload: Record<string, unknown>) => {

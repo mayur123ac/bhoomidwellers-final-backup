@@ -1,0 +1,139 @@
+"use client";
+
+// Submitted Site Visit Reports inside Follow-ups: latest by default, earlier
+// ones selectable. Read-only. The API does the access control, including which
+// financial and internal fields this viewer receives; drafts are dropped here.
+
+import { useCallback, useEffect, useState } from "react";
+import ReportSections from "./ReportSections";
+import { buildReportSections, formatReportDate } from "@/lib/siteVisitReportView";
+import type { ReportDto } from "@/lib/siteVisitInsightsDb";
+
+interface Props {
+  leadId: number;
+  /** Changes when the timeline changes; submitting a report adds a timeline note. */
+  refreshKey: number;
+  theme: { text?: string; textMuted?: string; textFaint?: string; accentText?: string; fupSalesform?: string };
+  formatDate: (d: string) => string;
+  /** When true, renders without the chat-bubble wrapper (for use in panel tabs). */
+  noBubble?: boolean;
+}
+
+export default function FollowUpSiteVisitReports({ leadId, refreshKey, theme, formatDate, noBubble }: Props) {
+  const [data, setData] = useState<{ leadId: number; reports: ReportDto[] } | null>(null);
+  const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(true);
+
+  // Returns the display-ready project name for a report:
+  //   • Use the stored name if it is set and not the "Manual" placeholder
+  //   • Otherwise look up by projectId in the fetched org projects
+  //   • Fall back to the first org project if still unresolved
+  const resolveProjectName = useCallback((report: ReportDto["report"]): string => {
+    const stored = (report.projectName ?? "").trim();
+    if (stored && stored.toLowerCase() !== "manual") return stored;
+    const byId = report.projectId != null
+      ? projects.find((p) => p.id === report.projectId)?.name
+      : undefined;
+    return byId ?? projects[0]?.name ?? stored;
+  }, [projects]);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [res, optRes] = await Promise.all([
+        fetch(`/api/leads/${leadId}/site-visit-reports`, { cache: "no-store", signal }),
+        fetch(`/api/site-visit-reports/options`, { cache: "no-store", signal }),
+      ]);
+      // Roles without access to visit reports simply see nothing here.
+      if (res.status === 401 || res.status === 403 || res.status === 404) { setData(null); setFailed(false); return; }
+      const body = await res.json();
+      if (!res.ok || !body?.success) throw new Error("load failed");
+      const reports: ReportDto[] = (body.data?.reports ?? []).filter((r: ReportDto) => r.status === "submitted");
+      setData({ leadId, reports });
+      setFailed(false);
+      // Silently update projects list; ignore options failure (not critical)
+      if (optRes.ok) {
+        const optBody = await optRes.json().catch(() => null);
+        if (optBody?.success && Array.isArray(optBody.data?.projects)) {
+          setProjects(optBody.data.projects);
+        }
+      }
+    } catch {
+      if (!signal?.aborted) setFailed(true);
+    }
+  }, [leadId]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void load(ac.signal);
+    return () => ac.abort();
+  }, [load, refreshKey]);
+
+  if (failed) {
+    return (
+      <p role="alert" className={`text-[11px] ${theme.textFaint}`}>
+        Couldn&apos;t load site visit reports.{" "}
+        <button type="button" className="underline font-semibold" onClick={() => void load()}>Retry</button>
+      </p>
+    );
+  }
+  // Never show one lead's reports under another while the next lead loads.
+  if (!data || data.leadId !== leadId || data.reports.length === 0) return null;
+
+  const { reports } = data;
+  const current = reports.find((r) => r.id === selectedId) ?? reports[0];
+  // Normalise the project name before building sections: replace the "Manual"
+  // placeholder (stored before the form was locked to the org's inventory project)
+  // with the actual project name fetched from the options API.
+  const reportWithProject = { ...current.report, projectName: resolveProjectName(current.report) };
+  const sections = buildReportSections(reportWithProject, { audience: "staff", supervisorName: current.supervisorName });
+
+  const inner = (
+    <>
+      <div className="flex justify-between items-center mb-1 gap-3">
+        <p className={`text-[10px] ${theme.textFaint}`}>
+          Submitted by {current.createdBy.name}
+          {current.submittedAt ? ` · ${formatDate(String(current.submittedAt))}` : ""}
+        </p>
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className={`text-[10px] font-semibold cursor-pointer underline ${theme.textMuted}`}>
+          {expanded ? "Collapse" : "Expand"}
+        </button>
+      </div>
+      {reports.length > 1 && (
+        <label className={`flex items-center gap-2 mb-2 text-[11px] ${theme.textMuted}`}>
+          Report
+          <select
+            value={current.id}
+            onChange={(e) => { setSelectedId(Number(e.target.value)); setExpanded(true); }}
+            className={`flex-1 rounded-md border border-current/20 bg-transparent px-2 py-1 text-[11px] ${theme.text}`}
+          >
+            {reports.map((r, i) => {
+              const pName = resolveProjectName(r.report);
+              return (
+                <option key={r.id} value={r.id} className="text-black">
+                  {formatReportDate(r.report.visitDate)}{pName ? ` · ${pName}` : ""}
+                  {` · ${r.createdBy.name}`}{i === 0 ? " (latest)" : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      )}
+      {expanded && <ReportSections sections={sections} labelClass={theme.textFaint ?? ""} valueClass={theme.text ?? ""} />}
+    </>
+  );
+
+  if (noBubble) {
+    return <div data-testid="followup-site-visit-report">{inner}</div>;
+  }
+
+  return (
+    <div className="flex justify-start" data-testid="followup-site-visit-report">
+      <div className={`rounded-xl rounded-tl-none p-3 w-full max-w-[95%] shadow-md ${theme.fupSalesform}`}>
+        {inner}
+      </div>
+    </div>
+  );
+}

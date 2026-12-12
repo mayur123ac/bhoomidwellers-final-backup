@@ -28,6 +28,7 @@ import { getOrganizationId } from "@/lib/tenantContext";
 import { requireSession, getSessionUserId } from "@/lib/serverAuth";
 import { normalizeRole } from "@/lib/cpRbac";
 import { resolvePhone } from "@/lib/phoneAccess";
+import { isSalesFormNote } from "@/lib/siteVisitInsights";
 
 export const dynamic = "force-dynamic";
 
@@ -167,7 +168,7 @@ export async function GET(
 
     // Extract the historical Sales Form from follow-ups (the last one before cutoff).
     const salesFormFups = followUps.filter((f: any) =>
-      f.message?.includes("Detailed Salesform Submitted")
+      isSalesFormNote(f.message)
     );
     const historicalSalesForm = salesFormFups.length > 0
       ? salesFormFups[salesFormFups.length - 1].message

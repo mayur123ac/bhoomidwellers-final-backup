@@ -149,7 +149,8 @@ export default function ReminderDuePopup({ reminders, isDark, onMarkComplete, on
                 <div className="min-w-0">
                   <p className={`text-[10px] uppercase font-bold tracking-wider ${isDark ? "text-gray-500" : "text-gray-400"}`}>Phone</p>
                   <p className={`text-sm font-bold truncate ${isDark ? "text-white" : "text-[#1A1A1A]"}`}>
-                    {r.leadPhone || "N/A"}
+                    {/* Realtime events carry no phone (0a-1A); the number comes from the policy-masked list read, or from the lead. */}
+                    {r.leadPhone || "Open the lead"}
                   </p>
                 </div>
               </div>

@@ -9,7 +9,7 @@
 // Registered in vercel.json with schedule "* * * * *" (every minute).
 
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { getVerifyToken } from "@/config/whatsapp.config";
 import { safeEqual } from "@/lib/whatsapp-client";
@@ -31,10 +31,11 @@ async function authorize(req: NextRequest): Promise<{ ok: boolean; via?: string 
   const expected = getVerifyToken();
   if (header && expected && safeEqual(header, expected)) return { ok: true, via: "token" };
 
-  // 3. Admin session cookie
-  const session = await getServerSession();
-  const role = (session?.role ?? "").trim().toLowerCase().replace(/_/g, " ");
-  if (role === "admin" || role === "super admin") return { ok: true, via: "session" };
+  // 3. Admin session cookie: a live, non-revoked Admin of the organization.
+  //    `super admin` is a platform role with no organization and was removed here
+  //    in 0a-1A. The cron secret and the shared token above are unchanged.
+  const gate = await requireCrmSession(["admin"]);
+  if (gate.ok) return { ok: true, via: "session" };
 
   return { ok: false };
 }
@@ -62,7 +63,7 @@ async function handle(req: NextRequest) {
   } catch (err: any) {
     console.error("[GET /api/reminders/process]", err);
     return NextResponse.json(
-      { success: false, message: err.message },
+      { success: false, message: "Failed to process reminders." },
       { status: 500 },
     );
   }
@@ -85,7 +86,7 @@ async function handleGet(req: NextRequest) {
     return NextResponse.json({ success: true, ...report, via: auth.via }, { status: 200 });
   } catch (err: any) {
     console.error("[GET /api/reminders/process]", err);
-    return NextResponse.json({ success: false, message: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: "Failed to process reminders." }, { status: 500 });
   }
 }
 

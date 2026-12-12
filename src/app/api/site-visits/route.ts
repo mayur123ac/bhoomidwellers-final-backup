@@ -73,9 +73,11 @@ export async function POST(req: Request) {
 
     const result = await transaction(async (client) => {
       // Lead check — inside transaction so the row state is consistent with
-      // the INSERT below.
+      // the INSERT below. FOR UPDATE: the duplicate-visit check further down
+      // is only race-free if every writer of site_visits for this lead
+      // (this route and the Site Visit report submit) holds the lead row lock.
       const leadRows = await client.query<{ status: string; is_lost_lead: boolean; name: string; assigned_to: string | null }>(
-        `SELECT status, is_lost_lead, name, assigned_to FROM public.walkin_enquiries WHERE id = $1 AND organization_id = $2`,
+        `SELECT status, is_lost_lead, name, assigned_to FROM public.walkin_enquiries WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
         [lead_id, orgId]
       );
       const lead = leadRows.rows[0];
