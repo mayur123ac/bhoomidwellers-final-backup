@@ -38,6 +38,7 @@ import {
 import SharedColumnFilterDropdown, { useColumnFilters, type FilterableColumn } from "@/components/ColumnFilterDropdown";
 import NotificationsPanel from "@/components/NotificationsPanel";
 import { useCallerSync } from "@/lib/hooks/useCallerSync";
+import { isBusyTrackingBypassedForRole } from "@/lib/salesManagerAvailability";
 import CrmUpdatesNotification from "@/components/CrmUpdatesNotification";
 import { label } from "framer-motion/client";
 import HeaderClock from "@/components/HeaderClock";
@@ -1711,6 +1712,18 @@ export default function EmployeesPage() {
                                 const normalizedRole = emp.role?.toLowerCase().replace(/[\s_]+/g, " ") ?? "";
                                 const isSalesRole = normalizedRole.includes("sales manager") || normalizedRole.includes("senior sales manager") || normalizedRole.includes("site head");
                                 if (!isSalesRole) return <span className={`text-[11px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>—</span>;
+                                // SM/SSM: busy tracking is temporarily off, so the exception does nothing.
+                                // Marked N/A; the stored value is left untouched. Site Heads keep the toggle.
+                                if (isBusyTrackingBypassedForRole(normalizedRole)) {
+                                  return (
+                                    <span
+                                      className="text-[11px] font-medium text-[#8E8E93]"
+                                      title="Not applicable — Sales Manager availability tracking is paused; every active Sales Manager can already receive leads."
+                                    >
+                                      N/A
+                                    </span>
+                                  );
+                                }
                                 const isOn = emp.sales_form_exception ?? false;
                                 return (
                                   <button
@@ -1731,7 +1744,7 @@ export default function EmployeesPage() {
                                       ? "bg-[#34C759]"
                                       : isDark ? "bg-[#48484A]" : "bg-[#D1D1D6]"
                                       }`}
-                                    title={isOn ? "Exception enabled — can receive leads without submitting sales form" : "Exception disabled — must submit sales form before next lead"}
+                                    title={isOn ? "Exception enabled — can receive leads without submitting a site visit report" : "Exception disabled — must submit a site visit report before next lead"}
                                   >
                                     <span className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-sm transition-transform ${isOn ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
                                   </button>

@@ -26,6 +26,7 @@ import SharedColumnFilterDropdown, {
   type FilterableColumn,
 } from "@/components/ColumnFilterDropdown";
 import { FaFilter, FaSortAlphaDown, FaSortAlphaUp } from "react-icons/fa";
+import { isBusyTrackingBypassedForRole } from "@/lib/salesManagerAvailability";
 
 function formatWhen(value: string | null | undefined): string {
   if (!value) return "—";
@@ -353,17 +354,29 @@ function EmployeeModal({
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="crm-body font-medium" style={{ color: T.text }}>
-                Submit Sales Form Exception
+                Site Visit Report Exception
               </p>
               <p className="mt-0.5 crm-secondary" style={{ color: T.muted }}>
-                Allows this employee to receive another eligible lead without submitting the sales form for their current lead.
+                Allows this employee to receive another eligible lead without submitting a site visit report for their current lead.
               </p>
             </div>
-            <Toggle
-              checked={form.salesFormException}
-              onChange={(v) => setForm((f) => ({ ...f, salesFormException: v }))}
-              label="Sales form exception"
-            />
+            {isBusyTrackingBypassedForRole(form.role) ? (
+              // SM/SSM busy tracking is temporarily off, so the exception has no
+              // effect for them. The stored value is kept and re-sent unchanged.
+              <span
+                className="crm-secondary shrink-0 rounded-md px-2 py-1"
+                style={{ color: T.muted, border: `1px solid ${T.border}` }}
+                title="Sales Manager availability tracking is paused; every active Sales Manager can already receive leads."
+              >
+                Not applicable
+              </span>
+            ) : (
+              <Toggle
+                checked={form.salesFormException}
+                onChange={(v) => setForm((f) => ({ ...f, salesFormException: v }))}
+                label="Site visit report exception"
+              />
+            )}
           </div>
         </div>
       )}

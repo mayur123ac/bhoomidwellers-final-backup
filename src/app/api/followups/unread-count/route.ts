@@ -13,13 +13,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
-import { requireSession } from "@/lib/serverAuth";
+import { requireCrmSession } from "@/lib/crmRoles";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(_req: NextRequest) {
   try {
-    const gate = await requireSession();
+    // Part of the general follow-up API: HR, Sourcing Managers and values outside
+    // the six roles are refused (0a-1A).
+    const gate = await requireCrmSession(["admin", "site head", "receptionist", "sales manager"]);
     if (!gate.ok) return gate.response;
 
     if (!gate.userId) {
@@ -58,6 +60,6 @@ export async function GET(_req: NextRequest) {
     );
   } catch (err: any) {
     console.error("[GET /api/followups/unread-count]", err);
-    return NextResponse.json({ success: false, message: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: "Failed to load unread messages." }, { status: 500 });
   }
 }

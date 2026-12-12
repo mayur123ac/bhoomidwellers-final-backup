@@ -103,7 +103,7 @@ export async function GET(
         // If this hold came from a waitlist promotion, expire + promote next
         if (u.hold_reason && String(u.hold_reason).startsWith("Auto-promoted from waitlist")) {
           const tableCheck = await client.query(
-            `SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_unit_waitlist' LIMIT 1`,
+            `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'inventory_unit_waitlist' AND column_name = 'organization_id' AND udt_name = 'uuid' LIMIT 1`,
           );
           if (tableCheck.rows.length > 0) {
             await client.query(

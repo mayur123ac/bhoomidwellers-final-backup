@@ -15,6 +15,7 @@
 
 import type { PoolClient } from "pg";
 import { insertOutboxEvent, buildEventKey } from "@/lib/dealStageOutbox";
+import { isBusyTrackingBypassedForRole } from "@/lib/salesManagerAvailability";
 
 /**
  * Returns true when the SM has no outstanding unreworked receptionist lead,
@@ -46,6 +47,27 @@ export async function isManagerEligible(
     [smUserId, orgId]
   );
   return res.rows.length === 0;
+}
+
+/**
+ * Role-aware entry point used by the receptionist hand-over path.
+ *
+ * TEMPORARY: while Sales Manager busy tracking is disabled (see
+ * lib/salesManagerAvailability.ts), Sales Managers / Senior Sales Managers are
+ * always eligible — the outstanding-sales-form check is skipped and the lead is
+ * assigned immediately instead of queued. Every other role (Site Head) still
+ * goes through isManagerEligible unchanged.
+ *
+ * `normalizedRole` is the target user's role, lower-cased with '_' → ' '.
+ */
+export async function isAssigneeEligibleForHandover(
+  client: PoolClient,
+  userId: number,
+  orgId: string,
+  normalizedRole: string
+): Promise<boolean> {
+  if (isBusyTrackingBypassedForRole(normalizedRole)) return true;
+  return isManagerEligible(client, userId, orgId);
 }
 
 /**

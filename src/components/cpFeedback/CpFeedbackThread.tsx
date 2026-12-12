@@ -21,6 +21,7 @@ import {
   type FeedbackScope,
   type PendingSend,
 } from "./useCpFeedback";
+import ReportMessage from "./ReportMessage";
 
 const MAX_LEN = 2000;
 const SWIPE_TRIGGER_PX = 60;
@@ -326,6 +327,8 @@ function Thread({ scope, isDark, createLeadId = null, showCustomer = false, clas
           )}
           {e.deleted ? (
             <p className={`mt-1.5 text-[14px] italic ${textSecondary}`}>This feedback was deleted.</p>
+          ) : e.report ? (
+            <ReportMessage entry={e} isDark={isDark} />
           ) : (
             <p className={`mt-1.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words ${textPrimary}`}>{e.comment}</p>
           )}

@@ -187,7 +187,10 @@ const FEED_SQL = `
         FROM follow_ups f
        WHERE f.lead_id = w.id
          AND f.organization_id = w.organization_id
-         AND f.message LIKE '%Detailed Salesform Submitted%'
+         -- Prefix match, mirroring isSalesFormNote(): a free-text note that only
+         -- mentions the heading is not a report.
+         AND (f.message LIKE '📝 Detailed Salesform Submitted:%'
+              OR f.message LIKE '🏢 Site Visit & Customer Insights %')
        ORDER BY f.created_at DESC, f.id DESC
        LIMIT 1
     ) sf ON TRUE

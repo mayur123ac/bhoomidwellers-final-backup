@@ -15,11 +15,11 @@ export async function GET() {
     let enabled = false;
     if (orgId) {
       const rows = await query<any>(
-        `SELECT sm_bulk_upload_enabled FROM organization_settings WHERE organization_id = $1 LIMIT 1`,
+        `SELECT allow_sm_upload FROM organization_settings WHERE organization_id = $1 LIMIT 1`,
         [orgId]
       );
       if (rows.length > 0) {
-        enabled = Boolean(rows[0].sm_bulk_upload_enabled);
+        enabled = Boolean(rows[0].allow_sm_upload);
       }
     }
 
@@ -44,10 +44,10 @@ export async function POST(req: NextRequest) {
     const { enabled } = await req.json();
 
     await query(
-      `INSERT INTO organization_settings (organization_id, sm_bulk_upload_enabled)
+      `INSERT INTO organization_settings (organization_id, allow_sm_upload)
        VALUES ($1, $2)
        ON CONFLICT (organization_id)
-       DO UPDATE SET sm_bulk_upload_enabled = EXCLUDED.sm_bulk_upload_enabled`,
+       DO UPDATE SET allow_sm_upload = EXCLUDED.allow_sm_upload`,
       [orgId, Boolean(enabled)]
     );
 

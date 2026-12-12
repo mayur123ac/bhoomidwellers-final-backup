@@ -25,6 +25,7 @@ import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 import { normalizeRole } from "@/lib/cpRbac";
 import { useCpResource, invalidateCpCache } from "@/lib/hooks/useCpResource";
 import { CpTableSkeletonRows, CpHeaderSkeleton } from "./cp/CpSkeletons";
+import LeadInteractionTimeline from "./interactions/LeadInteractionTimeline";
 import { usePresenceRefresh } from "@/hooks/usePresenceRefresh";
 import ChannelPartnerFormModal, { ChannelPartner } from "./ChannelPartnerFormModal";
 
@@ -429,6 +430,10 @@ function ChannelPartnerEnquiriesTable({
   const [reassignTo, setReassignTo] = useState("");
   const [reassignBusy, setReassignBusy] = useState(false);
   const [reassignError, setReassignError] = useState<string | null>(null);
+  // "lead" = this enquiry only (walkin_enquiries.sourcing_manager_id);
+  // "cp"   = the linked Channel Partner (channel_partners.assigned_sourcing_manager_id),
+  //          which moves every lead of that partner that has no enquiry-level override.
+  const [reassignScope, setReassignScope] = useState<"lead" | "cp">("lead");
   const [notice, setNotice] = useState<string | null>(null);
 
   // ── Admin-only kebab actions (standalone "Active CP Info" only) ──
@@ -455,25 +460,6 @@ function ChannelPartnerEnquiriesTable({
   const { data: siteHeadList } = useCpResource<EnquiryRowData[]>(
     showActions ? "/api/users/site-head" : null,
     { initial: NO_ROWS }
-  );
-  const cpAssignOptions: SelectOption[] = useMemo(
-    () => [
-      ...salesMgrList.map((m: any) => ({
-        value: String(m.id),
-        label: m.name,
-        sublabel: `Sales Manager · ID ${m.id}${m.username ? ` · ${m.username}` : ""}`,
-        keywords: `sales manager ${m.username || ""} ${m.phone || ""} ${m.email || ""}`,
-        status: ((m as any).presence === "ONLINE" ? "online" : "offline") as "online" | "offline",
-      })),
-      ...siteHeadList.map((m: any) => ({
-        value: String(m.id),
-        label: m.name,
-        sublabel: `Site Head · ID ${m.id}${m.username ? ` · ${m.username}` : ""}`,
-        keywords: `site head ${m.username || ""} ${m.phone || ""} ${m.email || ""}`,
-        status: ((m as any).presence === "ONLINE" ? "online" : "offline") as "online" | "offline",
-      })),
-    ],
-    [salesMgrList, siteHeadList]
   );
 
   // Close kebab menu on outside click
@@ -522,6 +508,33 @@ function ChannelPartnerEnquiriesTable({
     invalidateCpCache("/api/channel-partners");
     refetchRows();
   }, [refetchRows]);
+
+  const cpAssignOptions: SelectOption[] = useMemo(
+    () => [
+      ...managers.map((m: any) => ({
+        value: String(m.id),
+        label: m.name,
+        sublabel: `Sourcing Manager · ID ${m.id}${m.username ? ` · ${m.username}` : ""}`,
+        keywords: `sourcing manager ${m.username || ""} ${m.phone || ""} ${m.email || ""}`,
+        status: ((m as any).presence === "ONLINE" ? "online" : "offline") as "online" | "offline",
+      })),
+      ...salesMgrList.map((m: any) => ({
+        value: String(m.id),
+        label: m.name,
+        sublabel: `Sales Manager · ID ${m.id}${m.username ? ` · ${m.username}` : ""}`,
+        keywords: `sales manager ${m.username || ""} ${m.phone || ""} ${m.email || ""}`,
+        status: ((m as any).presence === "ONLINE" ? "online" : "offline") as "online" | "offline",
+      })),
+      ...siteHeadList.map((m: any) => ({
+        value: String(m.id),
+        label: m.name,
+        sublabel: `Site Head · ID ${m.id}${m.username ? ` · ${m.username}` : ""}`,
+        keywords: `site head ${m.username || ""} ${m.phone || ""} ${m.email || ""}`,
+        status: ((m as any).presence === "ONLINE" ? "online" : "offline") as "online" | "offline",
+      })),
+    ],
+    [managers, salesMgrList, siteHeadList]
+  );
 
   const managerOptions: SelectOption[] = useMemo(
     () => managers.map(m => ({
@@ -602,15 +615,22 @@ function ChannelPartnerEnquiriesTable({
     setReassignBusy(true);
     setReassignError(null);
     try {
-      const res = await fetch(`/api/cp-enquiries/${reassignTarget.id}/assign`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourcing_manager_id: reassignTo === "" ? null : Number(reassignTo) }),
-      });
+      const target = reassignTo === "" ? null : Number(reassignTo);
+      const res = reassignScope === "cp"
+        ? await fetch(`/api/channel-partners/${reassignTarget.channel_partner_id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assigned_sourcing_manager_id: target }),
+        })
+        : await fetch(`/api/cp-enquiries/${reassignTarget.id}/assign`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sourcing_manager_id: target }),
+        });
       const json = await res.json();
       if (!res.ok || !json.success) { setReassignError(json.message || "Reassign failed."); return; }
       setReassignTarget(null);
-      flash(json.message);
+      flash(json.message || (reassignScope === "cp" ? "Channel partner reassigned." : "Enquiry reassigned."));
       fetchRows();
     } catch (e: any) {
       setReassignError(e.message || "Network error.");
@@ -725,11 +745,23 @@ function ChannelPartnerEnquiriesTable({
   // of an inline arrow per row, which would be a new function on every render
   // and defeat the memo for all 210 rows at once.
   const openDetail = useCallback((r: EnquiryRowData) => setDetail(r), []);
+
+  // What a "Whole Channel Partner" reassignment will actually do to this
+  // partner's leads, from the rows already loaded: leads without a manager of
+  // their own follow the partner; leads with one keep it.
+  const cpImpact = useMemo(() => {
+    const cpId = reassignTarget?.channel_partner_id;
+    if (!cpId) return null;
+    const mine = rows.filter((r: any) => r.channel_partner_id === cpId);
+    const keep = mine.filter((r: any) => r.sourcing_manager_id != null).length;
+    return { total: mine.length, follow: mine.length - keep, keep };
+  }, [rows, reassignTarget]);
   const openReassign = useCallback((r: EnquiryRowData) => {
     setReassignError(null);
     // Pre-filled with the effective owner, so reassigning a lead that inherited
     // its manager starts from who actually holds it.
     setReassignTo(r.effective_sourcing_manager_id ? String(r.effective_sourcing_manager_id) : "");
+    setReassignScope("lead");
     setReassignTarget(r);
   }, []);
 
@@ -1156,6 +1188,21 @@ function ChannelPartnerEnquiriesTable({
                   </div>
                 </div>
               ))}
+
+              {/* This enquiry's own history: follow-ups, CP Feedback, reports. Scoped to the one
+                  lead; read and reply only (no composer here). Renders nothing while the
+                  unified timeline is switched off, so the drawer is unchanged in that case. */}
+              {!standalone && Number(detail.id) > 0 && (
+                <LeadInteractionTimeline
+                  key={String(detail.id)}
+                  leadId={Number(detail.id)}
+                  currentUser={user}
+                  isDark={isDark}
+                  composer="none"
+                  heightClass="mt-4 h-[440px]"
+                  frame={{ title: "Enquiry activity" }}
+                />
+              )}
             </motion.div>
           </motion.div>
         )}
@@ -1190,6 +1237,33 @@ function ChannelPartnerEnquiriesTable({
                 {reassignTarget.sourcing_manager_name && ` · currently ${reassignTarget.sourcing_manager_name}`}
               </p>
 
+              <div className={`mb-4 grid grid-cols-2 gap-1 p-1 rounded-xl ${isDark ? "bg-white/5" : "bg-black/5"}`} role="tablist" aria-label="Reassign scope">
+                {([
+                  ["lead", "This lead only"],
+                  ["cp", "Whole Channel Partner"],
+                ] as const).map(([scope, label]) => {
+                  const disabled = scope === "cp" && !reassignTarget.channel_partner_id;
+                  const on = reassignScope === scope;
+                  return (
+                    <button key={scope} role="tab" aria-selected={on} disabled={disabled}
+                      title={disabled ? "This enquiry is not linked to a Channel Partner record" : undefined}
+                      onClick={() => {
+                        setReassignScope(scope);
+                        setReassignError(null);
+                        const pre = scope === "cp"
+                          ? reassignTarget.partner_sourcing_manager_id
+                          : reassignTarget.effective_sourcing_manager_id;
+                        setReassignTo(pre ? String(pre) : "");
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"} ${on
+                        ? isDark ? "bg-[#2C2C2E] text-white shadow-sm" : "bg-white text-black shadow-sm"
+                        : t.textMuted}`}>
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <label className={`block text-[11px] uppercase tracking-wider mb-1.5 font-bold ${t.textMuted}`}>Sourcing Manager</label>
               <SearchableSelect
                 value={reassignTo}
@@ -1208,7 +1282,21 @@ function ChannelPartnerEnquiriesTable({
 
               {/* Assigning an inherited lead pins it, which is a one-way change worth
                   stating: it stops following the partner from here on. */}
-              {reassignTarget.sourcing_manager_inherited && (
+              {reassignScope === "cp" && (
+                <div className={`mt-3 p-3 rounded-xl text-[10px] leading-relaxed ${isDark ? "bg-sky-500/10 text-sky-300" : "bg-sky-50 text-sky-700"}`}>
+                  Changes the owner of{" "}
+                  <span className="font-semibold">{cpField(reassignTarget, "partner_name", "cp_name") || "this partner"}</span>.
+                  {cpImpact && (
+                    <>
+                      {" "}Of its {cpImpact.total} lead{cpImpact.total === 1 ? "" : "s"}{smFilter ? " in this view" : ""},{" "}
+                      <span className="font-semibold">{cpImpact.follow} will move</span> to the new manager and{" "}
+                      <span className="font-semibold">{cpImpact.keep} keep</span> the manager set on the lead itself.
+                    </>
+                  )}
+                </div>
+              )}
+
+              {reassignScope === "lead" && reassignTarget.sourcing_manager_inherited && (
                 <div className={`mt-3 p-3 rounded-xl text-[10px] leading-relaxed ${isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-700"}`}>
                   This enquiry currently follows its Channel Partner&apos;s owner. Setting a
                   manager here pins it to this enquiry only — it will no longer move when the

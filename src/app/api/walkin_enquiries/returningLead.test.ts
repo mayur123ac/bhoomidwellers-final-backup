@@ -12,11 +12,25 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
+// Duplicate lookups run INSIDE the transaction under the (org, phone) advisory
+// lock (lib/leadPhoneLock.ts). The lock itself is exercised against real Postgres
+// in __tests__/walkInAssignment.integration.test.ts; unit tests drive the
+// lookups directly and keep the real 24-hour policy (judgePhoneDuplicate).
+vi.mock("@/lib/leadPhoneLock", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/leadPhoneLock")>("@/lib/leadPhoneLock");
+  return {
+    ...actual,
+    lockLeadPhone: vi.fn(async () => undefined),
+    findPriorLeadsByPhone: vi.fn(async () => []),
+    findRevisitLead: vi.fn(async () => null),
+  };
+});
+
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
 vi.mock("@/lib/db", () => {
   const mockClient = {
-    query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager" }] })),
+    query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] })),
   };
   return {
     query: vi.fn(async () => []),
@@ -62,6 +76,9 @@ vi.mock("@/lib/apiResponse", () => ({
 import { query, transaction } from "@/lib/db";
 const mockQuery = vi.mocked(query);
 const mockTransaction = vi.mocked(transaction);
+import { findPriorLeadsByPhone, findRevisitLead } from "@/lib/leadPhoneLock";
+const mockPriorLeads = vi.mocked(findPriorLeadsByPhone);
+const mockRevisitLead = vi.mocked(findRevisitLead);
 
 function makeRequest(body: Record<string, any>): Request {
   return new Request("http://localhost:3000/api/walkin_enquiries", {
@@ -84,10 +101,12 @@ describe("POST /api/walkin_enquiries — returning lead classification", () => {
 
     // Default: no prior leads
     mockQuery.mockResolvedValue([] as any);
+    mockPriorLeads.mockReset(); mockPriorLeads.mockResolvedValue([]);
+    mockRevisitLead.mockReset(); mockRevisitLead.mockResolvedValue(null);
 
     // Default transaction mock: returns a row with the classification
     const mockClient = {
-      query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager" }] })),
+      query: vi.fn(async () => ({ rows: [{ id: 999, normalized_role: "sales manager", is_active: true }] })),
     };
     mockTransaction.mockImplementation(async (fn: any) => {
       const result = await fn(mockClient);
@@ -111,7 +130,7 @@ describe("POST /api/walkin_enquiries — returning lead classification", () => {
   });
 
   it("rejects the same phone within 15 seconds (accidental double-click)", async () => {
-    mockQuery.mockResolvedValue([{
+    mockPriorLeads.mockResolvedValue([{
       id: 100, name: "Existing Lead", assigned_to: "SM A", created_at: new Date(), seconds_ago: 5,
     }] as any);
 
@@ -122,7 +141,7 @@ describe("POST /api/walkin_enquiries — returning lead classification", () => {
   });
 
   it("rejects the same phone within 24 hours (duplicate)", async () => {
-    mockQuery.mockResolvedValue([{
+    mockPriorLeads.mockResolvedValue([{
       id: 101, name: "Earlier Today", assigned_to: "SM B", created_at: new Date(), seconds_ago: 3600, // 1 hour
     }] as any);
 
@@ -133,7 +152,7 @@ describe("POST /api/walkin_enquiries — returning lead classification", () => {
   });
 
   it("classifies a phone seen >24h ago as RETURNING_LEAD", async () => {
-    mockQuery.mockResolvedValue([{
+    mockPriorLeads.mockResolvedValue([{
       id: 50, name: "Old Client", assigned_to: "SM C", created_at: new Date(Date.now() - 100000000), seconds_ago: 100000,
     }] as any);
 

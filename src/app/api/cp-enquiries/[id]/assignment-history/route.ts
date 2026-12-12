@@ -4,6 +4,7 @@ import { getOrganizationId } from "@/lib/tenantContext";
 import { getServerSession } from "@/lib/serverAuth";
 import { normalizeRole } from "@/lib/cpRbac";
 import { CP_SOURCE_VALUES } from "@/lib/cpCommissionEngine";
+import { cpJoinSql, isEffectiveSourcingOwner } from "@/lib/sourcingOwnership";
 
 export const dynamic = "force-dynamic";
 
@@ -34,9 +35,11 @@ export async function GET(
 
   try {
     const leadRows = await query(
-      `SELECT id, source, sourcing_manager_id
-         FROM walkin_enquiries
-        WHERE id = $1 AND organization_id = $2`,
+      `SELECT w.id, w.source, w.sourcing_manager_id,
+              cp.assigned_sourcing_manager_id AS partner_sourcing_manager_id
+         FROM walkin_enquiries w
+         ${cpJoinSql("w", "cp")}
+        WHERE w.id = $1 AND w.organization_id = $2`,
       [enquiryId, await getOrganizationId()]
     );
 
@@ -52,7 +55,9 @@ export async function GET(
       );
     }
 
-    if (role === "sourcing manager" && String(lead.sourcing_manager_id) !== String(session._id)) {
+    // Effective owner (lead-level first, the partner's as the fallback): the same rule
+    // as the list and the enquiry detail. A previous owner loses access on reassignment.
+    if (role === "sourcing manager" && !isEffectiveSourcingOwner(session._id, lead.sourcing_manager_id, lead.partner_sourcing_manager_id)) {
       return NextResponse.json(
         { success: false, message: "This channel partner enquiry is not assigned to you." },
         { status: 403 }
@@ -91,6 +96,6 @@ export async function GET(
     return NextResponse.json({ success: true, data: rows }, { status: 200 });
   } catch (err: any) {
     console.error("[GET /api/cp-enquiries/[id]/assignment-history]", err);
-    return NextResponse.json({ success: false, message: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: "Failed to load the assignment history." }, { status: 500 });
   }
 }

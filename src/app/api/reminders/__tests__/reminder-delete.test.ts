@@ -219,18 +219,13 @@ describe("DELETE /api/reminders/[id]", () => {
     expect(res.status).toBe(200);
   });
 
-  it("super_admin can delete any org reminder", async () => {
+  it("super_admin is refused (0a-2): not one of the six CRM roles, no organization", async () => {
     mockGetSessionUserId.mockReturnValue(OTHER_USER);
     mockRequireSession.mockResolvedValue(makeGate("super_admin", OTHER_USER));
 
-    const deletedRow = { ...FAKE_REMINDER, status: "cancelled", deleted_at: new Date(), cancelled_at: new Date() };
-    setupTransaction([
-      { rows: [deletedRow] },
-      { rows: [] },
-    ]);
-
     const res = await DELETE(makeReq(), ctx);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
+    expect(mockTransaction).not.toHaveBeenCalled();
   });
 
   // ── State guards ─────────────────────────────────────────────────────────

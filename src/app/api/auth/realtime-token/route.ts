@@ -36,5 +36,12 @@ export async function POST() {
     .setExpirationTime(`${REALTIME_TTL_SECONDS}s`)
     .sign(secret);
 
-  return NextResponse.json({ token, expires_in: REALTIME_TTL_SECONDS });
+  // sub and org echo what the token was signed for, so a client can check that the
+  // channel it is about to join is its own before subscribing.
+  return NextResponse.json({
+    token,
+    expires_in: REALTIME_TTL_SECONDS,
+    sub: String(userId ?? session._id),
+    org: session.org ?? null,
+  });
 }

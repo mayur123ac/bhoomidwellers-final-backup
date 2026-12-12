@@ -37,6 +37,8 @@ interface Props {
   /** Matches the sibling WhatsApp tile, which varies between panels. */
   iconClass?: string;
   paddingClass?: string;
+  /** Called immediately after a call is initiated (success path only). */
+  onCallInitiated?: () => void;
 }
 
 type Toast = { kind: "ok" | "error"; message: string } | null;
@@ -54,6 +56,7 @@ export default function CallingButtons({
   isDark = true,
   iconClass = "text-base",
   paddingClass = "py-2.5",
+  onCallInitiated,
 }: Props) {
   const { aiCallingEnabled, manualCallingMode, loaded } = useCallingConfig();
   const [busy, setBusy] = useState<null | "manual" | "ai">(null);
@@ -165,6 +168,7 @@ export default function CallingButtons({
       });
       console.log("[BD-CALL] placeManualCall returned:", result);
       if (result?.message) notify("ok", result.message);
+      onCallInitiated?.();
       if (result?.callSession && isAndroidApp()) {
         pendingRef.current = result.callSession;
         console.log("[BD-CALL] pendingRef set to", result.callSession);
@@ -185,6 +189,7 @@ export default function CallingButtons({
     try {
       const result = await placeAiCall({ leadId, callerLeadId, phone, leadName });
       notify("ok", result?.message || "Call placed.");
+      onCallInitiated?.();
     } catch (err: any) {
       notify("error", err?.message || "The AI call could not be placed.");
     } finally {

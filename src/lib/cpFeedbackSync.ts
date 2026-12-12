@@ -17,6 +17,8 @@
 
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { cpJoinSql, ownedBySourcingSql } from "@/lib/sourcingOwnership";
+import { resolveLeadDestination } from "@/lib/leadOrigin";
 import {
   ACCESS_COLUMNS_SQL,
   CP_FEEDBACK_PAGE_DEFAULT,
@@ -83,11 +85,13 @@ export async function checkScope(v: FeedbackViewer, scope: FeedbackScope): Promi
     );
     if (!cps[0]) return no(404, "Not found.");
     if (v.role === "sourcing manager" && Number(cps[0].assigned_sourcing_manager_id) !== v.userId) {
-      // D2: owning one of this CP's leads at enquiry level is enough to open it;
+      // Effectively owning one of this CP's leads is enough to open it (the lead's
+      // own assignment first, the partner's as the fallback: sourcingOwnership.ts);
       // the row filter then narrows to those leads.
       const own = await query(
-        `SELECT 1 FROM walkin_enquiries
-          WHERE organization_id = $1 AND channel_partner_id = $2 AND sourcing_manager_id = $3
+        `SELECT 1 FROM walkin_enquiries w
+           ${cpJoinSql("w", "cp")}
+          WHERE w.organization_id = $1 AND w.channel_partner_id = $2 AND ${ownedBySourcingSql("$3")}
           LIMIT 1`,
         [v.orgId, scope.cpId, v.userId]
       );
@@ -177,7 +181,9 @@ export async function listDelta(v: FeedbackViewer, scope: FeedbackScope, since: 
  * claim) must match it.
  */
 export async function createFeedback(
-  v: FeedbackViewer, leadId: number, expectCpId: number | null, comment: string
+  v: FeedbackViewer, leadId: number, expectCpId: number | null, comment: string,
+  /** The Sourcing Manager the sender was shown. When given, a changed owner is refused (409). */
+  expectSourcingManagerId: number | null = null,
 ): Promise<Outcome<FeedbackEntryDto>> {
   if (!canCreateCpFeedback(v.role)) return no(403, "Your role cannot submit CP feedback.");
   const lead = await loadLeadAccess(v.orgId, leadId);
@@ -188,6 +194,20 @@ export async function createFeedback(
     return no(422, "This lead is not linked to that Channel Partner.");
   }
   if (lead.cp_id_in_org == null) return no(404, "Channel Partner not found.");
+
+  // Re-validated on EVERY write, from the stored lead, whatever the browser showed: the lead must
+  // really have come through a Channel Partner, and its effective Sourcing Manager must still be an
+  // active Sourcing Manager of this organization. Ownership can change between render and send.
+  const dest = await resolveLeadDestination(v.orgId, leadId);
+  if (!dest || dest.origin !== "cp") return no(422, "This lead did not come through a Channel Partner, so it cannot be sent to a Sourcing Manager. Add a follow-up instead.");
+  if (!dest.sourcingManager) {
+    return no(422, dest.noManagerReason === "inactive"
+      ? "The Sourcing Manager assigned to this lead is no longer active."
+      : "No Sourcing Manager is assigned to this lead.");
+  }
+  if (expectSourcingManagerId !== null && expectSourcingManagerId !== dest.sourcingManager.id) {
+    return no(409, "The Sourcing Manager for this lead has changed. Check the recipient and send again.");
+  }
 
   // One statement: the row and its integrity triggers commit or fail together.
   const inserted = await query<{ id: string }>(

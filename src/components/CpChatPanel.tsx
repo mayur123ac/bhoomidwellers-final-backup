@@ -38,6 +38,8 @@ import {
 } from "@/lib/cpChatAttachments";
 import dynamic from "next/dynamic";
 import BookingApplicationView from "./BookingApplicationView";
+import LeadInteractionTimeline from "./interactions/LeadInteractionTimeline";
+import { useInteractionsEnabled } from "./interactions/useLeadInteractions";
 import { useCpResource } from "@/lib/hooks/useCpResource";
 import { useDeltaPolling, DeltaHttpError } from "@/lib/hooks/useDeltaPolling";
 import {
@@ -710,8 +712,13 @@ function CpChatPanel({
   const [listFilter, setListFilter] = useState<"All" | "Unread" | "Favourites">("All");
   const [favourites, setFavourites] = useState<Record<string, boolean>>({});
 
-  const [activeTab, setActiveTab] = useState<"chat" | "feedback" | "visits" | "enquiries" | "bookings">("chat");
+  const [activeTab, setActiveTab] = useState<"chat" | "feedback" | "leadActivity" | "visits" | "enquiries" | "bookings">("chat");
   const feedbackUnread = useCpFeedbackUnread(canUseCpFeedbackClient(user?.role));
+  // "Lead activity": the unified, LEAD-scoped timeline. The partner-level Chat and the
+  // CP-wide Feedback tab stay exactly as they were; this tab exists only while the server
+  // says the unified timeline is on, and shows one selected lead at a time.
+  const timelineOn = useInteractionsEnabled(true);
+  const [leadActivityId, setLeadActivityId] = useState<number | null>(null);
   const [rightTab, setRightTab] = useState<"details" | "about">("details");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
@@ -1462,6 +1469,7 @@ function CpChatPanel({
                 {[
                   { id: "chat", label: "Chat" },
                   { id: "feedback", label: "Feedback" },
+                  ...(timelineOn === true ? [{ id: "leadActivity", label: "Lead activity" }] : []),
                   { id: "visits", label: `Visits` },
                   { id: "enquiries", label: `Enquiries` },
                   { id: "bookings", label: `Bookings` },
@@ -1486,6 +1494,31 @@ function CpChatPanel({
             {activeTab === "feedback" ? (
               <div className={`flex-1 min-h-0 flex flex-col font-semibold ${bgApp}`}>
                 <CpFeedbackThread scope={cpId != null ? { cpId } : null} isDark={isDark} showCustomer />
+              </div>
+            ) : activeTab === "leadActivity" ? (
+              // The selected lead decides the timeline — never the partner.
+              <div className={`flex-1 min-h-0 flex flex-col ${bgApp}`}>
+                {(() => {
+                  const leads: { id: number; sr_no?: number | string | null; client_name?: string | null }[] = data?.enquiries ?? [];
+                  const selected = leads.find((e) => e.id === leadActivityId) ?? leads[0];
+                  if (!selected) return <p className={`m-auto text-[13px] ${textSecondary}`}>No leads assigned to you under this partner.</p>;
+                  return (
+                    <>
+                      <div className={`flex-shrink-0 flex items-center gap-2 px-4 md:px-6 py-2 border-b ${borderSubtle}`}>
+                        <label htmlFor="lead-activity-picker" className={`text-[12px] flex-shrink-0 ${textSecondary}`}>Lead</label>
+                        <select id="lead-activity-picker" value={selected.id} onChange={(e) => setLeadActivityId(Number(e.target.value))}
+                          className={`min-w-0 flex-1 text-[13px] rounded-lg px-2 py-1.5 border ${bgPanel} ${borderSubtle} ${textPrimary}`}>
+                          {leads.map((e) => (
+                            <option key={e.id} value={e.id}>{e.client_name || "No client yet"} · Lead #{e.sr_no || e.id}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex-1 min-h-0">
+                        <LeadInteractionTimeline key={String(selected.id)} leadId={Number(selected.id)} currentUser={user} isDark={isDark} />
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             ) : (
               <div className={`flex-1 overflow-y-auto custom-scrollbar px-4 md:px-6 py-6 ${bgApp}`}>
@@ -1641,41 +1674,104 @@ function CpChatPanel({
       <AnimatePresence>
         {viewEnquiry && (
           <motion.div
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-md p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3, ease: "easeInOut" }}
+            className="fixed inset-0 z-[150] flex items-center justify-center p-3 sm:p-6 lg:p-8 bg-black/40 backdrop-blur-sm"
             onClick={() => setViewEnquiry(null)}
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className={`w-full max-w-md p-6 rounded-[2rem] shadow-2xl border ${bgPanel} ${borderSubtle}`}
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ type: "spring", damping: 28, stiffness: 320 }}
+              className={`relative w-full max-w-full sm:max-w-2xl md:max-w-4xl lg:max-w-5xl xl:max-w-6xl max-h-[92vh] flex flex-col rounded-[24px] shadow-[0_24px_48px_rgba(0,0,0,0.16)] border overflow-hidden ${isDark ? "bg-[#1C1C1E] border-white/10" : "bg-white border-black/5"
+                }`}
               onClick={e => e.stopPropagation()}
             >
-              <div className="flex justify-between items-start mb-6">
-                <div>
-                  <h3 className={`text-xl font-semibold tracking-tight ${textPrimary}`}>{viewEnquiry.client_name}</h3>
-                  <p className={`text-[13px] mt-1 ${textSecondary}`}>Lead #{viewEnquiry.sr_no || viewEnquiry.id}</p>
+              {/* ── Header ── */}
+              <div className={`flex items-center justify-between px-5 sm:px-7 py-4 sm:py-5 border-b shrink-0 ${isDark ? "border-[#38383A] bg-[#2C2C2E]/40" : "border-[#E5E5EA] bg-[#F9F9F9]"
+                }`}>
+                <div className="min-w-0 pr-4 flex flex-col sm:flex-row sm:items-baseline sm:gap-3">
+                  <h3 className={`text-[18px] sm:text-[21px] font-semibold tracking-tight truncate ${isDark ? "text-white" : "text-black"}`}>
+                    {viewEnquiry.client_name}
+                  </h3>
+                  <p className={`text-[13px] font-medium tracking-tight mt-0.5 sm:mt-0 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                    Lead #{viewEnquiry.sr_no || viewEnquiry.id}
+                  </p>
                 </div>
-                <button onClick={() => setViewEnquiry(null)} className={`p-1.5 rounded-full ${bgSubtle} ${textPrimary}`}>
+                <button
+                  type="button"
+                  onClick={() => setViewEnquiry(null)}
+                  className={`p-2 rounded-full transition-colors flex-shrink-0 cursor-pointer active:scale-95 ${isDark ? "bg-[#2C2C2E] hover:bg-[#3A3A3C] text-[#8E8E93] hover:text-white" : "bg-[#F2F2F7] hover:bg-[#E5E5EA] text-[#8E8E93] hover:text-black"
+                    }`}
+                  aria-label="Close"
+                >
                   <IoCloseOutline size={20} />
                 </button>
               </div>
-              <div className="space-y-4">
-                {[
-                  { k: "Phone", v: viewEnquiry.client_phone || "—" },
-                  { k: "Email", v: viewEnquiry.client_email || "—" },
-                  { k: "Configuration", v: viewEnquiry.configuration || "—" },
-                  { k: "Budget", v: viewEnquiry.budget || "—" },
-                ].map(r => (
-                  <div key={r.k} className={`flex items-center justify-between py-3 border-b last:border-0 ${borderSubtle}`}>
-                    <span className={`text-[13px] ${textSecondary}`}>{r.k}</span>
-                    <span className={`text-[13px] font-medium ${textPrimary}`}>{r.v}</span>
+
+              {/* ── Responsive Body: Stacked on Mobile/Tablet, 2-Column Split on Desktop ── */}
+              <div className="flex-1 overflow-y-auto custom-scrollbar p-5 sm:p-7">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+
+                  {/* Left Column: Lead Details (iOS Inset Grouped List) */}
+                  <div className="lg:col-span-5 space-y-2.5">
+                    <p className={`text-[11px] font-semibold uppercase tracking-wider px-1 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                      Lead Details
+                    </p>
+                    <div className={`rounded-[16px] overflow-hidden border ${isDark ? "bg-[#2C2C2E] border-[#38383A]" : "bg-[#F2F2F7] border-[#E5E5EA]"
+                      }`}>
+                      {[
+                        { k: "Phone", v: viewEnquiry.client_phone || "—" },
+                        { k: "Email", v: viewEnquiry.client_email || "—" },
+                        { k: "Configuration", v: viewEnquiry.configuration || "—" },
+                        { k: "Budget", v: viewEnquiry.budget || "—" },
+                      ].map((r, i, arr) => (
+                        <div key={r.k} className={`flex items-center justify-between gap-4 px-4 py-3.5 ${i !== arr.length - 1 ? (isDark ? "border-b border-[#38383A]" : "border-b border-[#E5E5EA]") : ""
+                          }`}>
+                          <span className={`text-[13px] font-medium shrink-0 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                            {r.k}
+                          </span>
+                          <span className={`text-[14px] font-semibold tracking-tight text-right truncate ${isDark ? "text-white" : "text-black"}`}>
+                            {r.v}
+                          </span>
+                        </div>
+                      ))}
+
+                      {/* Status Row */}
+                      <div className={`flex items-center justify-between gap-4 px-4 py-3.5 border-t ${isDark ? "border-[#38383A]" : "border-[#E5E5EA]"}`}>
+                        <span className={`text-[13px] font-medium shrink-0 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                          Status
+                        </span>
+                        <span className={`inline-flex items-center px-2.5 py-1 rounded-[6px] text-[11px] font-bold uppercase tracking-wider ${isDark ? "bg-[#0A84FF]/15 text-[#0A84FF]" : "bg-[#E5F1FF] text-[#007AFF]"
+                          }`}>
+                          {viewEnquiry.status || "New"}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                ))}
-                <div className="pt-2 flex justify-between items-center">
-                  <span className={`text-[13px] ${textSecondary}`}>Status</span>
-                  <span className={`inline-block px-3 py-1 rounded-full text-[11px] font-medium bg-[#007AFF]/10 text-[#007AFF]`}>
-                    {viewEnquiry.status || "New"}
-                  </span>
+
+                  {/* Right Column: Activity History */}
+                  <div className="lg:col-span-7 space-y-2.5">
+                    <p className={`text-[11px] font-semibold uppercase tracking-wider px-1 ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                      Activity History
+                    </p>
+                    <div className={`rounded-[16px] border overflow-hidden shadow-sm ${isDark ? "border-white/10 bg-[#1C1C1E]" : "border-black/5 bg-white"
+                      }`}>
+                      <LeadInteractionTimeline
+                        key={String(viewEnquiry.id)}
+                        leadId={Number(viewEnquiry.id)}
+                        currentUser={user}
+                        isDark={isDark}
+                        composer="none"
+                        heightClass="h-[340px] sm:h-[420px] lg:h-[520px]"
+                        frame={{ title: "" }}
+                      />
+                    </div>
+                  </div>
+
                 </div>
               </div>
             </motion.div>

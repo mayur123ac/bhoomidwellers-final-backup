@@ -18,9 +18,24 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
+// Duplicate lookups run INSIDE the transaction under the (org, phone) advisory
+// lock (lib/leadPhoneLock.ts). The lock itself is exercised against real Postgres
+// in __tests__/walkInAssignment.integration.test.ts; unit tests drive the
+// lookups directly and keep the real 24-hour policy (judgePhoneDuplicate).
+vi.mock("@/lib/leadPhoneLock", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/leadPhoneLock")>("@/lib/leadPhoneLock");
+  return {
+    ...actual,
+    lockLeadPhone: vi.fn(async () => undefined),
+    findPriorLeadsByPhone: vi.fn(async () => []),
+    findRevisitLead: vi.fn(async () => null),
+  };
+});
+
 // ── Static mocks ──────────────────────────────────────────────────────────────
 
-vi.mock("@/lib/db", () => ({
+vi.mock("@/lib/db", async () => ({
+  isDbError: (await vi.importActual<typeof import("@/lib/db")>("@/lib/db")).isDbError,
   query: vi.fn(async () => []),
   transaction: vi.fn(),
   recalculateSrNos: vi.fn(),
@@ -78,10 +93,20 @@ vi.mock("@/lib/visitChain", () => ({
   batchGetVisitDepths: vi.fn(async () => new Map()),
 }));
 
-vi.mock("@/lib/walkInQueue", () => ({
-  isManagerEligible: vi.fn(async () => true),
-  processQueueForManager: vi.fn(async () => null),
-}));
+vi.mock("@/lib/walkInQueue", async () => {
+  // Real role bypass (Sales Managers skip the busy check while it is disabled),
+  // delegating to the mocked isManagerEligible for every other role.
+  const { isBusyTrackingBypassedForRole } = await vi.importActual<
+    typeof import("@/lib/salesManagerAvailability")
+  >("@/lib/salesManagerAvailability");
+  const isManagerEligible = vi.fn(async (..._a: any[]) => true);
+  return {
+    isManagerEligible,
+    isAssigneeEligibleForHandover: async (c: any, id: number, org: string, role: string) =>
+      isBusyTrackingBypassedForRole(role) ? true : isManagerEligible(c, id, org),
+    processQueueForManager: vi.fn(async () => null),
+  };
+});
 
 // EmailService is mocked so we can spy on sendEnquiryConfirmation without
 // actually hitting SMTP. The mock mirrors the real module shape.
@@ -156,7 +181,7 @@ function makeClient(queryFn?: (sql: string, params: any[]) => any) {
       if (sql.includes("SELECT * FROM walkin_enquiries WHERE id")) {
         return { rows: [{ id: 888, name: _name, email: _email, assigned_to: "Amit SM", organization_id: "org-test" }] };
       }
-      return { rows: [{ id: 99, normalized_role: "sales manager" }] };
+      return { rows: [{ id: 99, normalized_role: "sales manager", is_active: true }] };
     }),
   };
 }
@@ -248,9 +273,11 @@ describe("Enquiry confirmation email — POST /api/walkin_enquiries", () => {
   });
 
   // E4 — queued lead: assignedTo is null so customer sees generic message
+  // Uses a Site Head target: Sales Managers are never queued while their busy
+  // tracking is disabled (lib/salesManagerAvailability.ts).
   it("[E4] isQueuedAssignment=true → assignedTo is null in email input", async () => {
-    mockIsEligible.mockResolvedValueOnce(false); // SM is busy → lead queued
-    mockTransaction.mockImplementationOnce(async (fn: any) => fn(makeClient()));
+    mockIsEligible.mockResolvedValueOnce(false); // Site Head is busy → lead queued
+    mockTransaction.mockImplementationOnce(async (fn: any) => fn(makeClient((sql) => (sql.includes("normalized_role") ? { rows: [{ id: 99, normalized_role: "site head", is_active: true }] } : undefined))));
     withOrgName("Bhoomi Dwellers");
 
     await POST(makeRequest({ email: "buyer@example.com" }));

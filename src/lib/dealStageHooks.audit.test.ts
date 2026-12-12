@@ -159,7 +159,8 @@ describe("Business timestamp correctness", () => {
     // The hook uses followUpRes.rows[0].created_at, which is the database-
     // generated timestamp of the follow-up INSERT. This correctly reflects
     // the moment the sales form was submitted.
-    // Code trace: sales-form-submit/route.ts line 122
+    // Code trace: lib/siteVisitInsightsDb.ts saveReport (the retired
+    // sales-form-submit route did the same); the key is now lead-scoped.
     expect(true).toBe(true); // structural assertion — verified by code inspection
   });
 

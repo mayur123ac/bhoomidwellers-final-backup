@@ -240,26 +240,35 @@ export async function DELETE(req: NextRequest) {
 }
 
 /**
- * Auto-provision the default location (org name) if it doesn't exist yet.
- * This handles organizations that existed before the migration ran.
+ * Ensure the default location exists and its name matches the current org name.
+ * Creates it if missing, and syncs the name if the org was renamed.
  */
 async function ensureDefaultLocation(orgId: string) {
-  const existing = await query(
-    `SELECT id FROM site_locations WHERE organization_id = $1 AND is_default = true LIMIT 1`,
-    [orgId]
-  );
-  if (existing.length > 0) return;
-
   const orgRows = await query<{ name: string }>(
     `SELECT name FROM organizations WHERE id = $1 LIMIT 1`,
     [orgId]
   );
   if (orgRows.length === 0) return;
+  const orgName = orgRows[0].name;
 
-  await query(
-    `INSERT INTO site_locations (organization_id, name, is_default)
-     VALUES ($1, $2, true)
-     ON CONFLICT DO NOTHING`,
-    [orgId, orgRows[0].name]
+  const existing = await query<{ id: number; name: string }>(
+    `SELECT id, name FROM site_locations WHERE organization_id = $1 AND is_default = true LIMIT 1`,
+    [orgId]
   );
+
+  if (existing.length === 0) {
+    await query(
+      `INSERT INTO site_locations (organization_id, name, is_default)
+       VALUES ($1, $2, true)
+       ON CONFLICT DO NOTHING`,
+      [orgId, orgName]
+    );
+  } else if (existing[0].name !== orgName) {
+    // Org was renamed — keep default location in sync
+    await query(
+      `UPDATE site_locations SET name = $1, updated_at = now()
+       WHERE id = $2`,
+      [orgName, existing[0].id]
+    );
+  }
 }

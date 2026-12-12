@@ -28,8 +28,12 @@ export const GET = withApiKey("/api/v1/inventory/units", "inventory:read", async
   // inventory_units DOES have deleted_at (unlike walkin_enquiries) — inventory
   // deletion is soft, via lib/inventoryDelete.ts, so deleted rows are real rows
   // that must be excluded rather than absent ones.
-  const where: string[] = ["deleted_at IS NULL"];
-  const params: unknown[] = [];
+  //
+  // The API key is the tenant for v1 — there is no session here. Bound first so
+  // it can never be the optional predicate; a key with no organization matches
+  // nothing rather than everything.
+  const params: unknown[] = [ctx.key.organization_id];
+  const where: string[] = ["deleted_at IS NULL", "organization_id = $1"];
 
   if (status) {
     params.push(status);
@@ -66,9 +70,9 @@ export const GET = withApiKey("/api/v1/inventory/units", "inventory:read", async
   const summary = await query<{ status: string; count: string }>(
     `SELECT status, COUNT(*)::text AS count
        FROM inventory_units
-      WHERE deleted_at IS NULL
+      WHERE deleted_at IS NULL AND organization_id = $1
       GROUP BY status`,
-    []
+    [ctx.key.organization_id]
   );
 
   return {

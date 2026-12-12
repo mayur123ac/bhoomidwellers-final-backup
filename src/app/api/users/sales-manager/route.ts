@@ -7,6 +7,7 @@ import { query } from "@/lib/db";
 import { requireSession } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { expireStaleSessionsThrottled } from "@/lib/sessionCleanup";
+import { salesManagerAvailabilitySql } from "@/lib/salesManagerAvailability";
 
 export const dynamic = "force-dynamic";
 
@@ -34,19 +35,10 @@ export async function GET() {
                 ) THEN 'ONLINE'
                 ELSE 'OFFLINE'
               END AS presence,
-              CASE
-                WHEN u.sales_form_exception = true THEN 'available'
-                WHEN EXISTS (
-                  SELECT 1 FROM walkin_enquiries w
-                   WHERE w.assigned_to_user_id = u.id
-                     AND w.organization_id      = $1
-                     AND w.receptionist_submitted   = true
-                     AND w.sales_form_submitted_at  IS NULL
-                     AND w.is_lost_lead             = false
-                     AND w.status NOT IN ('Closing', 'Closed', 'Pending Assignment')
-                ) THEN 'busy'
-                ELSE 'available'
-              END AS "assignmentAvailability"
+              -- Busy/Available is temporarily disabled for Sales Managers: this is
+              -- NULL ("not tracked") while the switch in salesManagerAvailability.ts
+              -- is off. The legacy CASE expression lives there for restoration.
+              ${salesManagerAvailabilitySql()} AS "assignmentAvailability"
          FROM users u
         WHERE REPLACE(LOWER(TRIM(u.role)), '_', ' ') IN ('sales manager', 'senior sales manager')
           AND u.is_active = true

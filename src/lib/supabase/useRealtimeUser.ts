@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useCallback } from "react";
 import { supabase } from "./client";
-import { subscribe, unsubscribe, refreshNow } from "./realtimeTokenManager";
+import { subscribe, unsubscribe, refreshNow, tokenMatches } from "./realtimeTokenManager";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
 // Capacitor foreground helper — same as useRealtimeOrg (avoids circular import)
@@ -63,6 +63,9 @@ export function useRealtimeUser({ organizationId, userId, events, enabled = true
     async function connect() {
       const data = await subscribe();
       if (!data || cancelledRef.current) return;
+      // Stored identity only names the channel. If the server signed this token for a
+      // different user or organization, the stored identity is stale or edited: do not join.
+      if (!tokenMatches(data, organizationId, userId)) return;
 
       let ch = supabase.channel(`org:${organizationId}:user:${userId}`, {
         config: { private: true },

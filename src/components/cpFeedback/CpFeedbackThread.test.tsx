@@ -15,6 +15,7 @@ function entry(over: Partial<FeedbackEntryDto> = {}): FeedbackEntryDto {
       timeline: null, use: null, interest: null, owner: "Sam", status: "Active", loan: null,
     },
     comment: "Buyer is serious",
+    report: null,
     deleted: false,
     edited: false,
     author: { id: 2, ...sender("Sales Manager", "Sam") },

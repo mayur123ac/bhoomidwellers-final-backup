@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRoles } from "@/lib/serverAuth";
-import { query } from "@/lib/db";
+import { query, transaction } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -27,10 +27,14 @@ export async function GET() {
     };
 
     if (orgId) {
+      // Identity (name, slug) is on organizations; the display settings are on
+      // organization_settings, which may have no row yet for a new tenant.
       const orgRows = await query<any>(
-        `SELECT name, slug, industry, currency, primary_color, secondary_color,
-                lock_dashboard, force_theme
-         FROM organizations WHERE id = $1 LIMIT 1`,
+        `SELECT o.name, o.slug, s.industry, s.currency, s.primary_color, s.secondary_color,
+                s.lock_dashboard, s.force_theme
+         FROM organizations o
+         LEFT JOIN organization_settings s ON s.organization_id = o.id
+         WHERE o.id = $1 LIMIT 1`,
         [orgId]
       );
       if (orgRows.length > 0) {
@@ -52,13 +56,13 @@ export async function GET() {
     const statsQueries = orgId
       ? await Promise.all([
           query<any>(`SELECT COUNT(*)::int AS c FROM walkin_enquiries WHERE organization_id = $1`, [orgId]),
-          query<any>(`SELECT COUNT(*)::int AS c FROM bookings WHERE organization_id = $1`, [orgId]),
+          query<any>(`SELECT COUNT(*)::int AS c FROM booking_applications WHERE organization_id = $1`, [orgId]),
           query<any>(`SELECT COUNT(*)::int AS c FROM users WHERE organization_id = $1 AND is_active = true`, [orgId]),
           query<any>(`SELECT COUNT(*)::int AS c FROM channel_partners WHERE organization_id = $1`, [orgId]),
         ])
       : await Promise.all([
           query<any>(`SELECT COUNT(*)::int AS c FROM walkin_enquiries`),
-          query<any>(`SELECT COUNT(*)::int AS c FROM bookings`),
+          query<any>(`SELECT COUNT(*)::int AS c FROM booking_applications`),
           query<any>(`SELECT COUNT(*)::int AS c FROM users WHERE is_active = true`),
           query<any>(`SELECT COUNT(*)::int AS c FROM channel_partners`),
         ]);
@@ -99,27 +103,33 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: false, message: "Workspace name is required." }, { status: 400 });
     }
 
-    await query(
-      `UPDATE organizations SET
-         name = $1,
-         industry = $2,
-         currency = $3,
-         primary_color = $4,
-         secondary_color = $5,
-         lock_dashboard = $6,
-         force_theme = $7
-       WHERE id = $8`,
-      [
-        body.name.trim(),
-        body.industry || "Real Estate",
-        body.currency || "INR",
-        body.primaryColor || "#9E217B",
-        body.secondaryColor || "#5B1247",
-        Boolean(body.lockDashboard),
-        body.forceTheme || null,
-        orgId,
-      ]
-    );
+    // Name is the tenant's identity (organizations); the rest are its display
+    // settings (organization_settings). One transaction so a half-saved
+    // workspace cannot be observed.
+    await transaction(async (client) => {
+      await client.query(`UPDATE organizations SET name = $1 WHERE id = $2`, [body.name.trim(), orgId]);
+      await client.query(
+        `INSERT INTO organization_settings
+           (organization_id, industry, currency, primary_color, secondary_color, lock_dashboard, force_theme)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (organization_id) DO UPDATE SET
+           industry = EXCLUDED.industry,
+           currency = EXCLUDED.currency,
+           primary_color = EXCLUDED.primary_color,
+           secondary_color = EXCLUDED.secondary_color,
+           lock_dashboard = EXCLUDED.lock_dashboard,
+           force_theme = EXCLUDED.force_theme`,
+        [
+          orgId,
+          body.industry || "Real Estate",
+          body.currency || "INR",
+          body.primaryColor || "#9E217B",
+          body.secondaryColor || "#5B1247",
+          Boolean(body.lockDashboard),
+          body.forceTheme || null,
+        ]
+      );
+    });
 
     return NextResponse.json({ success: true, message: "Workspace settings saved." });
   } catch (err: any) {

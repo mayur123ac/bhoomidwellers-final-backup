@@ -53,6 +53,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     if (!thread) return fail(404, "Not found.");
     if (Number(thread.author_user_id) !== v.userId) return fail(403, "You can only edit your own feedback.");
     if (thread.is_deleted) return fail(409, "This feedback was deleted.");
+    if (thread.site_visit_report_id) return fail(409, "A Site Visit Report message cannot be edited.");
 
     await query(
       `UPDATE cp_feedback SET comment = $1, edited_at = NOW()

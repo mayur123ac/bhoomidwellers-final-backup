@@ -67,7 +67,7 @@ async function revertExpiredHolds() {
       if (r.hold_reason && r.hold_reason.startsWith("Auto-promoted from waitlist")) {
         // Mark the promoted waitlist entry as expired
         const tableCheck = await client.query(
-          `SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_unit_waitlist' LIMIT 1`,
+          `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'inventory_unit_waitlist' AND column_name = 'organization_id' AND udt_name = 'uuid' LIMIT 1`,
         );
         if (tableCheck.rows.length > 0) {
           await client.query(

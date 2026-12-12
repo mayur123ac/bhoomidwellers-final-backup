@@ -20,6 +20,8 @@ import { getServerSession } from "@/lib/serverAuth";
 import { normalizeRole } from "@/lib/cpRbac";
 import { CP_SOURCE_VALUES } from "@/lib/cpCommissionEngine";
 import { resolvePhone } from "@/lib/phoneAccess";
+import { effectiveSmSql, isEffectiveSourcingOwner } from "@/lib/sourcingOwnership";
+import { redactCpEnquiryRow } from "@/lib/sourcingProjection";
 
 export const dynamic = "force-dynamic";
 
@@ -42,8 +44,10 @@ const SELECT_SQL = `
     cp.office_address, cp.owner_contact_person, cp.gst_number, cp.rera_registration_no,
     cp.city AS partner_city, cp.pin_code AS partner_pin_code,
     w.sourcing_manager_id, w.sourcing_manager_assigned_at, w.sourcing_manager_assigned_by,
-    COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id) AS effective_sourcing_manager_id,
+    ${effectiveSmSql("w", "cp")} AS effective_sourcing_manager_id,
+    (w.sourcing_manager_id IS NULL AND cp.assigned_sourcing_manager_id IS NOT NULL) AS sourcing_manager_inherited,
     cp.assigned_sales_manager_id,
+    cp.assigned_sourcing_manager_id AS partner_sourcing_manager_id,
     sm.name AS sourcing_manager_name, sm.username AS sourcing_manager_username,
     sm.email AS sourcing_manager_email, sm.whatsapp_number AS sourcing_manager_phone
   FROM walkin_enquiries w
@@ -51,8 +55,11 @@ const SELECT_SQL = `
   -- from another organization cannot be decorated onto this enquiry.
   LEFT JOIN channel_partners cp
          ON cp.id = w.channel_partner_id AND cp.organization_id = w.organization_id
+  -- Effective owner, matching /api/cp-enquiries: a lead with no manager of its own
+  -- inherits its partner's, so a partner-level reassignment is reflected here too.
   LEFT JOIN users sm
-         ON sm.id = w.sourcing_manager_id AND sm.organization_id = w.organization_id
+         ON sm.id = ${effectiveSmSql("w", "cp")}
+        AND sm.organization_id = w.organization_id
   -- $2 is the tenant: an id belonging to another organization matches no row,
   -- so the handler answers 404 exactly as it does for a nonexistent id.
   WHERE w.id = $1 AND w.organization_id = $2
@@ -98,10 +105,12 @@ export async function GET(
     }
 
     // The one check this route exists for: a Sourcing Manager may load a CP
-    // enquiry id directly, but only if it is theirs. Everyone else's — including
-    // an unassigned one — is refused with 403, not silently downgraded to a
-    // filtered empty result, since the caller asked for one specific record.
-    if (role === "sourcing manager" && String(row.sourcing_manager_id) !== String(session._id)) {
+    // enquiry id directly, but only if it is theirs under the effective-owner rule
+    // (the lead's own assignment first, the partner's as the fallback), the same
+    // rule the list uses. Everyone else's, including an unassigned one, is refused
+    // with 403, not silently downgraded to a filtered empty result, since the
+    // caller asked for one specific record.
+    if (role === "sourcing manager" && !isEffectiveSourcingOwner(session._id, row.sourcing_manager_id, row.partner_sourcing_manager_id)) {
       return NextResponse.json(
         { success: false, message: "This channel partner enquiry is not assigned to you." },
         { status: 403 }
@@ -116,9 +125,12 @@ export async function GET(
     securedRow.cp_phone = await resolvePhone(actor, row, "CP_LINKED_LEAD", orgId, row.cp_phone);
     securedRow.partner_phone = await resolvePhone(actor, row, "CP_LINKED_LEAD", orgId, row.partner_phone);
 
-    return NextResponse.json({ success: true, data: securedRow }, { status: 200 });
+    // A Sourcing Manager gets masked customer contact and no address, occupation or
+    // employer (0a-1B; decisions D3 and D30 are pending, this is the safe default).
+    const out = role === "sourcing manager" ? redactCpEnquiryRow(securedRow) : securedRow;
+    return NextResponse.json({ success: true, data: out }, { status: 200 });
   } catch (err: any) {
     console.error("[GET /api/cp-enquiries/[id]]", err);
-    return NextResponse.json({ success: false, message: err.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: "Failed to load the enquiry." }, { status: 500 });
   }
 }

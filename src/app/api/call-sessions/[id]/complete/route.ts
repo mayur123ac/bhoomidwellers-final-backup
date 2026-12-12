@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
 import { requireSession } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
-import { broadcastFollowUp, type FollowUpPayload } from "@/lib/followUpEvents";
+import { broadcastFollowUp, toFollowUpSignal, type FollowUpPayload } from "@/lib/followUpEvents";
 import { broadcastToOrg } from "@/lib/supabase/broadcast";
 import { insertOutboxEvent, buildEventKey } from "@/lib/dealStageOutbox";
 
@@ -157,7 +157,7 @@ export async function POST(
       readAt: null,
     };
     broadcastFollowUp(orgId, { type: "followup:created", followUp: followUpData });
-    broadcastToOrg(orgId, "followup.created", { followUp: followUpData });
+    broadcastToOrg(orgId, "followup.created", { ...toFollowUpSignal(followUpData) });
 
     return NextResponse.json({
       success: true,

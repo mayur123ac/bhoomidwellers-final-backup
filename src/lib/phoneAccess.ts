@@ -533,3 +533,59 @@ function maskFields<T extends Record<string, unknown>>(
   }
   return copy;
 }
+
+// ─── Authorization flags and email masking ────────────────────────────────────
+
+/**
+ * Whether each record's contact details (phone AND email) may be shown in full to
+ * `actor`: the same decision `resolvePhones` makes per record, returned as booleans
+ * so a caller can apply it to fields that are not phone numbers (an email address).
+ *
+ * One policy query per call, never one per record. `records[i]` ↔ result `[i]`.
+ */
+export async function authorizeRecords(
+  actor: PhoneActor,
+  records: Record<string, unknown>[],
+  scope: PhoneScope,
+  orgId: string
+): Promise<boolean[]> {
+  if (records.length === 0) return [];
+
+  const role = normalizeRole(actor.role);
+  if (role === "admin") return records.map(() => true);
+  if (!GOVERNED_ROLES.has(role)) return records.map(() => false);
+
+  const roleKey = ROLE_KEY_MAP[role];
+  const actorId = actor._id != null && actor._id !== "" ? Number(actor._id) : null;
+  const actorName =
+    typeof actor.name === "string" && actor.name.trim() ? actor.name : null;
+  const policyAllows = await getPhonePolicy(orgId, scope, roleKey);
+
+  if (scope === "LEAD_PHONE") {
+    // Ownership overrides policy; a receptionist is ownership-only.
+    return records.map((r) => {
+      const owned = ownsLeadRecord(roleKey, actorId, actorName, r);
+      return owned || (roleKey !== "receptionist" && policyAllows);
+    });
+  }
+  return records.map((r) => {
+    const owned =
+      scope === "CP_ENQUIRY"
+        ? ownsRecordCpEnquiry(roleKey, actorId, r)
+        : ownsRecordCpLinkedLead(roleKey, actorId, actorName, r);
+    return policyAllows && owned;
+  });
+}
+
+/**
+ * Mask an email address: first character, three bullets, then the domain.
+ *   asha.rao@example.com → a•••@example.com
+ * A value that is not an address is returned as a fixed mask rather than echoed.
+ */
+export function maskEmail(email: string | null | undefined): string {
+  const s = (email ?? "").trim();
+  if (!s) return "";
+  const at = s.lastIndexOf("@");
+  if (at < 1) return "•••";
+  return `${s[0]}•••${s.slice(at)}`;
+}

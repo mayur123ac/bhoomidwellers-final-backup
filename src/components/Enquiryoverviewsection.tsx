@@ -269,6 +269,9 @@ export type EnquiryOverviewSectionProps = {
 /* ───────────────── helpers ───────────────── */
 
 const txt = (v: any, fallback = "—") => (isBlank(v) ? fallback : String(v));
+/** Sourcing Manager for Channel Partner leads; "-" for every other source or when none is assigned. */
+const sourcingManagerOf = (l: any): string =>
+    l?.source === "Channel Partner" && !isBlank(l?.sourcing_manager_name) ? String(l.sourcing_manager_name).trim() : "-";
 
 const propTypeOf = (l: Lead) => {
     const a = l.propType;
@@ -465,6 +468,17 @@ const COLUMNS: Column[] = [
                 </a>
             );
         },
+    },
+    {
+        // Sourcing Manager for Channel Partner leads; "-" for any other source.
+        key: "sourcing_manager",
+        label: "Sourcing Manager",
+        minWidth: "min-w-[110px] sm:min-w-[140px]",
+        sortValue: (l) => sourcingManagerOf(l).toLowerCase(),
+        filterValue: (l) => sourcingManagerOf(l),
+        render: (l, { theme }) => (
+            <span className={`text-[11px] sm:text-xs ${theme.textMuted}`}>{sourcingManagerOf(l)}</span>
+        ),
     },
     {
         key: "status",

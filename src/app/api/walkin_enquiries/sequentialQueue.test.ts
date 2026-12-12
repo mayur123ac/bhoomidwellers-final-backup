@@ -9,14 +9,31 @@
 //     is assigned immediately (assignmentStatus = "assigned").
 //   • If not eligible, the lead is queued (assignmentStatus = "pending",
 //     status = "Pending Assignment", assigned_to = null).
-//   • POST /api/sales-form-submit: on FIRST submission for a receptionist_submitted
-//     lead, processQueueForManager is called — advancing exactly one queued lead.
-//   • A second sales-form submit does NOT advance the queue again (idempotency).
+//   • TEMPORARY (2026-12-08): the busy check is disabled for Sales Managers /
+//     Senior Sales Managers (lib/salesManagerAvailability.ts) — they are always
+//     assigned immediately. Site Heads are still queued when busy.
+//   • The first Site Visit Report on a receptionist_submitted lead advances the
+//     queue (integration-tested in site-visit-reports); the retired
+//     /api/sales-form-submit answers 410 and never touches it.
 //   • Concurrency: advisory lock serialises concurrent receptionist submissions.
 //   • Cross-tenant: org scoping prevents another org's SM triggering the queue.
 //   • Non-receptionist paths are unchanged (receptionist_submitted stays false).
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
+
+// Duplicate lookups run INSIDE the transaction under the (org, phone) advisory
+// lock (lib/leadPhoneLock.ts). The lock itself is exercised against real Postgres
+// in __tests__/walkInAssignment.integration.test.ts; unit tests drive the
+// lookups directly and keep the real 24-hour policy (judgePhoneDuplicate).
+vi.mock("@/lib/leadPhoneLock", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/leadPhoneLock")>("@/lib/leadPhoneLock");
+  return {
+    ...actual,
+    lockLeadPhone: vi.fn(async () => undefined),
+    findPriorLeadsByPhone: vi.fn(async () => []),
+    findRevisitLead: vi.fn(async () => null),
+  };
+});
 
 // ── Module-level capture for INSERT params ────────────────────────────────────
 // Tests inspect these after each POST to verify column values.
@@ -44,13 +61,14 @@ const makeMockClient = (overrides?: { queryFn?: (sql: string, params: any[]) => 
       return { rows: [{ id: 111, assigned_to: null, status: "Pending Assignment", organization_id: "test-org-uuid" }] };
     }
     // Default user/role lookup: SM row
-    return { rows: [{ id: 99, normalized_role: "sales manager" }] };
+    return { rows: [{ id: 99, normalized_role: "sales manager", is_active: true }] };
   }),
 });
 
 // ── Static mocks ──────────────────────────────────────────────────────────────
 
-vi.mock("@/lib/db", () => ({
+vi.mock("@/lib/db", async () => ({
+  isDbError: (await vi.importActual<typeof import("@/lib/db")>("@/lib/db")).isDbError,
   query: vi.fn(async () => []),
   transaction: vi.fn(async (fn: any) => fn(makeMockClient())),
   recalculateSrNos: vi.fn(),
@@ -112,10 +130,20 @@ vi.mock("@/lib/visitChain", () => ({
   batchGetVisitDepths: vi.fn(async () => new Map()),
 }));
 
-vi.mock("@/lib/walkInQueue", () => ({
-  isManagerEligible: vi.fn(async () => true),   // eligible by default
-  processQueueForManager: vi.fn(async () => null),
-}));
+vi.mock("@/lib/walkInQueue", async () => {
+  // Real role bypass (Sales Managers skip the busy check while it is disabled),
+  // delegating to the mocked isManagerEligible for every other role.
+  const { isBusyTrackingBypassedForRole } = await vi.importActual<
+    typeof import("@/lib/salesManagerAvailability")
+  >("@/lib/salesManagerAvailability");
+  const isManagerEligible = vi.fn(async (..._a: any[]) => true);
+  return {
+    isManagerEligible,
+    isAssigneeEligibleForHandover: async (c: any, id: number, org: string, role: string) =>
+      isBusyTrackingBypassedForRole(role) ? true : isManagerEligible(c, id, org),
+    processQueueForManager: vi.fn(async () => null),
+  };
+});
 
 // ── Imports (after mocks) ─────────────────────────────────────────────────────
 
@@ -128,6 +156,10 @@ const mockTransaction = vi.mocked(transaction);
 const mockGetSession  = vi.mocked(getServerSession);
 const mockIsEligible  = vi.mocked(isManagerEligible);
 const mockProcessQueue = vi.mocked(processQueueForManager);
+import { findPriorLeadsByPhone, findRevisitLead, lockLeadPhone, LeadLockTimeoutError } from "@/lib/leadPhoneLock";
+const mockLock = vi.mocked(lockLeadPhone);
+const mockPriorLeads = vi.mocked(findPriorLeadsByPhone);
+const mockRevisitLead = vi.mocked(findRevisitLead);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -173,6 +205,7 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
     mockQuery.mockResolvedValue([] as any);   // no prior leads
 
     // Default eligible
+    mockIsEligible.mockReset(); // drop unconsumed once-values (SM targets skip it)
     mockIsEligible.mockResolvedValue(true);
 
     // Rebuild transaction mock each test with a fresh client
@@ -204,7 +237,7 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
             return { rows: [] };
           }
           // Default: user/role lookup
-          return { rows: [{ id: 99, normalized_role: "sales manager" }] };
+          return { rows: [{ id: 99, normalized_role: "sales manager", is_active: true }] };
         }),
       };
       return fn(client);
@@ -225,8 +258,8 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
     expect(params[19]).not.toBe("Pending Assignment");
   });
 
-  // T2 — Queued assignment: SM is NOT eligible
-  it("[T2] receptionist assigns to busy SM → status=Pending Assignment, no assigned_to, queue row inserted", async () => {
+  // T2 — Queued assignment: Site Head is NOT eligible (busy rule still applies to Site Heads)
+  it("[T2] receptionist assigns to busy Site Head → status=Pending Assignment, no assigned_to, queue row inserted", async () => {
     mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
     mockIsEligible.mockResolvedValueOnce(false);
 
@@ -246,7 +279,7 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
           if (sql.includes("SELECT * FROM walkin_enquiries WHERE id")) {
             return { rows: [{ id: 222, assigned_to: null, status: "Pending Assignment", organization_id: "test-org-uuid" }] };
           }
-          return { rows: [{ id: 99, normalized_role: "sales manager" }] };
+          return { rows: [{ id: 99, normalized_role: "site head", is_active: true }] };
         }),
       };
       return fn(client);
@@ -270,6 +303,29 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
     const qp: any[] = (globalThis as any).__queueParams;
     expect(qp[2]).toBe(99);                           // target_sm_user_id
     expect(qp[3]).toBe("Amit SM");                    // target_sm_name
+  });
+
+  // T2b — Busy-rule bypass: an SM who WOULD be busy under the old rule is
+  // assigned immediately. isManagerEligible is never consulted, no queue row.
+  it("[T2b] receptionist assigns to SM with an open unsubmitted lead → assigned immediately, not queued", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    mockIsEligible.mockResolvedValue(false); // old rule would say BUSY
+
+    const res = await POST(makeWalkInRequest());
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.assignmentStatus).toBe("assigned");
+    expect(json.pendingSmName).toBeNull();
+
+    const params: any[] = (globalThis as any).__lastInsertParams;
+    expect(params[17]).toBe("Amit SM");               // $18 assigned_to
+    expect(params[19]).not.toBe("Pending Assignment"); // $20 status
+    expect(params[33]).toBe(99);                       // $34 assigned_to_user_id
+    expect(params[37]).toBe(true);                     // receptionist_submitted still stamped
+    expect((globalThis as any).__queueInserted).toBe(false);
+    expect(mockIsEligible).not.toHaveBeenCalled();
+    // Advisory lock still serialises concurrent hand-overs to the same SM.
+    expect((globalThis as any).__advisoryLockCalled).toBe(true);
   });
 
   // T3 — Admin creates enquiry: receptionist_submitted stays false
@@ -304,7 +360,7 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
             return { rows: [{ id: 333, organization_id: "test-org-uuid" }] };
           }
           // Self: same user id for both lookups
-          return { rows: [{ id: 42, normalized_role: "receptionist" }] };
+          return { rows: [{ id: 42, normalized_role: "receptionist", is_active: true }] };
         }),
       };
       return fn(client);
@@ -332,10 +388,59 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
   it("[T6] duplicate phone within 24h → 409 Conflict", async () => {
     mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
     // Simulate existing lead created 3 minutes ago
-    mockQuery.mockResolvedValueOnce([{ id: 1, name: "Old Lead", assigned_to: "SM", created_at: new Date().toISOString(), seconds_ago: 180 }] as any);
+    const created = new Date("2026-12-08T04:30:00Z");
+    mockPriorLeads.mockResolvedValueOnce([{ id: 1, name: "Old Lead", assigned_to: "SM", created_at: created, seconds_ago: 180, sr_no: 77 }]);
 
     const res = await POST(makeWalkInRequest());
     expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body).toEqual({
+      success: false, code: "DUPLICATE_LEAD", reason: "within_24h",
+      message: "A lead with this phone number was already created today.",
+      canOpen: true,
+      duplicate: { leadId: 1, leadNumber: 77, createdAt: created.toISOString(), assignedTo: "SM" },
+    });
+    expect(JSON.stringify(body)).not.toContain("Old Lead"); // no customer name
+  });
+
+  it("[T6b] duplicate seen by a Sourcing Manager → 409 without lead id/date", async () => {
+    mockGetSession.mockResolvedValueOnce({ _id: "5", id: "5", name: "Sona", role: "sourcing_manager", org: "test-org" } as any);
+    mockPriorLeads.mockResolvedValueOnce([{ id: 1, name: "Old Lead", assigned_to: "SM", created_at: new Date(), seconds_ago: 5 }]);
+    const res = await POST(makeWalkInRequest());
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body).toMatchObject({ code: "DUPLICATE_LEAD", reason: "double_submit", canOpen: false, duplicate: null });
+  });
+
+  it("[T6c] phone lock wait exceeded → 503 LEAD_LOCK_TIMEOUT, Retry-After, no raw DB text", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    mockLock.mockRejectedValueOnce(new LeadLockTimeoutError(5000));
+    const res = await POST(makeWalkInRequest());
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Retry-After")).toBe("2");
+    const body = await res.json();
+    expect(body).toMatchObject({ success: false, code: "LEAD_LOCK_TIMEOUT", retryable: true, retryAfterSeconds: 2 });
+    expect((globalThis as any).__lastInsertParams).toBeNull();
+  });
+
+  it("[T6d] database unreachable → 503 DB_UNAVAILABLE, message is generic", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    mockTransaction.mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'), { code: "ECONNREFUSED" }));
+    const res = await POST(makeWalkInRequest());
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.code).toBe("DB_UNAVAILABLE");
+    expect(JSON.stringify(body)).not.toContain("10.0.0.1");
+  });
+
+  it("[T6e] unexpected error → 500 ENQUIRY_FAILED, raw message never returned", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    mockTransaction.mockRejectedValueOnce(new Error('column "secret_col" of relation "walkin_enquiries" does not exist'));
+    const res = await POST(makeWalkInRequest());
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toMatchObject({ success: false, code: "ENQUIRY_FAILED", retryable: false });
+    expect(JSON.stringify(body)).not.toMatch(/secret_col|relation|column/);
   });
 
   // T7 — Cross-tenant: org isolation prevents wrong-org SM
@@ -349,7 +454,7 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
           if (sql.includes("SELECT id") && sql.includes("normalized_role")) {
             // Verify org isolation: first param in user lookup must be orgId
             expect(params[0]).toBe("test-org-uuid");
-            return { rows: [{ id: 99, normalized_role: "sales manager" }] };
+            return { rows: [{ id: 99, normalized_role: "sales manager", is_active: true }] };
           }
           if (sql.includes("INSERT INTO walkin_enquiries")) {
             (globalThis as any).__lastInsertParams = params;
@@ -375,7 +480,7 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
       const client = {
         query: vi.fn(async (sql: string) => {
           if (sql.includes("SELECT id") && sql.includes("normalized_role")) {
-            return { rows: [{ id: 1, normalized_role: "admin" }] };
+            return { rows: [{ id: 1, normalized_role: "admin", is_active: true }] };
           }
           return { rows: [] };
         }),
@@ -398,7 +503,7 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
       const client = {
         query: vi.fn(async (sql: string, params: any[]) => {
           if (sql.includes("SELECT id") && sql.includes("normalized_role")) {
-            return { rows: [{ id: 77, normalized_role: "senior sales manager" }] };
+            return { rows: [{ id: 77, normalized_role: "senior sales manager", is_active: true }] };
           }
           if (sql.includes("INSERT INTO walkin_enquiries")) {
             (globalThis as any).__lastInsertParams = params;
@@ -418,273 +523,72 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
     const params: any[] = (globalThis as any).__lastInsertParams;
     expect(params[37]).toBe(true);  // receptionist_submitted = true for SSM too
   });
+
+  // T10 — Inactive / cross-org assignee rejected server-side, nothing written.
+  it("[T10] inactive assignee (by id) → 422 ASSIGNEE_INACTIVE, no INSERT, no queue row", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    let inserted = false;
+    mockTransaction.mockImplementationOnce(async (fn: any) => fn(makeMockClient({ queryFn: (sql) => {
+      if (sql.includes("normalized_role")) return { rows: [{ id: 99, name: "Amit SM", is_active: false, normalized_role: "sales manager" }] };
+      if (sql.includes("INSERT INTO")) { inserted = true; return { rows: [{ id: 1 }] }; }
+    } })));
+
+    const res = await POST(makeWalkInRequest({ assignedToUserId: 99 }));
+    expect(res.status).toBe(422);
+    expect((await res.json()).code).toBe("ASSIGNEE_INACTIVE");
+    expect(inserted).toBe(false);
+  });
+
+  it("[T11] assignee id not in this org → 422 ASSIGNEE_NOT_FOUND; lookup is by id + org", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    const lookups: any[][] = [];
+    mockTransaction.mockImplementationOnce(async (fn: any) => fn(makeMockClient({ queryFn: (sql, params) => {
+      if (sql.includes("normalized_role")) { lookups.push(params); return { rows: [] }; }
+    } })));
+
+    const res = await POST(makeWalkInRequest({ assignedToUserId: 4242, assignedTo: "Amit SM" }));
+    expect(res.status).toBe(422);
+    expect((await res.json()).code).toBe("ASSIGNEE_NOT_FOUND");
+    expect(lookups[0][1]).toBe(4242); // id used, not the name
+  });
+
+  it("[T12] malformed assignee id → 422 before any DB work", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    const res = await POST(makeWalkInRequest({ assignedToUserId: "abc" }));
+    expect(res.status).toBe(422);
+    expect(mockTransaction).not.toHaveBeenCalled();
+  });
+
+  it("[T13] stored assigned_to is the DB name, not the request's name", async () => {
+    mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
+    mockTransaction.mockImplementationOnce(async (fn: any) => fn(makeMockClient({ queryFn: (sql) => {
+      if (sql.includes("normalized_role")) return { rows: [{ id: 99, name: "Amit Sharma", is_active: true, normalized_role: "sales manager" }] };
+    } })));
+
+    await POST(makeWalkInRequest({ assignedToUserId: 99, assignedTo: "amit sm (typo)" }));
+    const params: any[] = (globalThis as any).__lastInsertParams;
+    expect(params[17]).toBe("Amit Sharma");
+    expect(params[33]).toBe(99);
+  });
 });
 
-// ── Sales form submit tests ───────────────────────────────────────────────────
+// ── Retired Sales Form route ───────────────────────────────────────────────────
+// The queue trigger moved with the form: lib/siteVisitInsightsDb.saveReport calls
+// processQueueForManager on a lead's FIRST visit report only. That is covered
+// against a real database in
+// app/api/site-visit-reports/__tests__/siteVisitReports.integration.test.ts
+// ("walk-in queue advances once, on the lead's first visit report only").
 
-describe("Sequential queue trigger — POST /api/sales-form-submit", () => {
-  let POST: (req: Request) => Promise<Response>;
-
-  const makeSalesFormRequest = (leadId = "100") =>
-    new Request("http://localhost/api/sales-form-submit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId, salesManagerName: "Amit SM", formFields: {} }),
-    });
-
-  beforeEach(async () => {
+describe("Retired POST /api/sales-form-submit", () => {
+  it("answers 410 and never touches the queue or the database", async () => {
     vi.clearAllMocks();
-    mockProcessQueue.mockResolvedValue(null);
-
+    const { transaction: mockTx, query: mockQuery } = await import("@/lib/db");
     const mod = await import("@/app/api/sales-form-submit/route");
-    POST = mod.POST;
-  });
-
-  // T10 — First submission on receptionist_submitted lead triggers queue
-  it("[T10] first sales form submit on receptionist_submitted lead → processQueueForManager called", async () => {
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async (sql: string) => {
-          if (sql.includes("FOR UPDATE")) {
-            return {
-              rows: [{
-                status: "Assigned",
-                is_lost_lead: false,
-                receptionist_submitted: true,
-                sales_form_submitted_at: null,   // first submission
-                assigned_to_user_id: 99,
-                assigned_to: "Amit SM",
-              }],
-            };
-          }
-          return { rows: [{ id: 1 }] };
-        }),
-      };
-      return fn(client);
-    });
-
-    const res = await POST(makeSalesFormRequest("100"));
-    expect(res.status).toBe(201);
-    expect(mockProcessQueue).toHaveBeenCalledOnce();
-    expect(mockProcessQueue).toHaveBeenCalledWith(
-      expect.anything(), // client
-      99,
-      "Amit SM",
-      "test-org-uuid"
-    );
-  });
-
-  // T11 — Second submission (idempotency): sales_form_submitted_at already set
-  it("[T11] second sales form submit → processQueueForManager NOT called again", async () => {
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async (sql: string) => {
-          if (sql.includes("FOR UPDATE")) {
-            return {
-              rows: [{
-                status: "Assigned",
-                is_lost_lead: false,
-                receptionist_submitted: true,
-                sales_form_submitted_at: new Date().toISOString(), // already stamped
-                assigned_to_user_id: 99,
-                assigned_to: "Amit SM",
-              }],
-            };
-          }
-          return { rows: [{ id: 1 }] };
-        }),
-      };
-      return fn(client);
-    });
-
-    const res = await POST(makeSalesFormRequest("100"));
-    expect(res.status).toBe(201);
+    const res = await mod.POST();
+    expect(res.status).toBe(410);
+    expect((await res.json()).code).toBe("GONE");
     expect(mockProcessQueue).not.toHaveBeenCalled();
-  });
-
-  // T12 — Non-receptionist lead: processQueueForManager not called
-  it("[T12] sales form on non-receptionist_submitted lead → no queue trigger", async () => {
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async (sql: string) => {
-          if (sql.includes("FOR UPDATE")) {
-            return {
-              rows: [{
-                status: "Assigned",
-                is_lost_lead: false,
-                receptionist_submitted: false,   // NOT a receptionist lead
-                sales_form_submitted_at: null,
-                assigned_to_user_id: 99,
-                assigned_to: "Amit SM",
-              }],
-            };
-          }
-          return { rows: [{ id: 1 }] };
-        }),
-      };
-      return fn(client);
-    });
-
-    const res = await POST(makeSalesFormRequest("100"));
-    expect(res.status).toBe(201);
-    expect(mockProcessQueue).not.toHaveBeenCalled();
-  });
-
-  // T13 — Empty form qualifies: processQueueForManager called even with blank fields
-  it("[T13] empty sales form still triggers queue on receptionist_submitted lead", async () => {
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async (sql: string) => {
-          if (sql.includes("FOR UPDATE")) {
-            return {
-              rows: [{
-                status: "Assigned",
-                is_lost_lead: false,
-                receptionist_submitted: true,
-                sales_form_submitted_at: null,
-                assigned_to_user_id: 99,
-                assigned_to: "Amit SM",
-              }],
-            };
-          }
-          return { rows: [{ id: 1 }] };
-        }),
-      };
-      return fn(client);
-    });
-
-    const emptyReq = new Request("http://localhost/api/sales-form-submit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId: "100", salesManagerName: "Amit SM", formFields: {} }),
-    });
-
-    const res = await POST(emptyReq);
-    expect(res.status).toBe(201);
-    expect(mockProcessQueue).toHaveBeenCalledOnce();
-  });
-
-  // T14 — Locked lead: no queue trigger
-  it("[T14] Closing lead → 403, processQueueForManager not called", async () => {
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async (sql: string) => {
-          if (sql.includes("FOR UPDATE")) {
-            return {
-              rows: [{
-                status: "Closing",
-                is_lost_lead: false,
-                receptionist_submitted: true,
-                sales_form_submitted_at: null,
-                assigned_to_user_id: 99,
-                assigned_to: "Amit SM",
-              }],
-            };
-          }
-          return { rows: [] };
-        }),
-      };
-      return fn(client);
-    });
-
-    const res = await POST(makeSalesFormRequest("100"));
-    expect(res.status).toBe(403);
-    expect(mockProcessQueue).not.toHaveBeenCalled();
-  });
-
-  // T15 — Lead not found: 404, no queue trigger
-  it("[T15] lead not found → 404, processQueueForManager not called", async () => {
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async () => ({ rows: [] })),
-      };
-      return fn(client);
-    });
-
-    const res = await POST(makeSalesFormRequest("9999"));
-    expect(res.status).toBe(404);
-    expect(mockProcessQueue).not.toHaveBeenCalled();
-  });
-
-  // T16 — Queue empty: processQueueForManager returns null (no error)
-  it("[T16] queue is empty for SM → processQueueForManager returns null, submit succeeds", async () => {
-    mockProcessQueue.mockResolvedValueOnce(null);
-
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async (sql: string) => {
-          if (sql.includes("FOR UPDATE")) {
-            return {
-              rows: [{
-                status: "Assigned",
-                is_lost_lead: false,
-                receptionist_submitted: true,
-                sales_form_submitted_at: null,
-                assigned_to_user_id: 99,
-                assigned_to: "Amit SM",
-              }],
-            };
-          }
-          return { rows: [{ id: 1 }] };
-        }),
-      };
-      return fn(client);
-    });
-
-    const res = await POST(makeSalesFormRequest("100"));
-    expect(res.status).toBe(201);
-    // processQueueForManager was called but returned null — submit still succeeds
-    expect(mockProcessQueue).toHaveBeenCalledOnce();
-  });
-
-  // T17 — Admin submits sales form: queue advances (admin submission qualifies)
-  it("[T17] admin submits sales form on receptionist_submitted lead → queue advances", async () => {
-    // Admin can submit the sales form (requireSession only checks for session,
-    // not role). The queue trigger fires on receptionist_submitted + first submission.
-    const { requireSession } = await import("@/lib/serverAuth");
-    vi.mocked(requireSession).mockResolvedValueOnce({
-      ok: true,
-      userId: 1,
-      session: { _id: "1", name: "Admin User", role: "admin" } as any,
-    } as any);
-
-    const { transaction: mockTx } = await import("@/lib/db");
-    vi.mocked(mockTx).mockImplementationOnce(async (fn: any) => {
-      const client = {
-        query: vi.fn(async (sql: string) => {
-          if (sql.includes("FOR UPDATE")) {
-            return {
-              rows: [{
-                status: "Assigned",
-                is_lost_lead: false,
-                receptionist_submitted: true,
-                sales_form_submitted_at: null,
-                assigned_to_user_id: 99,
-                assigned_to: "Amit SM",
-              }],
-            };
-          }
-          return { rows: [{ id: 1 }] };
-        }),
-      };
-      return fn(client);
-    });
-
-    const adminReq = new Request("http://localhost/api/sales-form-submit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId: "100", salesManagerName: "Admin User", formFields: {} }),
-    });
-
-    const res = await POST(adminReq);
-    expect(res.status).toBe(201);
-    expect(mockProcessQueue).toHaveBeenCalledOnce();
+    expect(vi.mocked(mockTx)).not.toHaveBeenCalled();
+    expect(vi.mocked(mockQuery)).not.toHaveBeenCalled();
   });
 });

@@ -65,8 +65,8 @@ describe("recordingPermissions.ts — server-side permission model", () => {
 // 2. DELETE API route — call-recordings/[id]/route.ts
 // ═══════════════════════════════════════════════════════════════════════════════
 describe("DELETE /api/call-recordings/[id] — server-side enforcement", () => {
-  it("requires authentication via requireSession", () => {
-    expect(apiRouteSource).toContain("requireSession");
+  it("requires a session and the call's lead via requireCallSessionAccess", () => {
+    expect(apiRouteSource).toContain("requireCallSessionAccess");
   });
 
   it("checks role permission via canDeleteRecording", () => {

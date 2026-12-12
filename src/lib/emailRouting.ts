@@ -12,18 +12,20 @@
 // by construction rather than by each caller remembering to check.
 //
 // ── The routing model ───────────────────────────────────────────────────────
-// Two independent switches rather than one choice of destination:
+// Every CRM email goes to BOTH addresses a user has:
 //
-//   current  alternative   result
-//   ───────  ───────────   ──────────────────────────────────────────
-//     on         off       current only
-//     off        on        alternative only
-//     on         on        both
-//     off        off       nothing is sent
+//   • the account (main) email, and
+//   • the alternative email, once it has been verified.
 //
-// The last row is a real, saveable state. The UI confirms it explicitly because
-// silently disabling security alerts is not something to do on a stray click,
-// but it is the user's decision to make and the engine honours it.
+// This is a product rule (2026-12-07), not a preference. The per-destination
+// switches in notification_preferences (send_current_email /
+// send_alternative_email) are no longer consulted for routing; the columns stay
+// for history and the settings API keeps them in step. The per-TYPE switches on
+// the Notifications screen still decide WHETHER a notification is sent at all.
+//
+// The alternative must still be verified. An unverified address is one nobody
+// has proven they control, and mail to it would leak security alerts and
+// password codes to whoever typed it in.
 //
 // ── The failsafe ────────────────────────────────────────────────────────────
 // Delivery to the current address failing does not end the attempt: if the
@@ -328,8 +330,10 @@ export interface RecipientResolution {
 /**
  * Resolve where a user's mail should go.
  *
- * Applies, in order: enabled flags → address presence → validity →
- * verification (alternative only) → de-duplication.
+ * Always the account email plus the verified alternative (see "The routing
+ * model" above). Applies, in order: address presence → validity →
+ * verification (alternative only) → de-duplication. The sendCurrentEmail /
+ * sendAlternativeEmail flags are deliberately ignored.
  *
  * De-duplication is case-insensitive and matters more than it looks: a user who
  * enables both destinations and sets the alternative to the same address as
@@ -354,17 +358,16 @@ export function resolveRecipients(prefs: RoutingPreferences): RecipientResolutio
     recipients.push({ email: email.trim(), destination });
   };
 
-  if (prefs.sendCurrentEmail) {
-    if (isValidEmail(prefs.currentEmail)) {
-      add(prefs.currentEmail as string, "current");
-    } else {
-      notes.push("The account email is missing or invalid, so it was skipped.");
-    }
+  if (isValidEmail(prefs.currentEmail)) {
+    add(prefs.currentEmail as string, "current");
+  } else {
+    notes.push("The account email is missing or invalid, so it was skipped.");
   }
 
-  if (prefs.sendAlternativeEmail) {
+  // An absent alternative is the normal case, not something to report.
+  if (prefs.alternativeEmail && prefs.alternativeEmail.trim()) {
     if (!isValidEmail(prefs.alternativeEmail)) {
-      notes.push("The alternative email is missing or invalid, so it was skipped.");
+      notes.push("The alternative email is invalid, so it was skipped.");
     } else if (!prefs.alternativeEmailVerified) {
       notes.push("The alternative email is not verified yet, so it was skipped.");
     } else {
@@ -524,7 +527,7 @@ export async function sendToUser(
       attempted: [],
       fallbackUsed: false,
       suppressed: false,
-      notes: notes.length > 0 ? notes : ["Email notifications are disabled for this user."],
+      notes: notes.length > 0 ? notes : ["This user has no valid email address."],
     };
   }
 

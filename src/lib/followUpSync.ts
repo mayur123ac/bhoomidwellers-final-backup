@@ -13,6 +13,8 @@
 
 import { useEffect, useRef, useMemo, useCallback } from "react";
 import { useRealtimeOrg } from "./supabase/useRealtimeOrg";
+import { useRealtimeUser } from "./supabase/useRealtimeUser";
+import { useCrmIdentity } from "./useCrmIdentity";
 
 // ── Capacitor foreground helper ─────────────────────────────────────────────
 //
@@ -113,35 +115,64 @@ export function useFollowUpEvents(
   const onDeletedRef = useRef(onFollowUpDeleted);
   onDeletedRef.current = onFollowUpDeleted;
 
-  // Resolve org from stored CRM user (same as dashboard pages)
-  const orgId = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = localStorage.getItem("crmUser");
-      if (!raw) return null;
-      const u = JSON.parse(raw);
-      return u?.org || null;
-    } catch { return null; }
+  // Organization and user from the stored CRM user ("crm_user", see useCrmIdentity).
+  const { org: orgId, userId: currentUserId } = useCrmIdentity();
+
+  // followup.created is an INVALIDATION SIGNAL (0a-1B): ids only, sent to every browser
+  // of the organization. Nothing in it is displayed. The record is fetched through
+  // GET /api/followups?lead_id=, where the server applies role, tenant and lead
+  // ownership, so a viewer who may not read the lead gets nothing (403/404) and an
+  // internal message not addressed to them is simply absent from the response.
+  // Signals for one lead arriving together are served by a single fetch.
+  const pendingRef = useRef(new Map<string, { ids: Map<string, string | undefined>; timer: ReturnType<typeof setTimeout> }>());
+  useEffect(() => {
+    const pending = pendingRef.current;
+    return () => { for (const v of pending.values()) clearTimeout(v.timer); pending.clear(); };
   }, []);
 
   const events = useMemo(() => ({
     "followup.created": (payload: Record<string, unknown>) => {
-      const followUp = payload.followUp as FollowUpSSEPayload | undefined;
-      if (followUp) onNewRef.current(followUp);
+      // Only identifiers are read. An older server that still sends { followUp } is
+      // treated the same way: its ids are used, its content never is.
+      const legacy = (payload.followUp ?? {}) as Record<string, unknown>;
+      const leadId = String(payload.leadId ?? legacy.leadId ?? "");
+      const followUpId = String(payload.followUpId ?? legacy._id ?? "");
+      const clientMessageId = (payload.clientMessageId ?? legacy.clientMessageId) as string | undefined;
+      if (!leadId || leadId === "undefined" || !followUpId || followUpId === "undefined") {
+        onFallbackRef.current?.(); // malformed: fall back to a full refetch
+        return;
+      }
+      const pending = pendingRef.current;
+      let entry = pending.get(leadId);
+      if (!entry) {
+        entry = {
+          ids: new Map(),
+          timer: setTimeout(async () => {
+            const batch = pending.get(leadId);
+            pending.delete(leadId);
+            if (!batch) return;
+            try {
+              const res = await fetch(`/api/followups?lead_id=${encodeURIComponent(leadId)}`);
+              if (!res.ok) return; // not authorized for this lead (or gone): nothing to show
+              const json = await res.json();
+              if (!json?.success || !Array.isArray(json.data)) return;
+              for (const row of json.data as FollowUpSSEPayload[]) {
+                const cm = batch.ids.get(String(row._id));
+                if (batch.ids.has(String(row._id))) onNewRef.current(cm ? { ...row, clientMessageId: cm } : row);
+              }
+            } catch { /* network error: the lead poll and fallback sync catch up */ }
+          }, 250),
+        };
+        pending.set(leadId, entry);
+      }
+      entry.ids.set(followUpId, clientMessageId);
     },
     "followup.read": (payload: Record<string, unknown>) => {
       if (payload.ids) onReadRef.current?.(payload as unknown as FollowUpReadSSEPayload);
     },
-    "reminder.created": (_payload: Record<string, unknown>) => {
-      // Reminder created — no client action needed beyond awareness
-    },
-    "reminder.due": (payload: Record<string, unknown>) => {
-      const reminder = payload.reminder as ReminderSSEPayload | undefined;
-      if (reminder) onReminderDueRef.current?.(reminder);
-    },
-    "reminder.updated": (_payload: Record<string, unknown>) => {
-      // Reminder updated — client can refetch if needed
-    },
+    // reminder.created / reminder.due / reminder.updated no longer travel on the
+    // organization channel (0a-1A): they go to the assignee's private channel only,
+    // handled by useRealtimeUser below.
     "followup.deleted": (payload: Record<string, unknown>) => {
       const p = payload as unknown as FollowUpDeletedSSEPayload;
       if (p.followUpId) {
@@ -154,6 +185,28 @@ export function useFollowUpEvents(
   }), []);
 
   useRealtimeOrg({ organizationId: orgId, events });
+
+  // Reminder events arrive on THIS user's private channel (org:<org>:user:<id>),
+  // sent only to the user the reminder is assigned to, and without the customer's
+  // phone. The assignee check below is defence in depth: whatever reaches this
+  // browser, a reminder that is not assigned to the signed-in user never raises
+  // the popup.
+  const reminderEvents = useMemo(() => ({
+    "reminder.created": (_payload: Record<string, unknown>) => {
+      // Reminder created — no client action needed beyond awareness
+    },
+    "reminder.due": (payload: Record<string, unknown>) => {
+      const reminder = payload.reminder as ReminderSSEPayload | undefined;
+      if (!reminder) return;
+      if (currentUserId == null || Number(reminder.assignedUserId) !== currentUserId) return;
+      onReminderDueRef.current?.(reminder);
+    },
+    "reminder.updated": (_payload: Record<string, unknown>) => {
+      // Reminder updated — client can refetch if needed
+    },
+  }), [currentUserId]);
+
+  useRealtimeUser({ organizationId: orgId, userId: currentUserId, events: reminderEvents });
 
   // Run a one-time fallback sync on mount to catch anything missed before
   // the realtime channel was established (same purpose as the SSE onopen sync).

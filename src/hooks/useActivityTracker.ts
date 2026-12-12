@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { usePathname } from "next/navigation";
 import { useRealtimeUser } from "@/lib/supabase/useRealtimeUser";
 import { useRealtimeOrg } from "@/lib/supabase/useRealtimeOrg";
+import { useCrmIdentity } from "@/lib/useCrmIdentity";
 
 let lastEmittedSignature = "";
 let lastEmittedTime = 0;
@@ -39,15 +40,7 @@ export function useActivityTracker() {
   const idleTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Resolve CRM user identity for Supabase Realtime channels
-  const crmIdentity = useMemo(() => {
-    if (typeof window === "undefined") return { org: null, userId: null };
-    try {
-      const raw = localStorage.getItem("crm_user");
-      if (!raw) return { org: null, userId: null };
-      const u = JSON.parse(raw);
-      return { org: u?.org || null, userId: u?._id || u?.id || null };
-    } catch { return { org: null, userId: null }; }
-  }, []);
+  const crmIdentity = useCrmIdentity();
 
   const handleForceLogout = useCallback(() => {
     import("@/lib/authSession").then(({ clearCrmSession }) => {
@@ -178,7 +171,7 @@ export function useActivityTracker() {
         else if (closingMatch) { action = "Editing Closing Form"; leadId = closingMatch[1]; }
         else if (lostMatch) { action = "Marking Lead Lost"; leadId = lostMatch[1]; }
         else if (siteVisitMatch) { action = "Scheduling Site Visit"; leadId = siteVisitMatch[1]; leadName = siteVisitMatch[2]; }
-        else if (editSalesMatch) { action = "Editing Sales Form"; }
+        else if (editSalesMatch) { action = "Editing Site Visit Report"; }
         else if (editLoanMatch) { action = "Editing Loan Form"; }
 
         // If no modal is open, check if a lead is currently being viewed in the main panel

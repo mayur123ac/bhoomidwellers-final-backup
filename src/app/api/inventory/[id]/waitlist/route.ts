@@ -41,7 +41,7 @@ export async function GET(
 
   // Pre-migration fallback: if the table doesn't exist yet, return empty.
   const tableCheck = await query(
-    `SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_unit_waitlist' LIMIT 1`
+    `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'inventory_unit_waitlist' AND column_name = 'organization_id' AND udt_name = 'uuid' LIMIT 1`
   );
   if (tableCheck.length === 0) {
     return NextResponse.json({ success: true, data: [] });
@@ -108,10 +108,10 @@ export async function POST(
 
   // Pre-migration fallback
   const tableCheck = await query(
-    `SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_unit_waitlist' LIMIT 1`
+    `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'inventory_unit_waitlist' AND column_name = 'organization_id' AND udt_name = 'uuid' LIMIT 1`
   );
   if (tableCheck.length === 0) {
-    return NextResponse.json({ success: false, message: "Waitlist feature requires migration. Run 2026-10-20_inventory_unit_waitlist.sql." }, { status: 503 });
+    return NextResponse.json({ success: false, message: "Waitlist feature is unavailable: its table is missing or its organization_id is not a uuid. See 2026-10-20_inventory_unit_waitlist.sql." }, { status: 503 });
   }
 
   // Cannot add the lead that already has the active booking on this unit
@@ -191,7 +191,7 @@ export async function PUT(
 
   // Pre-migration fallback
   const tableCheck = await query(
-    `SELECT 1 FROM information_schema.tables WHERE table_name = 'inventory_unit_waitlist' LIMIT 1`
+    `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'inventory_unit_waitlist' AND column_name = 'organization_id' AND udt_name = 'uuid' LIMIT 1`
   );
   if (tableCheck.length === 0) {
     return NextResponse.json({ success: false, message: "Waitlist feature requires migration." }, { status: 503 });

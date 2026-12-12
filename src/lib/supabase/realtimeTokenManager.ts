@@ -17,6 +17,21 @@ import { supabase } from "./client";
 interface TokenData {
   token: string;
   expires_in: number;
+  /** The user and organization the server signed this token for. */
+  sub?: string;
+  org?: string | null;
+}
+
+/**
+ * Whether the server-signed identity matches the channel a hook is about to join.
+ * Storage only names the channel; the token says who the browser really is. A token
+ * from an older server without sub/org is accepted (the realtime policy still decides).
+ */
+export function tokenMatches(data: TokenData, organizationId: string | null | undefined, userId?: number | string | null): boolean {
+  if (data.sub === undefined) return true;
+  if ((data.org ?? null) !== (organizationId ?? null)) return false;
+  if (userId !== undefined && String(data.sub) !== String(userId)) return false;
+  return true;
 }
 
 let subscriberCount = 0;

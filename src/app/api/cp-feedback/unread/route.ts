@@ -3,8 +3,8 @@
 // Unread counts for the badges (D6): messages in threads the viewer takes part
 // in, not written by them, newer than their read marker for that thread.
 //
-// "Takes part in" = wrote the feedback, owns the CP or the lead as Sourcing
-// Manager, or has replied. It is intersected with the normal read rule, so a
+// "Takes part in" = wrote the feedback, is the lead's effective Sourcing Manager
+// (sourcingOwnership.ts), or has replied. It is intersected with the normal read rule, so a
 // reassigned employee stops seeing badges for threads they can no longer open.
 //
 //   → { total, byCp: { [cpId]: n }, byLead: { [leadId]: n } }
@@ -19,6 +19,7 @@ import {
   paramList,
   readableThreadSql,
 } from "@/lib/cpFeedback";
+import { ownedBySourcingSql } from "@/lib/sourcingOwnership";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +37,7 @@ export async function GET() {
           WHERE f.organization_id = $1
             AND ${readableThreadSql(v, p)}
             AND (f.author_user_id = $2
-                 OR cp.assigned_sourcing_manager_id = $2
-                 OR w.sourcing_manager_id = $2
+                 OR ${ownedBySourcingSql("$2")}
                  OR EXISTS (SELECT 1 FROM cp_feedback_replies mr
                              WHERE mr.feedback_id = f.id AND mr.author_user_id = $2))
        ),

@@ -4,10 +4,17 @@
 // Auth: shared secret (x-payroll-token header) OR admin session.
 
 import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
 import { query, transaction } from "@/lib/db";
+import { getOrganizationId } from "@/lib/tenantContext";
 import { generateMonthlyPayroll } from "@/lib/hr/payrollEngine";
 
 export const dynamic = "force-dynamic";
+
+function sameSecret(a: string, b: string): boolean {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 
 export async function POST(req: NextRequest) {
   // Auth: shared secret or admin session
@@ -15,9 +22,14 @@ export async function POST(req: NextRequest) {
   const expectedToken = process.env.PAYROLL_CRON_TOKEN;
 
   let isAuthed = false;
+  // The cron token may act on every organization; an admin session may act only
+  // on its own. Without that split any tenant's admin could generate payroll for
+  // every other tenant.
+  let tokenAuthed = false;
 
-  if (expectedToken && token === expectedToken) {
+  if (expectedToken && token && sameSecret(token, expectedToken)) {
     isAuthed = true;
+    tokenAuthed = true;
   } else {
     // Fall back to session auth
     try {
@@ -44,9 +56,9 @@ export async function POST(req: NextRequest) {
     }
 
     // Get all orgs
-    const orgs = await query<{ id: string }>(
-      `SELECT id FROM organizations WHERE deleted_at IS NULL`
-    );
+    const orgs = tokenAuthed
+      ? await query<{ id: string }>(`SELECT id FROM organizations WHERE deleted_at IS NULL`)
+      : [{ id: await getOrganizationId() }];
 
     const results: any[] = [];
 

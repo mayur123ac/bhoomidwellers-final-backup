@@ -91,6 +91,7 @@ import {
 import NotificationPopover from "@/components/notifications/NotificationPopover";
 import NotificationCenterView from "@/components/notifications/NotificationCenterView";
 import { Settings, Menu } from "lucide-react";
+import { isSalesFormNote } from "@/lib/siteVisitInsights";
 
 const RevenueIntelligenceView = dynamic(() => import("./RevenueIntelligenceView"), { ssr: false });
 const GeoAnalyticsView = dynamic(() => import("./GeoAnalyticsView"), { ssr: false });
@@ -392,7 +393,7 @@ function useAdminData(onReminderDue?: (r: import("@/lib/followUpSync").ReminderS
 
       const mergedLeads = pgLeads.map((lead: any) => {
         const leadFups = fupsByLead.get(String(lead.id)) || EMPTY_FUPS;
-        const salesForms = leadFups.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
+        const salesForms = leadFups.filter((f: any) => isSalesFormNote(f.message));
         const latestFormMsg = salesForms.length > 0 ? salesForms[salesForms.length - 1].message : "";
 
         // Memoised per lead. extractField is called up to 13 times per lead and
@@ -685,6 +686,7 @@ const formatLeadForExport = (l: any) => ({
   "Loan Status": l.loanStatus || "N/A",
   "CP Name": l.cpName || l.cp_name || "N/A",
   "CP Phone": l.cpPhone || l.cp_phone || "N/A",
+  "Sourcing Manager": sourcingManagerLabel(l),
   "Site Visit Date": l.mongoVisitDate ? new Date(l.mongoVisitDate).toLocaleDateString("en-IN") : "N/A",
   "Assigned Manager": l.assigned_to || "Unassigned",
   "Assigned Date": l.assigned_at ? new Date(l.assigned_at).toLocaleString("en-IN") : "N/A",
@@ -1638,6 +1640,7 @@ const LEAD_SUBTABLE_COLUMNS: FilterableColumn[] = [
   { key: "source", label: "Source" },
   { key: "cp_name", label: "CP Name" },
   { key: "cp_phone", label: "CP Phone" },
+  { key: "sourcing_manager", label: "Sourcing Manager" },
   { key: "status", label: "Status" },
   { key: "interest", label: "Interest" },
   { key: "site_visit", label: "Site Visit", type: "date" },
@@ -1646,6 +1649,12 @@ const LEAD_SUBTABLE_COLUMNS: FilterableColumn[] = [
   { key: "assigned_to", label: "Assigned To" },
 ];
 // Note: "REASSIGN" column is an action column, not filterable.
+
+/** Sourcing Manager for CP-sourced leads; "-" for every other source (and when none is assigned). */
+function sourcingManagerLabel(lead: any): string {
+  if (lead.source !== "Channel Partner") return "-";
+  return String(lead.sourcing_manager_name || "").trim() || "-";
+}
 
 function getLeadSubtableDisplayValue(lead: any, key: string): string {
   switch (key) {
@@ -1660,6 +1669,7 @@ function getLeadSubtableDisplayValue(lead: any, key: string): string {
     case "source": return String(lead.source || "");
     case "cp_name": return String(lead.cpName || lead.cp_name || "");
     case "cp_phone": return String(lead.cpPhone || lead.cp_phone || "");
+    case "sourcing_manager": return sourcingManagerLabel(lead);
     case "status": return String(lead.status || "Assigned");
     case "interest": return String(lead.leadInterestStatus && lead.leadInterestStatus !== "Pending" ? lead.leadInterestStatus : "");
     case "site_visit": return lead.mongoVisitDate ? formatDate(lead.mongoVisitDate).split(",")[0] : "";
@@ -3027,9 +3037,9 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                   </thead>
                   <tbody className={`divide-y ${isDark ? "divide-[#38383A]" : "divide-[#E5E5EA]"}`}>
                     {isLoading ? (
-                      <tr><td colSpan={14} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Syncing...</td></tr>
+                      <tr><td colSpan={15} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Syncing...</td></tr>
                     ) : shFinalLeads.length === 0 ? (
-                      <tr><td colSpan={14} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                      <tr><td colSpan={15} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
                         {siteHeadLeadSearch ? "No leads match your search." : `No leads for ${selectedSiteHeadName}.`}
                       </td></tr>
                     ) : shFinalLeads.slice(0, visibleCount).map((lead: any) => {
@@ -3060,6 +3070,7 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                           <td className={`px-4 py-3.5 text-[12px] font-medium tracking-tight whitespace-nowrap ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.source || "—"}</td>
                           <td className={`px-4 py-3.5 whitespace-nowrap text-[12px] font-medium tracking-tight ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.cpName || lead.cp_name || "—"}</td>
                           <td className={`px-4 py-3.5 font-mono text-[12px] font-medium tracking-tight whitespace-nowrap ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.cpPhone || lead.cp_phone || "—"}</td>
+                          <td className={`px-4 py-3.5 whitespace-nowrap text-[12px] font-medium tracking-tight ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{sourcingManagerLabel(lead)}</td>
                           <td className="px-4 py-3.5 whitespace-nowrap">
                             <span className={`px-2.5 py-1 rounded-[6px] text-[10px] font-semibold tracking-wide uppercase flex-shrink-0 ${lead.status === "Closing"
                               ? (isDark ? "bg-[#FF9F0A]/15 text-[#FF9F0A]" : "bg-[#FFF4E5] text-[#FF9500]")
@@ -3238,9 +3249,9 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                   </thead>
                   <tbody className={`divide-y ${isDark ? "divide-[#38383A]" : "divide-[#E5E5EA]"}`}>
                     {isLoading ? (
-                      <tr><td colSpan={14} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Syncing...</td></tr>
+                      <tr><td colSpan={15} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Syncing...</td></tr>
                     ) : rcFinalLeads.length === 0 ? (
-                      <tr><td colSpan={14} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                      <tr><td colSpan={15} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
                         {recepLeadSearch ? "No leads match your search." : `No leads for ${selectedReceptionistName}.`}
                       </td></tr>
                     ) : rcFinalLeads.slice(0, visibleCount).map((lead: any) => {
@@ -3271,6 +3282,7 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                           <td className={`px-4 py-3.5 text-[12px] font-medium tracking-tight whitespace-nowrap ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.source || "—"}</td>
                           <td className={`px-4 py-3.5 whitespace-nowrap text-[12px] font-medium tracking-tight ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.cpName || lead.cp_name || "—"}</td>
                           <td className={`px-4 py-3.5 font-mono text-[12px] font-medium tracking-tight whitespace-nowrap ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.cpPhone || lead.cp_phone || "—"}</td>
+                          <td className={`px-4 py-3.5 whitespace-nowrap text-[12px] font-medium tracking-tight ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{sourcingManagerLabel(lead)}</td>
                           <td className="px-4 py-3.5 whitespace-nowrap">
                             <span className={`px-2.5 py-1 rounded-[6px] text-[10px] font-semibold tracking-wide uppercase flex-shrink-0 ${lead.status === "Closing"
                               ? (isDark ? "bg-[#FF9F0A]/15 text-[#FF9F0A]" : "bg-[#FFF4E5] text-[#FF9500]")
@@ -3398,16 +3410,16 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                 <table className="w-full text-left whitespace-nowrap min-w-[1200px]">
                   <thead className={`text-[11px] font-semibold uppercase tracking-wider border-b ${isDark ? "bg-[#1C1C1E] border-[#38383A] text-[#8E8E93]" : "bg-white border-[#E5E5EA] text-[#8E8E93]"}`}>
                     <tr>
-                      {["LEAD NO.", "NAME", "PROP. TYPE", "BUDGET", "SOURCE", "CP NAME", "CP PHONE", "STATUS", "INTEREST", "SITE VISIT", "DATE CREATED", "BACKDATED ENTRY", "ASSIGNED TO", "REASSIGN"].map(h => (
+                      {["LEAD NO.", "NAME", "PROP. TYPE", "BUDGET", "SOURCE", "CP NAME", "CP PHONE", "SOURCING MANAGER", "STATUS", "INTEREST", "SITE VISIT", "DATE CREATED", "BACKDATED ENTRY", "ASSIGNED TO", "REASSIGN"].map(h => (
                         <th key={h} className="px-4 py-3.5">{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${isDark ? "divide-[#38383A]" : "divide-[#E5E5EA]"}`}>
                     {isLoading ? (
-                      <tr><td colSpan={14} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Syncing...</td></tr>
+                      <tr><td colSpan={15} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>Syncing...</td></tr>
                     ) : filterLeads(activeManagerLeads, managerLeadSearch).length === 0 ? (
-                      <tr><td colSpan={14} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                      <tr><td colSpan={15} className={`text-center py-12 text-[13px] font-medium ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
                         {managerLeadSearch ? "No leads match your search." : `No leads for ${selectedManagerName}.`}
                       </td></tr>
                     ) : filterLeads(activeManagerLeads, managerLeadSearch).slice(0, visibleCount).map((lead: any) => {
@@ -3438,6 +3450,7 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
                           <td className={`px-4 py-3.5 text-[12px] font-medium tracking-tight whitespace-nowrap ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.source || "—"}</td>
                           <td className={`px-4 py-3.5 whitespace-nowrap text-[12px] font-medium tracking-tight ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.cpName || lead.cp_name || "—"}</td>
                           <td className={`px-4 py-3.5 font-mono text-[12px] font-medium tracking-tight whitespace-nowrap ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{lead.cpPhone || lead.cp_phone || "—"}</td>
+                          <td className={`px-4 py-3.5 whitespace-nowrap text-[12px] font-medium tracking-tight ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>{sourcingManagerLabel(lead)}</td>
                           <td className="px-4 py-3.5 whitespace-nowrap">
                             <span className={`px-2.5 py-1 rounded-[6px] text-[10px] font-semibold tracking-wide uppercase flex-shrink-0 ${lead.status === "Closing"
                               ? (isDark ? "bg-[#FF9F0A]/15 text-[#FF9F0A]" : "bg-[#FFF4E5] text-[#FF9500]")
@@ -3707,7 +3720,6 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
       isDrillEntryRef.current = true;
       setSelectedLead(l);
       setSubView("detail");
-      try { prefillSalesForm(l); } catch { }
 
       // Only the Inventory path continues into the booking view. A notification
       // has done what it came to do once the Lead Detail panel is open.
@@ -3730,13 +3742,11 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
   const [detailTab, setDetailTab] = useState<"personal" | "loan">("personal");
   const [isClosingModalOpen, setIsClosingModalOpen] = useState(false);
   const followUpEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const attView = useFollowUpAttachments();
 
   // Form States
   const [showSalesForm, setShowSalesForm] = useState(false);
   const [showLoanForm, setShowLoanForm] = useState(false);
-  const [salesForm, setSalesForm] = useState({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "", remark: "" });
   const [customNote, setCustomNote] = useState("");
   const [toastMsg, setToastMsg] = useState<{ title: string; icon: any; color: string } | null>(null);
   const [isWaModalOpen, setIsWaModalOpen] = useState(false);
@@ -3789,7 +3799,7 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
         isDrillEntryRef.current = true;
         setSelectedManager(sh);
         setSelectedLead(drillLead);
-        setSubView("detail"); prefillSalesForm(drillLead); setShowSalesForm(false); setShowLoanForm(false);
+        setSubView("detail"); setShowSalesForm(false); setShowLoanForm(false);
       }
     } catch { }
   }, [managers]);
@@ -3916,7 +3926,7 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
     }));
     return sourceLeads.map((lead: any) => {
       const lf = fupIndex.get(String(lead.id)) || EMPTY_FUPS;
-      const salesForms = lf.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
+      const salesForms = lf.filter((f: any) => isSalesFormNote(f.message));
       const latestMsg = salesForms.length > 0 ? salesForms[salesForms.length - 1].message : "";
       const g = (field: string) => {
         if (!latestMsg) return "Pending";
@@ -4020,16 +4030,6 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
     setVisibleCount(20);
   }, [activeSection, selectedManager?.name]);
   // Helpers for Forms
-  const prefillSalesForm = (targetLead?: any) => {
-    const l = targetLead || selectedLead;
-    if (!l) return;
-    const fups = followUps.filter((f: any) => String(f.leadId) === String(l.id));
-    const sf = fups.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
-    if (sf.length === 0) return;
-    const msg = sf[sf.length - 1].message;
-    const g = (label: string) => { const m = msg.match(new RegExp(`• ${label}: (.*)`)); return m && m[1].trim() !== "N/A" ? m[1].trim() : ""; };
-    setSalesForm({ propertyType: g("Property Type").toUpperCase(), location: g("Location"), budget: g("Budget").toUpperCase(), useType: g("Use Type"), purchaseDate: g("Planning to Purchase"), loanPlanned: g("Loan Planned"), leadStatus: g("Lead Status"), remark: g("Remark"), siteVisit: "" });
-  };
 
   const handleSendCustomNote = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -4045,7 +4045,7 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
     const hasFiles = attView.snapshotAndClear();
     appendFollowUp(optimistic);
     try {
-      const res = await fetch("/api/followups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ leadId: String(selectedLead.id), salesManagerName: adminUser.name, createdBy: "admin", message: optimistic.message, siteVisitDate: null, clientMessageId }) });
+      const res = await fetch("/api/followups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ leadId: String(selectedLead.id), salesManagerName: adminUser.name, createdBy: "admin", message: optimistic.message, siteVisitDate: null, clientMessageId, hasAttachments: !!hasFiles }) });
       const json = await res.json().catch(() => null);
       reconcileFollowUp(clientMessageId, json?.success && json.data ? json.data : null);
       if (json?.success && json.data?._id && hasFiles) {
@@ -4075,45 +4075,6 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
   // Sending now goes through WhatsAppConversationPanel →
   // POST /api/whatsapp/conversations/:id/messages.
 
-  const handleSalesFormSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!selectedLead) return;
-    const payload = {
-      leadId: String(selectedLead.id),
-      salesManagerName: adminUser.name,
-      formFields: {
-        propertyType: salesForm.propertyType,
-        location: salesForm.location,
-        budget: salesForm.budget,
-        useType: salesForm.useType,
-        purchaseDate: salesForm.purchaseDate,
-        loanPlanned: salesForm.loanPlanned,
-        leadStatus: salesForm.leadStatus,
-        remark: salesForm.remark,
-      },
-      siteVisitDate: salesForm.siteVisit || null,
-    };
-    try {
-      const res = await fetch("/api/sales-form-submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      let json: any = {};
-      try { json = await res.json(); } catch { /* non-JSON */ }
-      if (!res.ok || !json.success) {
-        setToastMsg({ title: json.message || "Failed to submit sales form", icon: <FaCheckCircle />, color: "red" });
-        setTimeout(() => setToastMsg(null), 4000);
-        return;
-      }
-      setShowSalesForm(false);
-      setSalesForm({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "", remark: "" });
-      refetch();
-    } catch {
-      setToastMsg({ title: "Network error submitting sales form", icon: <FaCheckCircle />, color: "red" });
-      setTimeout(() => setToastMsg(null), 4000);
-    }
-  };
 
   const [bookingData, setBookingData] = useState<any>(null);
   const [showBookingView, setShowBookingView] = useState(false);
@@ -4389,6 +4350,11 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
       },
     },
     {
+      key: "sourcing_manager", label: "Sourcing Manager", minWidth: "min-w-[110px] sm:min-w-[140px]",
+      sortValue: (l) => sourcingManagerLabel(l),
+      render: (l, { theme: t }) => <span className={`text-[11px] sm:text-xs ${t.textMuted}`}>{sourcingManagerLabel(l)}</span>,
+    },
+    {
       key: "status", label: "Status", align: "center", minWidth: "min-w-[100px] sm:min-w-[130px]",
       sortValue: (l) => String(l.status || "Assigned").toLowerCase(),
       render: (l) => {
@@ -4642,7 +4608,7 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
                     isLoading={isLoading}
                     formatDate={formatDate}
                     filteredRef={smTableFilteredRef}
-                    onRowClick={(lead) => { isDrillEntryRef.current = false; setSelectedLead(lead); setSubView("detail"); prefillSalesForm(lead); setShowSalesForm(false); setShowLoanForm(false); }}
+                    onRowClick={(lead) => { isDrillEntryRef.current = false; setSelectedLead(lead); setSubView("detail"); setShowSalesForm(false); setShowLoanForm(false); }}
                   />
 
                 </div>
@@ -4725,10 +4691,6 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
                       onReopen={handleReopenLead}
                       showSalesForm={showSalesForm}
                       setShowSalesForm={setShowSalesForm}
-                      salesForm={salesForm}
-                      setSalesForm={setSalesForm}
-                      onSubmitSalesForm={handleSalesFormSubmit}
-                      inputRef={inputRef}
                       showLoanForm={showLoanForm}
                       setShowLoanForm={setShowLoanForm}
                       showCallingButtons
@@ -4849,14 +4811,14 @@ function AdminSalesView({ managers, allLeads, followUps, isLoading, adminUser, r
                                   <div className={`rounded-xl border p-5 flex flex-col ${isDark ? "bg-[#1C1C1E] border-white/40" : "bg-white border-gray-300"}`}>
                                     <h5 className={`text-[11px] font-bold uppercase tracking-widest mb-4 flex items-center gap-2 ${isDark ? "text-[#9E217B]" : "text-[#9E217B]"}`}>
                                       <svg className="w-4 h-4 opacity-70" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                                      Sales Form Summary
+                                      Visit Report Summary
                                     </h5>
                                     {displayedHistory.historicalSalesForm ? (
                                       <div className={`text-[12px] font-medium whitespace-pre-wrap leading-relaxed flex-1 ${isDark ? "text-gray-300" : "text-gray-700"}`}>
-                                        {displayedHistory.historicalSalesForm.replace("📝 Detailed Salesform Submitted:\n", "").trim()}
+                                        {displayedHistory.historicalSalesForm.replace(/^(📝 Detailed Salesform Submitted|🏢 Site Visit & Customer Insights (submitted|updated)):\n/u, "").trim()}
                                       </div>
                                     ) : (
-                                      <p className={`text-[12px] italic flex-1 flex items-center ${isDark ? "text-gray-500" : "text-gray-400"}`}>No Sales Form data available.</p>
+                                      <p className={`text-[12px] italic flex-1 flex items-center ${isDark ? "text-gray-500" : "text-gray-400"}`}>No site visit report available.</p>
                                     )}
                                   </div>
 
@@ -5050,13 +5012,11 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
   const [detailTab, setDetailTab] = useState<"personal" | "loan">("personal");
   const [isClosingModalOpen, setIsClosingModalOpen] = useState(false);
   const followUpEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const attView = useFollowUpAttachments();
 
   // Form States
   const [showSalesForm, setShowSalesForm] = useState(false);
   const [showLoanForm, setShowLoanForm] = useState(false);
-  const [salesForm, setSalesForm] = useState({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "", remark: "" });
   const [customNote, setCustomNote] = useState("");
   const [toastMsg, setToastMsg] = useState<{ title: string; icon: any; color: string } | null>(null);
   const [isWaModalOpen, setIsWaModalOpen] = useState(false);
@@ -5270,7 +5230,7 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
         isDrillEntryRef.current = true;
         setSelectedSiteHead(sh);
         setSelectedLead(drillLead);
-        setSubView("detail"); prefillSalesForm(drillLead); setShowSalesForm(false); setShowLoanForm(false);
+        setSubView("detail"); setShowSalesForm(false); setShowLoanForm(false);
       }
     } catch { }
   }, [siteHeads]);
@@ -5329,7 +5289,7 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
     }));
     return sourceLeads.map((lead: any) => {
       const lf = fupIndex.get(String(lead.id)) || EMPTY_FUPS;
-      const salesForms = lf.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
+      const salesForms = lf.filter((f: any) => isSalesFormNote(f.message));
       const latestMsg = salesForms.length > 0 ? salesForms[salesForms.length - 1].message : "";
       const g = (field: string) => {
         if (!latestMsg) return "Pending";
@@ -5422,16 +5382,6 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
     setVisibleCount(20);
   }, [activeSection, selectedSiteHead?.name]);
   // Helpers for Forms
-  const prefillSalesForm = (targetLead?: any) => {
-    const l = targetLead || selectedLead;
-    if (!l) return;
-    const fups = followUps.filter((f: any) => String(f.leadId) === String(l.id));
-    const sf = fups.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
-    if (sf.length === 0) return;
-    const msg = sf[sf.length - 1].message;
-    const g = (label: string) => { const m = msg.match(new RegExp(`• ${label}: (.*)`)); return m && m[1].trim() !== "N/A" ? m[1].trim() : ""; };
-    setSalesForm({ propertyType: g("Property Type").toUpperCase(), location: g("Location"), budget: g("Budget").toUpperCase(), useType: g("Use Type"), purchaseDate: g("Planning to Purchase"), loanPlanned: g("Loan Planned"), leadStatus: g("Lead Status"), remark: g("Remark"), siteVisit: "" });
-  };
 
   const handleSendCustomNote = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -5447,7 +5397,7 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
     const hasFiles = attView.snapshotAndClear();
     appendFollowUp(optimistic);
     try {
-      const res = await fetch("/api/followups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ leadId: String(selectedLead.id), salesManagerName: adminUser.name, createdBy: "admin", message: optimistic.message, siteVisitDate: null, clientMessageId }) });
+      const res = await fetch("/api/followups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ leadId: String(selectedLead.id), salesManagerName: adminUser.name, createdBy: "admin", message: optimistic.message, siteVisitDate: null, clientMessageId, hasAttachments: !!hasFiles }) });
       const json = await res.json().catch(() => null);
       reconcileFollowUp(clientMessageId, json?.success && json.data ? json.data : null);
       if (json?.success && json.data?._id && hasFiles) {
@@ -5471,45 +5421,6 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
     showToast(`Reminder set for ${selectedLead.name || "lead"}`);
   };
 
-  const handleSalesFormSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!selectedLead) return;
-    const payload = {
-      leadId: String(selectedLead.id),
-      salesManagerName: adminUser.name,
-      formFields: {
-        propertyType: salesForm.propertyType,
-        location: salesForm.location,
-        budget: salesForm.budget,
-        useType: salesForm.useType,
-        purchaseDate: salesForm.purchaseDate,
-        loanPlanned: salesForm.loanPlanned,
-        leadStatus: salesForm.leadStatus,
-        remark: salesForm.remark,
-      },
-      siteVisitDate: salesForm.siteVisit || null,
-    };
-    try {
-      const res = await fetch("/api/sales-form-submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      let json: any = {};
-      try { json = await res.json(); } catch { /* non-JSON */ }
-      if (!res.ok || !json.success) {
-        setToastMsg({ title: json.message || "Failed to submit sales form", icon: <FaCheckCircle />, color: "red" });
-        setTimeout(() => setToastMsg(null), 4000);
-        return;
-      }
-      setShowSalesForm(false);
-      setSalesForm({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "", remark: "" });
-      refetch();
-    } catch {
-      setToastMsg({ title: "Network error submitting sales form", icon: <FaCheckCircle />, color: "red" });
-      setTimeout(() => setToastMsg(null), 4000);
-    }
-  };
 
   // handleBookingSuccess and fetchBookingForLead are defined in the admin panel block above
 
@@ -5695,6 +5606,11 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
         if (!v) return <span className="text-[11px] sm:text-xs italic opacity-35">—</span>;
         return <a href={`tel:${String(v).replace(/[^0-9+]/g, "")}`} onClick={(e) => e.stopPropagation()} className={`font-mono text-[11px] sm:text-xs hover:underline ${t.textMuted}`}>{v}</a>;
       },
+    },
+    {
+      key: "sourcing_manager", label: "Sourcing Manager", minWidth: "min-w-[110px] sm:min-w-[140px]",
+      sortValue: (l) => sourcingManagerLabel(l),
+      render: (l, { theme: t }) => <span className={`text-[11px] sm:text-xs ${t.textMuted}`}>{sourcingManagerLabel(l)}</span>,
     },
     {
       key: "status", label: "Status", align: "center", minWidth: "min-w-[100px] sm:min-w-[130px]",
@@ -5957,7 +5873,7 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
                     isLoading={isLoading}
                     formatDate={formatDate}
                     filteredRef={shTableFilteredRef}
-                    onRowClick={(lead) => { isDrillEntryRef.current = false; setSelectedLead(lead); setSubView("detail"); prefillSalesForm(lead); setShowSalesForm(false); setShowLoanForm(false); }}
+                    onRowClick={(lead) => { isDrillEntryRef.current = false; setSelectedLead(lead); setSubView("detail"); setShowSalesForm(false); setShowLoanForm(false); }}
                   />
 
                 </div>
@@ -6040,10 +5956,6 @@ function AdminSiteHeadView({ siteHeads, allLeads, followUps, isLoading, adminUse
                       onReopen={handleReopenLead}
                       showSalesForm={showSalesForm}
                       setShowSalesForm={setShowSalesForm}
-                      salesForm={salesForm}
-                      setSalesForm={setSalesForm}
-                      onSubmitSalesForm={handleSalesFormSubmit}
-                      inputRef={inputRef}
                       showLoanForm={showLoanForm}
                       setShowLoanForm={setShowLoanForm}
                       showCallingButtons
@@ -6242,14 +6154,12 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
   const [selectedLead, setSelectedLead] = useState<any>(null);
   useLeadFollowUpPolling(selectedLead?.id, mergeLeadFollowUps);
   const followUpEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   // ── Full detail panel state ──────────────────────────────────────────
   const [detailTab, setDetailTab] = useState<"personal" | "loan">("personal");
   const [isClosingModalOpen, setIsClosingModalOpen] = useState(false);
   const [showSalesForm, setShowSalesForm] = useState(false);
   const [showLoanForm, setShowLoanForm] = useState(false);
-  const [salesForm, setSalesForm] = useState({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "", remark: "" });
   const [customNote, setCustomNote] = useState("");
   const attView = useFollowUpAttachments();
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
@@ -6467,7 +6377,7 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
         setSelectedReceptionist(recep);
         setActiveSection("assignedTable");
         setSelectedLead(drillLead);
-        setSubView("detail"); prefillSalesForm(drillLead); setShowSalesForm(false); setShowLoanForm(false);
+        setSubView("detail"); setShowSalesForm(false); setShowLoanForm(false);
       }
     } catch { }
   }, [receptionists]);
@@ -6578,16 +6488,6 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
   );
   const isLeadLocked = !!selectedLead && (selectedLead.status === "Closing" || selectedLead.status === "Closed" || !!selectedLead.closingDate || !!selectedLead.is_lost_lead);
 
-  const prefillSalesForm = (targetLead?: any) => {
-    const l = targetLead || selectedLead;
-    if (!l) return;
-    const fups = followUps.filter((f: any) => String(f.leadId) === String(l.id));
-    const sf = fups.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
-    if (sf.length === 0) return;
-    const msg = sf[sf.length - 1].message;
-    const g = (label: string) => { const m = msg.match(new RegExp(`• ${label}: (.*)`)); return m && m[1].trim() !== "N/A" ? m[1].trim() : ""; };
-    setSalesForm({ propertyType: g("Property Type"), location: g("Location"), budget: g("Budget"), useType: g("Use Type"), purchaseDate: g("Planning to Purchase"), loanPlanned: g("Loan Planned"), leadStatus: g("Lead Status"), remark: g("Remark"), siteVisit: "" });
-  };
 
   const actorName = adminUser?.name || "Admin";
 
@@ -6605,7 +6505,7 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
     const hasFiles = attView.snapshotAndClear();
     appendFollowUp(optimistic);
     try {
-      const res = await fetch("/api/followups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ leadId: String(selectedLead.id), salesManagerName: actorName, createdBy: "admin", message: optimistic.message, siteVisitDate: null, clientMessageId }) });
+      const res = await fetch("/api/followups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ leadId: String(selectedLead.id), salesManagerName: actorName, createdBy: "admin", message: optimistic.message, siteVisitDate: null, clientMessageId, hasAttachments: !!hasFiles }) });
       const json = await res.json().catch(() => null);
       reconcileFollowUp(clientMessageId, json?.success && json.data ? json.data : null);
       if (json?.success && json.data?._id && hasFiles) {
@@ -6629,43 +6529,6 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
     showToast(`Reminder set for ${selectedLead.name || "lead"}`);
   };
 
-  const handleSalesFormSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedLead) return;
-    const payload = {
-      leadId: String(selectedLead.id),
-      salesManagerName: actorName,
-      formFields: {
-        propertyType: salesForm.propertyType,
-        location: salesForm.location,
-        budget: salesForm.budget,
-        useType: salesForm.useType,
-        purchaseDate: salesForm.purchaseDate,
-        loanPlanned: salesForm.loanPlanned,
-        leadStatus: salesForm.leadStatus,
-        remark: salesForm.remark,
-      },
-      siteVisitDate: salesForm.siteVisit || null,
-    };
-    try {
-      const res = await fetch("/api/sales-form-submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      let json: any = {};
-      try { json = await res.json(); } catch { /* non-JSON */ }
-      if (!res.ok || !json.success) {
-        showToast(json.message || "Failed to submit sales form");
-        return;
-      }
-      setShowSalesForm(false);
-      setSalesForm({ propertyType: "", location: "", budget: "", useType: "", purchaseDate: "", loanPlanned: "", siteVisit: "", leadStatus: "", remark: "" });
-      refetch();
-    } catch {
-      showToast("Network error submitting sales form");
-    }
-  };
 
   // handleBookingSuccess and fetchBookingForLead are defined in the admin panel block above
 
@@ -6766,7 +6629,7 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
     }));
     return sourceLeads.map((lead: any) => {
       const lf = fupIndex.get(String(lead.id)) || EMPTY_FUPS;
-      const salesForms = lf.filter((f: any) => f.message?.includes("Detailed Salesform Submitted"));
+      const salesForms = lf.filter((f: any) => isSalesFormNote(f.message));
       const latestMsg = salesForms.length > 0 ? salesForms[salesForms.length - 1].message : "";
       const g = (field: string) => {
         if (!latestMsg) return "Pending";
@@ -6930,6 +6793,11 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
       },
     },
     {
+      key: "sourcing_manager", label: "Sourcing Manager", minWidth: "min-w-[110px] sm:min-w-[140px]",
+      sortValue: (l) => sourcingManagerLabel(l),
+      render: (l, { theme: t }) => <span className={`text-[11px] sm:text-xs ${t.textMuted}`}>{sourcingManagerLabel(l)}</span>,
+    },
+    {
       key: "status", label: "Status", align: "center", minWidth: "min-w-[100px] sm:min-w-[130px]",
       sortValue: (l) => String(l.status || "Assigned").toLowerCase(),
       render: (l) => (
@@ -6991,7 +6859,7 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
       render: (l, { isDark: dk, theme: t }) => (
         <span
           className={`font-bold text-[12px] sm:text-[13px] cursor-pointer hover:underline ${dk ? "hover:text-[#d946a8]" : "hover:text-[#9E217B]"} transition-colors ${t.text}`}
-          onClick={(e) => { e.stopPropagation(); setSelectedLead(l); setSubView("detail"); prefillSalesForm(l); setShowSalesForm(true); setShowLoanForm(false); }}
+          onClick={(e) => { e.stopPropagation(); setSelectedLead(l); setSubView("detail"); setShowSalesForm(true); setShowLoanForm(false); }}
         >
           {l.name}
         </span>
@@ -7277,10 +7145,6 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
                       onReopen={handleReopenLead}
                       showSalesForm={showSalesForm}
                       setShowSalesForm={setShowSalesForm}
-                      salesForm={salesForm}
-                      setSalesForm={setSalesForm}
-                      onSubmitSalesForm={handleSalesFormSubmit}
-                      inputRef={inputRef}
                       showLoanForm={showLoanForm}
                       setShowLoanForm={setShowLoanForm}
                       showCallingButtons
@@ -7491,7 +7355,7 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
                           isLoading={isLoading}
                           formatDate={formatDate}
                           filteredRef={recAssignFilteredRef}
-                          onRowClick={(lead) => { setSelectedLead(lead); setSubView("detail"); prefillSalesForm(lead); setShowSalesForm(false); setShowLoanForm(false); }}
+                          onRowClick={(lead) => { setSelectedLead(lead); setSubView("detail"); setShowSalesForm(false); setShowLoanForm(false); }}
                         />
                       </div>
                     )}
@@ -7517,7 +7381,7 @@ function ReceptionistView({ receptionists, allLeads, followUps, isLoading, refet
                           isLoading={isLoading}
                           formatDate={formatDate}
                           filteredRef={recClosedFilteredRef}
-                          onRowClick={(lead) => { setSelectedLead(lead); setSubView("detail"); prefillSalesForm(lead); setShowSalesForm(false); setShowLoanForm(false); }}
+                          onRowClick={(lead) => { setSelectedLead(lead); setSubView("detail"); setShowSalesForm(false); setShowLoanForm(false); }}
                         />
                       </div>
                     )}

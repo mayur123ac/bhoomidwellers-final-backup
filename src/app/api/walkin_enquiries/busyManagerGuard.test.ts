@@ -16,9 +16,24 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
+// Duplicate lookups run INSIDE the transaction under the (org, phone) advisory
+// lock (lib/leadPhoneLock.ts). The lock itself is exercised against real Postgres
+// in __tests__/walkInAssignment.integration.test.ts; unit tests drive the
+// lookups directly and keep the real 24-hour policy (judgePhoneDuplicate).
+vi.mock("@/lib/leadPhoneLock", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/leadPhoneLock")>("@/lib/leadPhoneLock");
+  return {
+    ...actual,
+    lockLeadPhone: vi.fn(async () => undefined),
+    findPriorLeadsByPhone: vi.fn(async () => []),
+    findRevisitLead: vi.fn(async () => null),
+  };
+});
+
 // ── Module-level capture ──────────────────────────────────────────────────────
 
-vi.mock("@/lib/db", () => ({
+vi.mock("@/lib/db", async () => ({
+  isDbError: (await vi.importActual<typeof import("@/lib/db")>("@/lib/db")).isDbError,
   query: vi.fn(async () => []),
   transaction: vi.fn(),
   recalculateSrNos: vi.fn(),
@@ -76,10 +91,20 @@ vi.mock("@/lib/visitChain", () => ({
   batchGetVisitDepths: vi.fn(async () => new Map()),
 }));
 
-vi.mock("@/lib/walkInQueue", () => ({
-  isManagerEligible: vi.fn(async () => true),
-  processQueueForManager: vi.fn(async () => null),
-}));
+vi.mock("@/lib/walkInQueue", async () => {
+  // Real role bypass (Sales Managers skip the busy check while it is disabled),
+  // delegating to the mocked isManagerEligible for every other role.
+  const { isBusyTrackingBypassedForRole } = await vi.importActual<
+    typeof import("@/lib/salesManagerAvailability")
+  >("@/lib/salesManagerAvailability");
+  const isManagerEligible = vi.fn(async (..._a: any[]) => true);
+  return {
+    isManagerEligible,
+    isAssigneeEligibleForHandover: async (c: any, id: number, org: string, role: string) =>
+      isBusyTrackingBypassedForRole(role) ? true : isManagerEligible(c, id, org),
+    processQueueForManager: vi.fn(async () => null),
+  };
+});
 
 import { query, transaction } from "@/lib/db";
 import { getServerSession } from "@/lib/serverAuth";
@@ -117,7 +142,7 @@ function makeClient(queryFn?: (sql: string, params: any[]) => any) {
       if (sql.includes("SELECT * FROM walkin_enquiries WHERE id")) {
         return { rows: [{ id: 777, organization_id: "org-test" }] };
       }
-      return { rows: [{ id: 99, normalized_role: "sales manager" }] };
+      return { rows: [{ id: 99, normalized_role: "sales manager", is_active: true }] };
     }),
   };
 }
@@ -243,19 +268,36 @@ describe("BUSY manager guard — POST /api/walkin_enquiries backend", () => {
     (globalThis as any).__lastInsertParams = null;
     (globalThis as any).__queueInserted = false;
     mockQuery.mockResolvedValue([] as any);
+    mockIsEligible.mockReset(); // drop unconsumed once-values (SM targets skip it)
     mockIsEligible.mockResolvedValue(true);
     mockTransaction.mockImplementation(async (fn: any) => fn(makeClient()));
     const mod = await import("./route");
     POST = mod.POST;
   });
 
-  // Test 7 — Direct API request to BUSY SM: backend eligibility check fires regardless
-  it("[G7] direct API POST to BUSY SM bypasses frontend but backend still queues via eligibility check", async () => {
+  // TEMPORARY (2026-12-08): Sales Manager busy tracking is disabled
+  // (lib/salesManagerAvailability.ts). The backend guard still applies to Site Heads.
+
+  // Test 7a — SM that would be BUSY under the old rule is assigned immediately
+  it("[G7a] direct API POST to an SM with an open unsubmitted lead → assigned, not queued", async () => {
     mockGetSession.mockResolvedValueOnce(receptionistSession());
-    mockIsEligible.mockResolvedValueOnce(false); // SM is BUSY
+    mockIsEligible.mockResolvedValue(false); // old rule: BUSY
+
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.assignmentStatus).toBe("assigned");
+    expect((globalThis as any).__queueInserted).toBe(false);
+    expect(mockIsEligible).not.toHaveBeenCalled();
+  });
+
+  // Test 7 — Direct API request to BUSY Site Head: backend eligibility check fires regardless
+  it("[G7] direct API POST to BUSY Site Head bypasses frontend but backend still queues via eligibility check", async () => {
+    mockGetSession.mockResolvedValueOnce(receptionistSession());
+    mockIsEligible.mockResolvedValueOnce(false); // Site Head is BUSY
 
     mockTransaction.mockImplementationOnce(async (fn: any) => {
-      const client = makeClient();
+      const client = makeClient((sql) => (sql.includes("normalized_role") ? { rows: [{ id: 99, normalized_role: "site head", is_active: true }] } : undefined));
       return fn(client);
     });
 
@@ -267,8 +309,33 @@ describe("BUSY manager guard — POST /api/walkin_enquiries backend", () => {
     expect(json.pendingSmName).toBe("Amit SM");
   });
 
-  // Test 8 — Concurrent submissions: advisory lock + FIFO queue prevents double-assignment
-  it("[G8] two concurrent receptionist submissions to same SM — second is queued, not assigned", async () => {
+  // Test 8a — Two walk-ins to the same SM: both assigned, each its OWN lead row.
+  // The SM now holds two open leads; nothing is duplicated.
+  it("[G8a] two receptionist submissions to same SM → both assigned, two distinct inserts, no queue", async () => {
+    const inserts: any[][] = [];
+    const client = () => makeClient((sql, params) => {
+      if (sql.includes("INSERT INTO walkin_enquiries")) { inserts.push(params); return { rows: [{ id: 700 + inserts.length }] }; }
+      if (sql.includes("SELECT * FROM walkin_enquiries WHERE id")) return { rows: [{ id: 700 + inserts.length, organization_id: "org-test" }] };
+    });
+    mockTransaction.mockImplementation(async (fn: any) => fn(client()));
+    mockIsEligible.mockResolvedValue(false);
+
+    mockGetSession.mockResolvedValueOnce(receptionistSession());
+    const r1 = await (await POST(makeRequest({ name: "Client A", phone: "9000000001" }))).json();
+    mockGetSession.mockResolvedValueOnce(receptionistSession());
+    const r2 = await (await POST(makeRequest({ name: "Client B", phone: "9000000002" }))).json();
+
+    expect(r1.assignmentStatus).toBe("assigned");
+    expect(r2.assignmentStatus).toBe("assigned");
+    expect(inserts).toHaveLength(2);                       // one row per walk-in
+    expect(inserts.map((p) => p[1])).toEqual(["9000000001", "9000000002"]);
+    expect(inserts.every((p) => p[33] === 99)).toBe(true); // both on the same SM
+    expect((globalThis as any).__queueInserted).toBe(false);
+  });
+
+  // Test 8 — Concurrent submissions: advisory lock + FIFO queue prevents double-assignment (Site Head)
+  it("[G8] two concurrent receptionist submissions to same Site Head — second is queued, not assigned", async () => {
+    mockTransaction.mockImplementation(async (fn: any) => fn(makeClient((sql) => (sql.includes("normalized_role") ? { rows: [{ id: 99, normalized_role: "site head", is_active: true }] } : undefined))));
     // First submission: SM is eligible → assigned immediately
     mockGetSession.mockResolvedValueOnce(receptionistSession());
     mockIsEligible.mockResolvedValueOnce(true);
@@ -280,11 +347,11 @@ describe("BUSY manager guard — POST /api/walkin_enquiries backend", () => {
     vi.clearAllMocks();
     mockQuery.mockResolvedValue([] as any);
 
-    // Second submission: SM now has an unworked lead (no longer eligible)
+    // Second submission: Site Head now has an unworked lead (no longer eligible)
     mockGetSession.mockResolvedValueOnce(receptionistSession());
-    mockIsEligible.mockResolvedValueOnce(false); // SM became BUSY after first submission
+    mockIsEligible.mockResolvedValueOnce(false); // Site Head became BUSY after first submission
     mockTransaction.mockImplementationOnce(async (fn: any) => {
-      const client = makeClient();
+      const client = makeClient((sql) => (sql.includes("normalized_role") ? { rows: [{ id: 99, normalized_role: "site head", is_active: true }] } : undefined));
       return fn(client);
     });
 
@@ -298,13 +365,25 @@ describe("BUSY manager guard — POST /api/walkin_enquiries backend", () => {
   // Test 9 — All existing sequential queue tests still compile/pass (verified by running
   //           the sequentialQueue.test.ts suite alongside this file). This test documents
   //           that no backend logic was changed in this PR — only frontend enforcement was added.
-  it("[G9] isManagerEligible is called (advisory lock + queue logic intact)", async () => {
+  it("[G9] isManagerEligible is called for Site Heads (advisory lock + queue logic intact)", async () => {
     mockGetSession.mockResolvedValueOnce(receptionistSession());
     mockIsEligible.mockResolvedValueOnce(true);
+    mockTransaction.mockImplementationOnce(async (fn: any) => fn(makeClient((sql) => (sql.includes("normalized_role") ? { rows: [{ id: 99, normalized_role: "site head", is_active: true }] } : undefined))));
 
     await POST(makeRequest());
 
     // Verify eligibility was checked — the sequential queue mechanism is active
     expect(mockIsEligible).toHaveBeenCalledOnce();
+  });
+
+  it("[G9a] isManagerEligible is NOT called for Sales Managers; advisory lock still taken", async () => {
+    let locked = false;
+    mockGetSession.mockResolvedValueOnce(receptionistSession());
+    mockTransaction.mockImplementationOnce(async (fn: any) =>
+      fn(makeClient((sql) => { if (sql.includes("pg_advisory_xact_lock")) { locked = true; return { rows: [] }; } })));
+
+    await POST(makeRequest());
+    expect(mockIsEligible).not.toHaveBeenCalled();
+    expect(locked).toBe(true);
   });
 });

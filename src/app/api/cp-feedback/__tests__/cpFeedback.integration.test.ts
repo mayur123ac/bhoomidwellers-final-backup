@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS users (
   id serial PRIMARY KEY, name varchar, username varchar, password varchar, role varchar,
   organization_id uuid REFERENCES organizations(id),
   password_changed_at timestamptz, sessions_revoked_at timestamptz);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active boolean DEFAULT true;
 CREATE TABLE IF NOT EXISTS channel_partners (
   id serial PRIMARY KEY, name varchar, company_name varchar, phone varchar,
   assigned_sourcing_manager_id integer, organization_id uuid REFERENCES organizations(id));
@@ -131,8 +132,9 @@ async function seed(db: import("pg").Pool): Promise<Ids> {
   const lead = async (name: string, org: string, cpId: number | null, ownerId: number | null, smId: number | null) =>
     (await db.query(
       `INSERT INTO walkin_enquiries (sr_no, name, phone, organization_id, channel_partner_id, assigned_to_user_id,
-         sourcing_manager_id, configuration, budget, status)
-       VALUES (1, $1, '9990000000', $2, $3, $4, $5, '2 BHK', '80 LAKH', 'Active') RETURNING id`,
+         sourcing_manager_id, configuration, budget, status, source)
+       VALUES (1, $1, '9990000000', $2, $3, $4, $5, '2 BHK', '80 LAKH', 'Active',
+               CASE WHEN $3::int IS NULL THEN 'Walk-in' ELSE 'Channel Partner' END) RETURNING id`,
       [name, org, cpId, ownerId, smId]
     )).rows[0].id as number;
   const l1 = await lead("Lead One", ORG_A, cp1, U.sam, null);
@@ -571,5 +573,173 @@ describeIfDb("CP Feedback API (real Postgres)", () => {
     const after = (await db.query(`SELECT last_activity_at::text AS t FROM cp_feedback WHERE id = $1`, [fb.id])).rows[0].t;
     expect(after).toBe(before);
     expect((await db.query(`SELECT count(*)::int AS n FROM cp_feedback_replies`)).rows[0].n).toBe(0);
+  });
+
+  // ── Effective Sourcing Manager (Stage 0a-1B) ──────────────────────────────
+  // One rule everywhere: COALESCE(lead.sourcing_manager_id, partner's). Seed: CP One is
+  // sona's, Lead One has no manager of its own (so it inherits sona).
+  describe("effective Sourcing Manager ownership", () => {
+    const setLeadSm = (leadId: number, sm: number | null) =>
+      db.query(`UPDATE walkin_enquiries SET sourcing_manager_id = $2 WHERE id = $1`, [leadId, sm]);
+    const leadIds = async (who: Who, qs: string) =>
+      ((await list(who, qs)).body.data?.items ?? []).map((i: { id: string }) => i.id);
+
+    it("a lead with no manager of its own is read by the partner's manager, and by nobody else", async () => {
+      const fb = await samFeedback();
+      expect((await getOne("sona", fb.id)).status).toBe(200);
+      expect((await getOne("sid", fb.id)).status).toBe(404);
+    });
+
+    it("the lead's own manager takes precedence over the partner's: the CP-level owner loses that lead", async () => {
+      const fb = await samFeedback();
+      await setLeadSm(ids.l1, U.sid);
+      expect((await getOne("sid", fb.id)).status).toBe(200);
+      expect((await getOne("sona", fb.id)).status).toBe(404);
+      expect(await leadIds("sona", `leadId=${ids.l1}`)).toEqual([]);
+      expect(await leadIds("sid", `leadId=${ids.l1}`)).toEqual([fb.id]);
+    });
+
+    it("reassigning the lead moves read access: the previous owner loses it, the new one gains it", async () => {
+      const fb = await samFeedback();
+      await setLeadSm(ids.l1, U.sid);
+      expect((await getOne("sid", fb.id)).status).toBe(200);
+      await setLeadSm(ids.l1, U.sona);
+      expect((await getOne("sid", fb.id)).status).toBe(404);
+      expect((await getOne("sona", fb.id)).status).toBe(200);
+      await setLeadSm(ids.l1, null); // back to inheriting the partner's manager
+      expect((await getOne("sona", fb.id)).status).toBe(200);
+      expect((await getOne("sid", fb.id)).status).toBe(404);
+    });
+
+    it("a Sourcing Manager who owns no lead of the partner is still refused the partner scope", async () => {
+      await samFeedback();
+      expect((await list("sid", `cpId=${ids.cp1}`)).status).toBe(404);
+      await setLeadSm(ids.l1, U.sid);
+      const asSid = await list("sid", `cpId=${ids.cp1}`);
+      expect(asSid.status).toBe(200);
+      expect(asSid.body.data.items).toHaveLength(1);
+      // The CP-level owner still enters the partner, but sees only what they effectively own.
+      const asSona = await list("sona", `cpId=${ids.cp1}`);
+      expect(asSona.status).toBe(200);
+      expect(asSona.body.data.items).toHaveLength(0);
+    });
+
+    it("unread counts follow the same rule", async () => {
+      await samFeedback();
+      expect((await unread("sona")).total).toBe(1);
+      expect((await unread("sid")).total).toBe(0);
+      await setLeadSm(ids.l1, U.sid);
+      expect((await unread("sona")).total).toBe(0);
+      expect((await unread("sid")).total).toBe(1);
+    });
+
+    it("marking read only works for the effective owner", async () => {
+      const fb = await samFeedback();
+      await setLeadSm(ids.l1, U.sid);
+      await as("sona");
+      expect((await json(await r.read.POST(await req("POST", "/x", { feedbackIds: [fb.id] })))).body.data.marked).toBe(0);
+      await as("sid");
+      expect((await json(await r.read.POST(await req("POST", "/x", { feedbackIds: [fb.id] })))).body.data.marked).toBe(1);
+    });
+
+    it("push goes to the lead's effective manager only, not to every manager of the partner", async () => {
+      await setLeadSm(ids.l1, U.sid);
+      await samFeedback();
+      await new Promise((res) => setTimeout(res, 50));
+      expect(pushes.map((p) => p.userId)).toEqual([U.sid]);
+    });
+
+    it("a deactivated Sourcing Manager is not a destination: the send is refused and nothing is stored or pushed", async () => {
+      await db.query(`UPDATE users SET is_active = false WHERE id = $1`, [U.sona]);
+      const res = await post("sam", { leadId: ids.l1, comment: "to nobody" });
+      expect(res.status).toBe(422);
+      expect(res.body.message).toMatch(/no longer active/i);
+      expect(await rowCount(ids.l1)).toBe(0);
+      await new Promise((res2) => setTimeout(res2, 50));
+      expect(pushes).toEqual([]);
+    });
+
+    // ── Composer routing: what a CP Feedback send is allowed to be (server-side re-validation) ──
+    const rowCount = async (leadId: number) =>
+      Number((await db.query(`SELECT count(*) FROM cp_feedback WHERE lead_id = $1`, [leadId])).rows[0].count);
+
+    it("a lead that did not come through a Channel Partner cannot receive a CP Feedback thread", async () => {
+      await db.query(`UPDATE walkin_enquiries SET channel_partner_id = NULL, source = 'Walk-in' WHERE id = $1`, [ids.l1]);
+      const res = await post("admin", { leadId: ids.l1, comment: "generic lead" });
+      expect(res.status).toBe(422);
+      expect(await rowCount(ids.l1)).toBe(0);
+    });
+
+    it("a generic lead that merely HAS a directly assigned Sourcing Manager is still generic", async () => {
+      await db.query(`UPDATE walkin_enquiries SET channel_partner_id = NULL, source = 'Digital', sourcing_manager_id = $2 WHERE id = $1`, [ids.l1, U.sid]);
+      const res = await post("admin", { leadId: ids.l1, comment: "x" });
+      expect(res.status).toBe(422);
+      expect(await rowCount(ids.l1)).toBe(0);
+      await new Promise((res2) => setTimeout(res2, 50));
+      expect(pushes).toEqual([]);
+    });
+
+    it("a partner link with a non-CP source is not CP origin either (never silently promoted)", async () => {
+      await db.query(`UPDATE walkin_enquiries SET source = 'Hoarding' WHERE id = $1`, [ids.l1]);
+      expect((await post("admin", { leadId: ids.l1, comment: "x" })).status).toBe(422);
+      await db.query(`UPDATE walkin_enquiries SET source = 'CP' WHERE id = $1`, [ids.l1]); // bulk-import spelling
+      expect((await post("admin", { leadId: ids.l1, comment: "x" })).status).toBe(201);
+    });
+
+    it("no effective Sourcing Manager at all: refused", async () => {
+      await db.query(`UPDATE channel_partners SET assigned_sourcing_manager_id = NULL WHERE id = $1`, [ids.cp1]);
+      const res = await post("sam", { leadId: ids.l1, comment: "x" });
+      expect(res.status).toBe(422);
+      expect(res.body.message).toMatch(/No Sourcing Manager is assigned/i);
+      expect(await rowCount(ids.l1)).toBe(0);
+    });
+
+    it("a lead-level assignee from another organization, or one who is not a Sourcing Manager, is no destination", async () => {
+      await db.query(`UPDATE walkin_enquiries SET sourcing_manager_id = $2 WHERE id = $1`, [ids.l1, U.headB]); // org B user
+      expect((await post("sam", { leadId: ids.l1, comment: "x" })).status).toBe(422);
+      await db.query(`UPDATE walkin_enquiries SET sourcing_manager_id = $2 WHERE id = $1`, [ids.l1, U.admin]); // same org, wrong role
+      expect((await post("sam", { leadId: ids.l1, comment: "x" })).status).toBe(422);
+      expect(await rowCount(ids.l1)).toBe(0);
+    });
+
+    it("the recipient the sender was shown must still be the effective owner: lead-level beats the partner's", async () => {
+      await setLeadSm(ids.l1, U.sid);
+      const stale = await post("sam", { leadId: ids.l1, comment: "to Sona?", expectSourcingManagerId: U.sona });
+      expect(stale.status).toBe(409);
+      expect(await rowCount(ids.l1)).toBe(0);
+      const ok = await post("sam", { leadId: ids.l1, comment: "to Sid", expectSourcingManagerId: U.sid });
+      expect(ok.status).toBe(201);
+      await new Promise((res) => setTimeout(res, 50));
+      expect(pushes.map((p) => p.userId)).toEqual([U.sid]);
+      expect(await rowCount(ids.l1)).toBe(1);
+    });
+
+    it("partner-level assignment is the fallback when the lead has none", async () => {
+      const ok = await post("sam", { leadId: ids.l1, comment: "fallback", expectSourcingManagerId: U.sona });
+      expect(ok.status).toBe(201);
+      await new Promise((res) => setTimeout(res, 50));
+      expect(pushes.map((p) => p.userId)).toEqual([U.sona]);
+    });
+
+    it("reassignment between render and send: the previous owner is not notified", async () => {
+      await setLeadSm(ids.l1, U.sid); // shown as Sona, now Sid
+      const stale = await post("sam", { leadId: ids.l1, comment: "late", expectSourcingManagerId: U.sona });
+      expect(stale.status).toBe(409);
+      await new Promise((res) => setTimeout(res, 50));
+      expect(pushes).toEqual([]);
+    });
+
+    it("a lead whose partner belongs to another organization has no Sourcing Manager owner", async () => {
+      // Lead Four's partner (CP Three) is in org B. Point org A's lead at it and give it
+      // org A's manager: the organization-scoped join must discard that partner entirely.
+      await db.query(`UPDATE channel_partners SET assigned_sourcing_manager_id = $2 WHERE id = $1`, [ids.cp3, U.sona]);
+      await db.query(`UPDATE walkin_enquiries SET channel_partner_id = NULL WHERE id = $1`, [ids.l3]);
+      const { rows } = await db.query(
+        `SELECT COALESCE(w.sourcing_manager_id, cp.assigned_sourcing_manager_id) AS owner
+           FROM walkin_enquiries w
+           LEFT JOIN channel_partners cp ON cp.id = $2 AND cp.organization_id = w.organization_id
+          WHERE w.id = $1`, [ids.l3, ids.cp3]);
+      expect(rows[0].owner).toBeNull();
+    });
   });
 });

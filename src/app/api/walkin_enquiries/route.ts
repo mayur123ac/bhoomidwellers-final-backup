@@ -1,13 +1,16 @@
 //walkin_enquiries/route.ts
 import { NextResponse } from "next/server";
-import { query, transaction, recalculateSrNos } from "@/lib/db";
+import { query, transaction, recalculateSrNos, isDbError } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { isChannelPartnerSource, resolveChannelPartnerId } from "@/lib/cpCommissionEngine";
 import { claimPartnerForSourcingManager, resolvePartnerOwner } from "@/lib/sourcingAssignment";
 import { getServerSession, getSessionUserId } from "@/lib/serverAuth";
 import { normalizeRole } from "@/lib/cpRbac";
-import { isAssignableRole, RECEPTIONIST_ASSIGNABLE_TARGETS } from "@/lib/leadAuth";
-import { isManagerEligible } from "@/lib/walkInQueue";
+import { RECEPTIONIST_ASSIGNABLE_TARGETS } from "@/lib/leadAuth";
+import { isAssigneeEligibleForHandover } from "@/lib/walkInQueue";
+import { resolveLeadAssignee, parseAssigneeId, ASSIGNEE_ERROR_MESSAGES } from "@/lib/assigneeResolution";
+import { lockLeadPhone, findPriorLeadsByPhone, findRevisitLead, judgePhoneDuplicate, isLeadLockTimeoutError } from "@/lib/leadPhoneLock";
+import { buildDuplicateLeadBody, buildLockTimeoutBody, buildDbUnavailableBody, buildFailedBody } from "@/lib/enquirySubmitOutcome";
 import { notifyCpLeadAssigned } from "@/services/whatsapp.service";
 import { jsonCompressed } from "@/lib/apiResponse";
 import { resolvePhones } from "@/lib/phoneAccess";
@@ -195,7 +198,19 @@ export async function GET(req: Request) {
                 COALESCE(
                   sl.name,
                   def_sl.name
-                ) AS site_location_name
+                ) AS site_location_name,
+                -- Sourcing Manager for CP leads: the enquiry-level owner, else the
+                -- partner-level owner. Organization-scoped on both joins.
+                COALESCE(esm.name, psm.name) AS sourcing_manager_name,
+                -- Sales form submitted: stamped on first submit since 2026-10-10;
+                -- earlier submissions are known from the deal-stage event (the
+                -- historical backfill). Indexed lookup (idx_dso_lead).
+                (w.sales_form_submitted_at IS NOT NULL OR EXISTS (
+                   SELECT 1 FROM deal_stage_outbox o
+                    WHERE o.lead_id = w.id
+                      AND o.organization_id = w.organization_id
+                      AND o.event_type = 'sales_form_submitted'
+                 )) AS sales_form_submitted
          FROM walkin_enquiries w
          LEFT JOIN walk_in_assignment_queue q
            ON q.lead_id = w.id AND q.status = 'pending'
@@ -203,6 +218,12 @@ export async function GET(req: Request) {
            ON sl.id = w.site_location_id
          LEFT JOIN site_locations def_sl
            ON def_sl.organization_id = w.organization_id AND def_sl.is_default = true
+         LEFT JOIN users esm
+           ON esm.id = w.sourcing_manager_id AND esm.organization_id = w.organization_id
+         LEFT JOIN channel_partners lcp
+           ON lcp.id = w.channel_partner_id AND lcp.organization_id = w.organization_id
+         LEFT JOIN users psm
+           ON psm.id = lcp.assigned_sourcing_manager_id AND psm.organization_id = w.organization_id
          WHERE ${where}
          ORDER BY ${orderBy}
          LIMIT ${limitParam} OFFSET ${offsetParam}`,
@@ -272,6 +293,7 @@ export async function POST(req: Request) {
       referral_name,           // ← ADD THIS
       cp_name, cp_company, cp_phone, loan_planned,
       assignedTo,
+      assignedToUserId: assignedToUserIdBody, // ← authoritative assignee id (name is fallback only)
       assigned_receptionist,
       status,
       is_global_shared,
@@ -284,10 +306,19 @@ export async function POST(req: Request) {
       site_location_id,        // ← FK to site_locations; selected in the enquiry form header
     } = body;
 
-    if (!name || !phone || !assignedTo) {
+    const requestedAssigneeId = parseAssigneeId(assignedToUserIdBody);
+    if (!name || !phone || (!assignedTo && requestedAssigneeId === null)) {
       return NextResponse.json(
         { success: false, message: "Missing required fields: name, phone, assignedTo" },
         { status: 400 }
+      );
+    }
+    // A present-but-malformed id is rejected rather than silently falling back
+    // to the name, so a bad client cannot downgrade to name matching.
+    if (assignedToUserIdBody != null && assignedToUserIdBody !== "" && requestedAssigneeId === null) {
+      return NextResponse.json(
+        { success: false, message: "Invalid assignee id.", code: "ASSIGNEE_NOT_FOUND" },
+        { status: 422 }
       );
     }
 
@@ -312,81 +343,18 @@ export async function POST(req: Request) {
     // reject gate: a genuinely new walk-in of someone who was here yesterday is a
     // returning lead, not a duplicate. Within 24 hours it is almost certainly a
     // double-click or a page reload.
+    //
+    // AUTHORITATIVE check runs INSIDE the transaction below, under a per
+    // (organization, phone) advisory lock — see lib/leadPhoneLock.ts. It used to
+    // run here, before the transaction, so simultaneous submissions of the same
+    // phone all passed it and all inserted. The 24-hour policy is unchanged.
     const orgIdForCheck = await getOrganizationId();
-    const priorLeads = await query(
-      `SELECT id, name, assigned_to, created_at,
-              EXTRACT(EPOCH FROM (NOW() - created_at)) AS seconds_ago
-       FROM walkin_enquiries
-       WHERE RIGHT(regexp_replace(phone, '[^0-9]', '', 'g'), 10)
-           = RIGHT(regexp_replace($1, '[^0-9]', '', 'g'), 10)
-         AND organization_id = $2
-       ORDER BY created_at DESC
-       LIMIT 5`,
-      [phone, orgIdForCheck]
-    );
 
-    // Classify
+    // Filled in by the transaction (classification happens under the lock).
     let leadClassification: "UNIQUE" | "DUPLICATE" | "RETURNING_LEAD" = "UNIQUE";
     let returningFromLeadId: number | null = null;
     let returningFromLeadName: string | null = null;
     let returningFromAssignedTo: string | null = null;
-
-    if (priorLeads.length > 0) {
-      const mostRecent = priorLeads[0];
-      const secondsAgo = Number(mostRecent.seconds_ago);
-      if (secondsAgo < 15) {
-        // Within 15 seconds — accidental double-click
-        return NextResponse.json(
-          { success: false, message: "Enquiry has already been submitted." },
-          { status: 409 }
-        );
-      } else if (secondsAgo < 86400) {
-        // Within 24 hours — duplicate, not a returning lead yet
-        return NextResponse.json(
-          { success: false, message: "A lead with this phone number was already created today." },
-          { status: 409 }
-        );
-      } else {
-        // More than 24 hours — only classify as RETURNING_LEAD when the receptionist
-        // explicitly checked the "Mark as Revisit" checkbox. Without it, the lead is
-        // created as UNIQUE even when an older record exists. The client also sends
-        // `revisitLeadId`; we cross-check it against the actual DB match so a
-        // fabricated id cannot be injected — the link always points at the real record.
-        if (isRevisit === true) {
-          leadClassification = "RETURNING_LEAD";
-          // Use the server-resolved mostRecent.id regardless of what the client sent.
-          returningFromLeadId = mostRecent.id;
-          returningFromLeadName = mostRecent.name;
-          returningFromAssignedTo = mostRecent.assigned_to;
-        }
-        // If isRevisit is false/absent → stays UNIQUE, no link set.
-      }
-    }
-
-    // When the receptionist marked a revisit but the primary phone didn't match an
-    // older record (it matched on alt phone, email, or name+address instead), fall
-    // through to multi-field resolution using the client-supplied revisitLeadId.
-    // The server still re-validates: the linked lead must exist, belong to this org,
-    // and be >24h old.
-    if (isRevisit === true && leadClassification !== "RETURNING_LEAD" && revisitLeadId) {
-      const fallbackRows = await query(
-        `SELECT id, name, assigned_to, created_at,
-                EXTRACT(EPOCH FROM (NOW() - created_at)) AS seconds_ago
-         FROM walkin_enquiries
-         WHERE id = $1 AND organization_id = $2
-         LIMIT 1`,
-        [revisitLeadId, orgIdForCheck]
-      );
-      if (fallbackRows.length > 0) {
-        const fb = fallbackRows[0];
-        if (Number(fb.seconds_ago) >= 86400) {
-          leadClassification = "RETURNING_LEAD";
-          returningFromLeadId = fb.id;
-          returningFromLeadName = fb.name;
-          returningFromAssignedTo = fb.assigned_to;
-        }
-      }
-    }
 
     // Effective source is resolved once so the CP gate and the stored value agree.
     const effectiveSource = source || "Direct Walk-in";
@@ -504,30 +472,63 @@ export async function POST(req: Request) {
       // MT-05: resolved once per transaction, on this client.
       const orgId = await getOrganizationId(client);
 
-      // P0-5: Validate that assignedTo names a user whose role can own a lead.
-      // Fetch the role alongside the id so we can reject admin/sourcing-manager
-      // targets without a second round-trip. The org predicate is mandatory —
-      // an attacker cannot route a lead to a manager in another tenant.
-      const assignedToUserRow = assignedTo
-        ? await client.query(
-            `SELECT id, REPLACE(LOWER(TRIM(role)), '_', ' ') AS normalized_role
-             FROM users
-             WHERE organization_id = $1
-               AND LOWER(TRIM(name)) = LOWER(TRIM($2))
-               AND deleted_at IS NULL
-             ORDER BY is_active DESC, id ASC LIMIT 1`,
-            [orgId, assignedTo]
-          )
-        : { rows: [] as { id: number; normalized_role: string }[] };
-
-      if (assignedToUserRow.rows.length > 0) {
-        const targetRole = assignedToUserRow.rows[0].normalized_role;
-        if (!isAssignableRole(targetRole)) {
-          // Return a sentinel instead of throwing so the transaction rolls back
-          // cleanly and we can return the right HTTP status outside.
-          return { invalidTarget: true } as const;
+      // ── Duplicate / returning-lead check, serialised per (org, phone) ───────
+      // Lock FIRST (before any manager lock — order is always phone → manager),
+      // then re-read. A concurrent submission of the same phone waits here until
+      // the first commits, then sees its row and gets 409. Released on
+      // COMMIT/ROLLBACK. Different phones use different keys and do not wait.
+      await lockLeadPhone(client, orgId, String(phone));
+      const priorLeads = await findPriorLeadsByPhone(client, orgId, String(phone));
+      const verdict = judgePhoneDuplicate(priorLeads);
+      if (verdict.duplicate) {
+        return { duplicatePhone: verdict } as const;
+      }
+      // Reset per attempt so nothing leaks between calls of this closure.
+      leadClassification = "UNIQUE";
+      returningFromLeadId = null;
+      returningFromLeadName = null;
+      returningFromAssignedTo = null;
+      // ≥ 24 h match: a RETURNING_LEAD only when the receptionist explicitly
+      // ticked "Mark as Revisit"; the link is always the server-resolved row.
+      if (verdict.olderMatch && isRevisit === true) {
+        leadClassification = "RETURNING_LEAD";
+        returningFromLeadId = verdict.olderMatch.id;
+        returningFromLeadName = verdict.olderMatch.name;
+        returningFromAssignedTo = verdict.olderMatch.assigned_to;
+      }
+      // Revisit ticked but the phone matched nothing older (the match was on alt
+      // phone / email / name+address): re-validate the client's revisitLeadId —
+      // same org, and more than 24 h old.
+      if (isRevisit === true && leadClassification !== "RETURNING_LEAD" && revisitLeadId) {
+        const fb = await findRevisitLead(client, orgId, revisitLeadId);
+        if (fb && Number(fb.seconds_ago) >= 86400) {
+          leadClassification = "RETURNING_LEAD";
+          returningFromLeadId = fb.id;
+          returningFromLeadName = fb.name;
+          returningFromAssignedTo = fb.assigned_to;
         }
       }
+
+      // P0-5 + assignee hardening (2026-12-08): resolve the assignee on the
+      // server. The employee ID is authoritative; the name is a fallback for
+      // callers that send none. Must be ONE active employee of THIS org with a
+      // lead-owning role, else the request is rejected and nothing is written.
+      // Previously the name lookup had no active filter and an unmatched name
+      // was inserted as free text with a NULL user id.
+      const resolution = await resolveLeadAssignee(client, orgId, {
+        id: requestedAssigneeId,
+        name: assignedTo,
+      });
+      if (!resolution.ok) {
+        // Sentinel instead of throw so the transaction rolls back cleanly.
+        return { assigneeError: resolution.code } as const;
+      }
+      const assignee = resolution.assignee;
+      // Canonical display name from the users row, used for every write below.
+      const assigneeName = assignee.name;
+      const assignedToUserRow = {
+        rows: [{ id: assignee.id, normalized_role: assignee.normalizedRole }],
+      };
 
       // P0-6: Derive assigned_receptionist from the session, not from the body.
       // If the session role is receptionist AND they are also the primary
@@ -536,7 +537,7 @@ export async function POST(req: Request) {
       // a receptionist cannot forge another receptionist's name into this field.
       const sessionIsReceptionist = sessionRole === "receptionist";
       const sessionNameLower = actorName.trim().toLowerCase();
-      const assignedToLower = (assignedTo ?? "").trim().toLowerCase();
+      const assignedToLower = assigneeName.trim().toLowerCase();
       const effectiveAssignedReceptionist: string | null =
         sessionIsReceptionist && sessionNameLower && sessionNameLower === assignedToLower
           ? actorName.trim()
@@ -576,7 +577,7 @@ export async function POST(req: Request) {
       // A receptionist may assign to themselves, or to a Sales Manager /
       // Senior Sales Manager / Site Head. Assignment to Admin, Super Admin,
       // Sourcing Manager, or another Receptionist is denied.
-      if (sessionRole === "receptionist" && assignedTo) {
+      if (sessionRole === "receptionist") {
         const isSelf = actorUserId !== null && assignedToUserId === actorUserId;
         const targetRole = assignedToUserRow.rows[0]?.normalized_role ?? "";
         if (!isSelf && !RECEPTIONIST_ASSIGNABLE_TARGETS.has(targetRole)) {
@@ -604,7 +605,9 @@ export async function POST(req: Request) {
           `SELECT pg_advisory_xact_lock(hashtext(concat('wiq_', $1::text, '_', $2::text)))`,
           [orgId, String(assignedToUserId)]
         );
-        const eligible = await isManagerEligible(client, assignedToUserId, orgId);
+        // Sales Managers bypass the busy rule while it is temporarily disabled;
+        // Site Heads are still checked (see lib/salesManagerAvailability.ts).
+        const eligible = await isAssigneeEligibleForHandover(client, assignedToUserId, orgId, targetRole);
         isQueuedAssignment = !eligible;
       }
 
@@ -649,7 +652,7 @@ export async function POST(req: Request) {
 
       // When the enquiry is queued, clear the SM assignment — the lead sits with
       // no owner until processQueueForManager assigns it after the form submit.
-      const effectiveAssignedTo   = isQueuedAssignment ? null : assignedTo;
+      const effectiveAssignedTo   = isQueuedAssignment ? null : assigneeName;
       const effectiveAssignedToId = isQueuedAssignment ? null : assignedToUserId;
       const effectiveStatus       = isQueuedAssignment ? "Pending Assignment" : (status || "Assigned");
 
@@ -791,7 +794,7 @@ export async function POST(req: Request) {
              (organization_id, lead_id, target_sm_user_id, target_sm_name)
            VALUES ($1, $2, $3, $4)
            ON CONFLICT (lead_id) DO NOTHING`,
-          [orgId, newId, assignedToUserId, assignedTo]
+          [orgId, newId, assignedToUserId, assigneeName]
         );
       }
 
@@ -813,8 +816,19 @@ export async function POST(req: Request) {
         "SELECT * FROM walkin_enquiries WHERE id = $1",
         [newId]
       );
-      return { row: finalRes.rows[0], routedByPartner, partnerOwner, isQueuedAssignment };
+      return { row: finalRes.rows[0], routedByPartner, partnerOwner, isQueuedAssignment, assigneeName };
     });
+
+    // Duplicate phone within 24 h — decided under the (org, phone) lock.
+    // Structured: the existing lead's id/date only for roles that can already
+    // list this organization's leads (lib/enquirySubmitOutcome.ts).
+    if (result && "duplicatePhone" in result && result.duplicatePhone) {
+      const v = result.duplicatePhone;
+      return NextResponse.json(
+        buildDuplicateLeadBody({ reason: v.reason, message: v.message, existing: v.existing, sessionRole: session.role }),
+        { status: 409 }
+      );
+    }
 
     // P1-6/FIX-G: receptionist tried to assign to someone other than themselves
     // (ID-based guard runs inside the transaction after the P0-5 user-ID lookup).
@@ -825,13 +839,14 @@ export async function POST(req: Request) {
       );
     }
 
-    // P0-5: sentinel returned when the assignedTo target has a non-assignable role.
-    if (result && "invalidTarget" in result) {
+    // P0-5 + assignee hardening: unknown, inactive, ambiguous or non-assignable
+    // assignee. INVALID_ASSIGNEE_ROLE keeps its original code and status.
+    if (result && "assigneeError" in result && result.assigneeError) {
       return NextResponse.json(
         {
           success: false,
-          message: "The selected assignee does not have a role that can receive leads.",
-          code: "INVALID_ASSIGNEE_ROLE",
+          message: ASSIGNEE_ERROR_MESSAGES[result.assigneeError],
+          code: result.assigneeError,
         },
         { status: 422 }
       );
@@ -923,12 +938,23 @@ export async function POST(req: Request) {
         // was queued; "assigned" means it was handed to the SM immediately.
         assignmentStatus: result.isQueuedAssignment ? "pending" : "assigned",
         // Only present for pending: the intended manager's name for display.
-        pendingSmName: result.isQueuedAssignment ? assignedTo : null,
+        pendingSmName: result.isQueuedAssignment ? result.assigneeName : null,
       },
       { status: 201 }
     );
   } catch (error: any) {
+    // Never return the raw error text: it can carry SQL, constraint and column
+    // names. Details go to the server log only.
+    if (isLeadLockTimeoutError(error)) {
+      console.warn("POST Enquiry: phone lock wait exceeded", { timeoutMs: (error as any).timeoutMs });
+      const body = buildLockTimeoutBody();
+      return NextResponse.json(body, { status: 503, headers: { "Retry-After": String(body.retryAfterSeconds) } });
+    }
     console.error("POST Enquiry Error:", error);
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    if (isDbError(error)) {
+      const body = buildDbUnavailableBody();
+      return NextResponse.json(body, { status: 503, headers: { "Retry-After": String(body.retryAfterSeconds) } });
+    }
+    return NextResponse.json(buildFailedBody(), { status: 500 });
   }
 }

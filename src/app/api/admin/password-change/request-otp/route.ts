@@ -93,9 +93,8 @@ export async function POST(req: NextRequest) {
     // post-login address change, and this is the only way to learn about the
     // verified alternative address stored in notification_preferences.
     //
-    // resolveRecipients() applies the same rules as every other outgoing
-    // notification: primary when send_current_email is on, alternative when
-    // send_alternative_email is on AND alternative_email_verified is true,
+    // resolveRecipients() applies the same rule as every other outgoing
+    // email: the account email AND the alternative email when it is verified,
     // deduplicating when both point at the same mailbox.
     const prefs = await getPreferences(adminId);
     const resolution = prefs
@@ -264,8 +263,8 @@ export async function POST(req: NextRequest) {
 
     const desc =
       deliveredTo.length > 1
-        ? `your admin email addresses`
-        : `your email (${primaryAddress})`;
+        ? `your email addresses (${deliveredTo.join(", ")})`
+        : `your email (${deliveredTo[0]})`;
 
     return NextResponse.json({
       success: true,

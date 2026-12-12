@@ -12,7 +12,7 @@ import { requireSession } from "@/lib/serverAuth";
 import { query } from "@/lib/db";
 import { writeAuditLog, requestContext } from "@/lib/auditLog";
 import { verifyPassword } from "@/lib/passwords";
-import { EmailService } from "@/lib/email/EmailService";
+import { describeDelivery, sendOtpToAllAddresses } from "@/lib/otpDelivery";
 import { isMailConfigured } from "@/lib/email/config";
 import {
   SELF_PW_CHANGE_PURPOSE,
@@ -136,16 +136,18 @@ export async function POST(req: NextRequest) {
 
     // ── Send the email ───────────────────────────────────────────────────────
     const firstName = (name || "").trim().split(/\s+/)[0] || "there";
-    const sendResult = await EmailService.sendOTP(
-      email,
-      {
+    // Sent to the account email AND the verified alternative email.
+    const sendResult = await sendOtpToAllAddresses({
+      userId,
+      accountEmail: email,
+      input: {
         name: firstName,
         code: otp,
         purpose: "change your password",
         expiryMinutes: RESET_OTP_TTL_MINUTES,
       },
-      { userId, ip, userAgent }
-    );
+      context: { userId, ip, userAgent },
+    });
 
     if (!sendResult.delivered) {
       await query(
@@ -170,12 +172,12 @@ export async function POST(req: NextRequest) {
       entityId: String(userId),
       ipAddress: ip,
       userAgent,
-      newValue: { sentTo: email, expiresInMinutes: RESET_OTP_TTL_MINUTES },
+      newValue: { sentTo: sendResult.deliveredTo, expiresInMinutes: RESET_OTP_TTL_MINUTES },
     });
 
     return NextResponse.json({
       success: true,
-      message: `A verification code has been sent to your email (${email}). It expires in ${RESET_OTP_TTL_MINUTES} minutes.`,
+      message: `A verification code has been sent to ${describeDelivery(sendResult.deliveredTo)}. It expires in ${RESET_OTP_TTL_MINUTES} minutes.`,
       mailDelivered: true,
     });
   } catch (err: any) {

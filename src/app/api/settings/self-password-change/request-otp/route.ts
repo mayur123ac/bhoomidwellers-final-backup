@@ -11,7 +11,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/serverAuth";
 import { query } from "@/lib/db";
 import { writeAuditLog, requestContext } from "@/lib/auditLog";
-import { EmailService } from "@/lib/email/EmailService";
+import { getPermissions } from "@/lib/permissions";
+import { describeDelivery, sendOtpToAllAddresses } from "@/lib/otpDelivery";
 import { isMailConfigured } from "@/lib/email/config";
 import {
   SELF_PW_CHANGE_PURPOSE,
@@ -38,8 +39,8 @@ export async function POST(req: NextRequest) {
   const { ip, userAgent } = requestContext(req);
 
   try {
-    const rows = await query<{ permissions: any; email: string; name: string }>(
-      `SELECT permissions, email, name FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+    const rows = await query<{ email: string; name: string }>(
+      `SELECT email, name FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
       [userId]
     );
     if (rows.length === 0) {
@@ -49,8 +50,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { permissions: rawPerms, email, name } = rows[0];
-    const permissions = rawPerms ?? { can_change_password: true };
+    const { email, name } = rows[0];
+    // The admin's switch lives in user_permissions (lib/permissions.ts); there is
+    // no users.permissions column. No row means the role default, which allows it.
+    const permissions = await getPermissions(userId);
     if (!permissions.can_change_password) {
       return NextResponse.json(
         { success: false, message: "Password changes are disabled for your account." },
@@ -108,16 +111,18 @@ export async function POST(req: NextRequest) {
 
     // ── Send the email ─────────────────────────────────────────────────────
     const firstName = (name || "").trim().split(/\s+/)[0] || "there";
-    const sendResult = await EmailService.sendOTP(
-      email,
-      {
+    // Sent to the account email AND the verified alternative email.
+    const sendResult = await sendOtpToAllAddresses({
+      userId,
+      accountEmail: email,
+      input: {
         name: firstName,
         code: otp,
         purpose: "Password change",
         expiryMinutes: RESET_OTP_TTL_MINUTES,
       },
-      { userId, ip, userAgent }
-    );
+      context: { userId, ip, userAgent },
+    });
 
     if (!sendResult.delivered) {
       // Consume the code so it cannot be redeemed without email access.
@@ -145,12 +150,12 @@ export async function POST(req: NextRequest) {
       entityId: String(userId),
       ipAddress: ip,
       userAgent,
-      newValue: { sentTo: email, expiresInMinutes: RESET_OTP_TTL_MINUTES },
+      newValue: { sentTo: sendResult.deliveredTo, expiresInMinutes: RESET_OTP_TTL_MINUTES },
     });
 
     return NextResponse.json({
       success: true,
-      message: `A verification code has been sent to your email (${email}). It expires in ${RESET_OTP_TTL_MINUTES} minutes.`,
+      message: `A verification code has been sent to ${describeDelivery(sendResult.deliveredTo)}. It expires in ${RESET_OTP_TTL_MINUTES} minutes.`,
       mailDelivered: true,
     });
   } catch (err: any) {
