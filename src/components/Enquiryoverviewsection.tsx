@@ -879,9 +879,23 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
             .filter(Boolean) as Column[];
     }, [_tpVisibleCols, colOrder]);
 
+    /* ── internal filter persistence across lead-detail navigation ── */
+    const _eoInt = useMemo(() => {
+        try { return JSON.parse(sessionStorage.getItem("bhoomi_eo_internal") ?? "{}"); }
+        catch { return {}; }
+    }, []);
+    const _saveEOInt = useCallback((patch: Record<string, unknown>) => {
+        try {
+            const cur = JSON.parse(sessionStorage.getItem("bhoomi_eo_internal") ?? "{}");
+            sessionStorage.setItem("bhoomi_eo_internal", JSON.stringify({ ...cur, ...patch }));
+        } catch {}
+    }, []);
+
     /* ── sorting ── */
-    const [sortKey, setSortKey] = useState<string | null>("lead_no");
-    const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+    const [sortKey, _setSortKey] = useState<string | null>(() => _eoInt.sortKey !== undefined ? _eoInt.sortKey : "lead_no");
+    const [sortDir, _setSortDir] = useState<"asc" | "desc">(() => _eoInt.sortDir ?? "desc");
+    const setSortKey = useCallback((v: string | null) => { _saveEOInt({ sortKey: v }); _setSortKey(v); }, [_saveEOInt]);
+    const setSortDir = useCallback((v: "asc" | "desc") => { _saveEOInt({ sortDir: v }); _setSortDir(v); }, [_saveEOInt]);
 
     const applySort = (key: string, dir: "asc" | "desc" | null) => {
         if (dir === null) {
@@ -906,9 +920,26 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
     };
 
     /* ── column value filters ── */
-    const [columnFilters, setColumnFilters] = useState<Map<string, Set<string>>>(
-        () => new Map()
-    );
+    const [columnFilters, _setColumnFilters] = useState<Map<string, Set<string>>>(() => {
+        try {
+            const saved: Record<string, string[]> = JSON.parse(sessionStorage.getItem("bhoomi_eo_internal") ?? "{}").columnFilters ?? {};
+            const m = new Map<string, Set<string>>();
+            for (const [k, v] of Object.entries(saved)) m.set(k, new Set(v));
+            return m;
+        } catch { return new Map(); }
+    });
+    const setColumnFilters = useCallback((v: Map<string, Set<string>> | ((prev: Map<string, Set<string>>) => Map<string, Set<string>>)) => {
+        _setColumnFilters((prev) => {
+            const next = typeof v === "function" ? v(prev) : v;
+            try {
+                const cur = JSON.parse(sessionStorage.getItem("bhoomi_eo_internal") ?? "{}");
+                const obj: Record<string, string[]> = {};
+                for (const [k, s] of next.entries()) obj[k] = [...s];
+                sessionStorage.setItem("bhoomi_eo_internal", JSON.stringify({ ...cur, columnFilters: obj }));
+            } catch {}
+            return next;
+        });
+    }, []);
 
     /* Which column's dropdown is open + the anchor button element */
     const [openFilter, setOpenFilter] = useState<{
@@ -984,8 +1015,25 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
     }, [columnFilteredLeads, sortKey, sortDir]);
 
     /* ── pagination ── */
-    const [page, setPage] = useState(1);
-    const [rowsPerPage, setRowsPerPage] = useState(25);
+    const [page, _setPage] = useState<number>(() => {
+        try { return JSON.parse(sessionStorage.getItem("bhoomi_eo_internal") ?? "{}").page ?? 1; }
+        catch { return 1; }
+    });
+    const setPage = useCallback((v: number | ((p: number) => number)) => {
+        _setPage((prev) => {
+            const next = typeof v === "function" ? v(prev) : v;
+            try {
+                const cur = JSON.parse(sessionStorage.getItem("bhoomi_eo_internal") ?? "{}");
+                sessionStorage.setItem("bhoomi_eo_internal", JSON.stringify({ ...cur, page: next }));
+            } catch {}
+            return next;
+        });
+    }, []);
+    const [rowsPerPage, _setRowsPerPage] = useState<number>(() => {
+        try { return JSON.parse(sessionStorage.getItem("bhoomi_eo_internal") ?? "{}").rowsPerPage ?? 25; }
+        catch { return 25; }
+    });
+    const setRowsPerPage = useCallback((v: number) => { _saveEOInt({ rowsPerPage: v }); _setRowsPerPage(v); }, [_saveEOInt]);
 
     useEffect(() => {
         setPage(1);
@@ -1030,6 +1078,10 @@ export default function EnquiryOverviewSection(props: EnquiryOverviewSectionProp
         columnFilters.size > 0;
 
     const clearFilters = () => {
+        try {
+            sessionStorage.removeItem("bhoomi_eo_filters");
+            sessionStorage.removeItem("bhoomi_eo_internal");
+        } catch {}
         setOverviewSearch("");
         setOverviewSearchColumn("all");
         setLostLeadFilter("all");

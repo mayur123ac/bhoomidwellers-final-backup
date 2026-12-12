@@ -1793,7 +1793,22 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
   const [duplicateIds, setDuplicateIds] = useState<Set<number>>(new Set());
   // leadId -> all leadIds in its duplicate group (for the tooltip)
   const [dupGroupByLeadId, setDupGroupByLeadId] = useState<Map<number, number[]>>(new Map());
-  const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
+  // ── Filter persistence across lead-detail navigation ─────────────────────
+  // DashboardOverview unmounts completely when activeView changes to "sales".
+  // sessionStorage preserves the user's filter choices so they restore on return.
+  const _eoSaved = useMemo(() => {
+    try { return JSON.parse(sessionStorage.getItem("bhoomi_eo_filters") ?? "{}"); }
+    catch { return {}; }
+  }, []);
+  const _saveEOFilter = useCallback((patch: Record<string, unknown>) => {
+    try {
+      const cur = JSON.parse(sessionStorage.getItem("bhoomi_eo_filters") ?? "{}");
+      sessionStorage.setItem("bhoomi_eo_filters", JSON.stringify({ ...cur, ...patch }));
+    } catch {}
+  }, []);
+
+  const [showDuplicatesOnly, _setShowDuplicatesOnly] = useState<boolean>(() => _eoSaved.showDuplicatesOnly ?? false);
+  const setShowDuplicatesOnly = useCallback((v: boolean) => { _saveEOFilter({ showDuplicatesOnly: v }); _setShowDuplicatesOnly(v); }, [_saveEOFilter]);
 
   useEffect(() => {
     fetch("/api/walkin_enquiries/duplicates")
@@ -1999,8 +2014,10 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
   const [hasAutoSelectedRecep, setHasAutoSelectedRecep] = useState(false);
 
   // ── Search states — one per table, completely isolated ────────────────────
-  const [overviewSearch, setOverviewSearch] = useState("");
-  const [overviewSearchColumn, setOverviewSearchColumn] = useState<string>("all");
+  const [overviewSearch, _setOverviewSearch] = useState<string>(() => _eoSaved.overviewSearch ?? "");
+  const setOverviewSearch = useCallback((v: string) => { _saveEOFilter({ overviewSearch: v }); _setOverviewSearch(v); }, [_saveEOFilter]);
+  const [overviewSearchColumn, _setOverviewSearchColumn] = useState<string>(() => _eoSaved.overviewSearchColumn ?? "all");
+  const setOverviewSearchColumn = useCallback((v: string) => { _saveEOFilter({ overviewSearchColumn: v }); _setOverviewSearchColumn(v); }, [_saveEOFilter]);
   const [managerLeadSearch, setManagerLeadSearch] = useState("");
   const [siteHeadLeadSearch, setSiteHeadLeadSearch] = useState("");
   const [recepLeadSearch, setRecepLeadSearch] = useState("");
@@ -2021,8 +2038,10 @@ function DashboardOverview({ managers, siteHeads, allLeads, isLoading, user, the
   const [openMgFilterCol, setOpenMgFilterCol] = useState<string | null>(null);
 
   // Lost Lead filter states
-  const [lostLeadFilter, setLostLeadFilter] = useState<"all" | "active" | "lost">("all");
-  const [showLostLeads, setShowLostLeads] = useState(true);
+  const [lostLeadFilter, _setLostLeadFilter] = useState<"all" | "active" | "lost">(() => _eoSaved.lostLeadFilter ?? "all");
+  const setLostLeadFilter = useCallback((v: "all" | "active" | "lost") => { _saveEOFilter({ lostLeadFilter: v }); _setLostLeadFilter(v); }, [_saveEOFilter]);
+  const [showLostLeads, _setShowLostLeads] = useState<boolean>(() => _eoSaved.showLostLeads ?? true);
+  const setShowLostLeads = useCallback((v: boolean) => { _saveEOFilter({ showLostLeads: v }); _setShowLostLeads(v); }, [_saveEOFilter]);
   const [showNGDLeads, setShowNGDLeads] = useState(true);
 
   // ── Quick Stats card → table filter ───────────────────────────────────────
