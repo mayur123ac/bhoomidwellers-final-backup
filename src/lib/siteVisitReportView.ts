@@ -89,7 +89,8 @@ export function buildReportSections(
       ["Project", r.projectName],
       ["Visit date", formatReportDate(r.visitDate)],
       ["Visit duration", formatReportDuration(r.duration)],
-      ["Number of project visits", r.projectVisitCount],
+      ["Other project visited", r.otherProjectVisited == null ? null : r.otherProjectVisited ? "Yes" : "No"],
+      ["Project code name", r.projectCodeName || null],
       ["Visit planned by", labelOf(PLANNED_BY, r.visitPlannedBy)],
     ]),
     section("Customer Preferences", [

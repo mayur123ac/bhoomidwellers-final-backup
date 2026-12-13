@@ -120,9 +120,10 @@ export type Financials = {
 export type ReportInput = {
   projectId: number | null;
   projectName: string;
+  projectCodeName: string;            // marketing / internal code name for the project
   visitDate: string;                  // YYYY-MM-DD
   duration: { value: number | null; unit: string | null };
-  projectVisitCount: number | null;
+  otherProjectVisited: boolean | null; // did the customer visit another project?
   visitPlannedBy: string | null;
   flats: FlatEntry[];
   directionVastu: string[];
@@ -177,8 +178,8 @@ export const emptyFinancials = (): Financials => ({
 });
 
 export const emptyReport = (): ReportInput => ({
-  projectId: null, projectName: "", visitDate: todayIso(), duration: { value: null, unit: "minutes" },
-  projectVisitCount: 1, visitPlannedBy: null, flats: [emptyFlat()],
+  projectId: null, projectName: "", projectCodeName: "", visitDate: todayIso(), duration: { value: null, unit: "minutes" },
+  otherProjectVisited: null, visitPlannedBy: null, flats: [emptyFlat()],
   directionVastu: [], buildingPreferences: [], buildingPreferencesOther: "", preferredView: "",
   futurePreferredLocation: "", previousSiteVisits: "", developerConnection: null, competitorPlans: [],
   competitorDetails: "", customerBudget: { amount: null, unit: "lakh" }, ownContribution: { amount: null, unit: "lakh" },
@@ -289,12 +290,16 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
     else nextVisitAt = d.toISOString();
   }
 
+  const otherProjectVisited: boolean | null =
+    r.otherProjectVisited == null ? null : typeof r.otherProjectVisited === "boolean" ? r.otherProjectVisited : null;
+
   const value: ReportInput = {
     projectId: id(r.projectId, "projectId"),
     projectName: str(r.projectName, "projectName"),
+    projectCodeName: str(r.projectCodeName, "projectCodeName"),
     visitDate,
     duration: { value: durationValue, unit: durationValue == null ? null : one(r.duration?.unit ?? "minutes", DURATION_UNITS, "durationUnit") },
-    projectVisitCount: num(r.projectVisitCount, "projectVisitCount", { min: 1, max: 999, int: true }),
+    otherProjectVisited,
     visitPlannedBy: one(r.visitPlannedBy, PLANNED_BY, "visitPlannedBy"),
     flats,
     directionVastu,

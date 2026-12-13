@@ -109,7 +109,7 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
     const input: Partial<ReportInput> = {
       projectName: r.project_name ?? "", visitDate: r.visit_date_text,
       duration: { value: r.duration_value == null ? null : Number(r.duration_value), unit: r.duration_unit },
-      projectVisitCount: r.project_visit_count, visitPlannedBy: r.visit_planned_by,
+      otherProjectVisited: r.other_project_visited ?? null, visitPlannedBy: r.visit_planned_by,
       flats: flats.filter((f) => f.report_id === r.id).map((f) => ({
         inventoryUnitId: null, offeredUnitId: null,
         wing: f.wing ?? "", flatNo: f.flat_no ?? "", configuration: f.configuration,

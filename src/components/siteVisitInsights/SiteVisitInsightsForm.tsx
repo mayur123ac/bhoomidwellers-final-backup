@@ -267,7 +267,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   const openReport = useCallback((d: ListData, id: number | "new", defaultProject?: { id: number; name: string }) => {
     const r = typeof id === "number" ? d.reports.find((x) => x.id === id) : null;
     const next = r ? structuredClone(r.report) : {
-      ...SV.emptyReport(), projectVisitCount: d.suggestedVisitCount, visitDate: SV.todayIso(),
+      ...SV.emptyReport(), visitDate: SV.todayIso(),
       ...(defaultProject ? { projectId: defaultProject.id, projectName: defaultProject.name } : {}),
     };
     if (!next.flats.length) next.flats = [SV.emptyFlat()];
@@ -502,7 +502,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
 
       {/* 1 ── Site visit details */}
       <Section n={secNo(1)} title="Site Visit Details" open={!!open[1]} onToggle={() => setOpen((o) => ({ ...o, 1: !o[1] }))} s={s} isDark={isDark}
-        filled={filled([form.projectId, form.visitDate, form.duration.value, form.projectVisitCount, form.visitPlannedBy])}>
+        filled={filled([form.projectId, form.visitDate, form.duration.value, form.otherProjectVisited, form.visitPlannedBy])}>
         {optionsError && (
           <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-[11px] bg-amber-500/10 text-amber-600 border border-amber-500/20">
             <span className="flex-1 min-w-0">{optionsError} Project, flat and supervisor lists are empty until they load.</span>
@@ -511,7 +511,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
         )}
         <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
           <Field label="Project / Building" s={s} error={errors.projectId}>
-            <Select s={s} disabled={ro} value={form.projectId ?? ""} aria-label="Project"
+            <Select s={s} disabled value={form.projectId ?? ""} aria-label="Project"
               onChange={(e) => {
                 const p = options.projects.find((x) => x.id === Number(e.target.value));
                 // Flats picked from the previous project's inventory no longer apply.
@@ -542,9 +542,14 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               </Select>
             </AmountUnit>
           </Field>
-          <Field label="Number of Project Visits" s={s} error={errors.projectVisitCount}>
-            <input type="number" inputMode="numeric" min={1} disabled={ro} value={form.projectVisitCount ?? ""} aria-label="Number of project visits"
-              onChange={(e) => set("projectVisitCount", numOrNull(e.target.value))} className={s.input} />
+          <Field label="Other Project Visited" s={s} error={errors.otherProjectVisited}>
+            <Radio name="Other project visited" disabled={ro} value={form.otherProjectVisited === true ? "yes" : form.otherProjectVisited === false ? "no" : null}
+              options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }]}
+              onChange={(v) => set("otherProjectVisited", v === "yes" ? true : v === "no" ? false : null)} s={s} />
+          </Field>
+          <Field label="Project Code Name" s={s}>
+            <input type="text" disabled={ro} placeholder="Marketing / code name (optional)"
+              value={form.projectCodeName} onChange={(e) => set("projectCodeName", e.target.value)} className={s.input} aria-label="Project code name" />
           </Field>
         </div>
         <Field label="Visit Planned By" s={s} error={errors.visitPlannedBy}>

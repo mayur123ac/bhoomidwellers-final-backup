@@ -120,10 +120,10 @@ function reportDto(r: any, flats: any[], fin: any | undefined, history: any[], v
   const finOk = canSeeFinancials(v, lead, r.created_by_id);
   const internalOk = canSeeInternal(v, r.created_by_id);
   const report: ReportInput = {
-    projectId: r.project_id, projectName: r.project_name ?? "",
+    projectId: r.project_id, projectName: r.project_name ?? "", projectCodeName: r.project_code_name ?? "",
     visitDate: r.visit_date_text,
     duration: { value: r.duration_value == null ? null : Number(r.duration_value), unit: r.duration_unit },
-    projectVisitCount: r.project_visit_count, visitPlannedBy: r.visit_planned_by,
+    otherProjectVisited: r.other_project_visited ?? null, visitPlannedBy: r.visit_planned_by,
     flats: flats.map(flatDto),
     directionVastu: r.direction_vastu ?? [], buildingPreferences: r.building_preferences ?? [],
     buildingPreferencesOther: r.building_preferences_other ?? "", preferredView: r.preferred_view ?? "",
@@ -353,7 +353,7 @@ async function assertOwnedRefs(c: PoolClient, v: Viewer, input: ReportInput, exi
 }
 
 const REPORT_COLS = [
-  "project_id", "project_name", "visit_date", "duration_value", "duration_unit", "project_visit_count", "visit_planned_by",
+  "project_id", "project_name", "project_code_name", "visit_date", "duration_value", "duration_unit", "other_project_visited", "visit_planned_by",
   "direction_vastu", "building_preferences", "building_preferences_other", "preferred_view", "future_preferred_location",
   "previous_site_visits", "developer_connection", "competitor_plans", "competitor_details",
   "customer_budget_amount", "customer_budget_unit", "own_contribution_amount", "own_contribution_unit",
@@ -366,7 +366,7 @@ const REPORT_COLS = [
 const nz = (s: string) => (s ? s : null);
 function reportValues(i: ReportInput): unknown[] {
   return [
-    i.projectId, nz(i.projectName), i.visitDate, i.duration.value, i.duration.unit, i.projectVisitCount, i.visitPlannedBy,
+    i.projectId, nz(i.projectName), nz(i.projectCodeName), i.visitDate, i.duration.value, i.duration.unit, i.otherProjectVisited, i.visitPlannedBy,
     i.directionVastu, i.buildingPreferences, nz(i.buildingPreferencesOther), nz(i.preferredView), nz(i.futurePreferredLocation),
     nz(i.previousSiteVisits), i.developerConnection, i.competitorPlans, nz(i.competitorDetails),
     i.customerBudget.amount, i.customerBudget.unit, i.ownContribution.amount, i.ownContribution.unit,
