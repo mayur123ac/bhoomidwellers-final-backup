@@ -329,12 +329,13 @@ export async function GET(req: Request) {
     // across every organization, which is the single largest leak in this route.
     const orgId = await getOrganizationId();
     const isSalesManager = gate.role === "sales manager";
+    const isReceptionist = gate.role === "receptionist";
     const myName = String(gate.session.name ?? "").trim().toLowerCase();
 
-    // A Sales Manager asking for one lead must own it. Checked on the lead row
-    // itself (organization-scoped), so a foreign or non-existent id is
-    // indistinguishable: both are "Lead not found".
-    if (isSalesManager && leadId) {
+    // Fix 4: receptionist joins sales manager in the per-lead ownership check.
+    // admin and site head remain org-wide. A foreign or non-existent lead id is
+    // indistinguishable from an unowned one — both return "Lead not found".
+    if ((isSalesManager || isReceptionist) && leadId) {
       const leadNum = Number(leadId);
       const owned = Number.isInteger(leadNum) ? await query<any>(
         `SELECT 1 FROM walkin_enquiries w

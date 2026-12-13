@@ -102,7 +102,10 @@ export async function authorizeLeadForSession(
   if (rows.length === 0) return notFound();
   const lead = rows[0];
 
-  if (gate.role === "sales manager") {
+  // Fix 3: receptionist joins sales manager in the per-record ownership check.
+  // admin and site head remain org-wide; every other non-elevated role that
+  // reaches this code path is refused if they don't own the lead.
+  if (gate.role === "sales manager" || gate.role === "receptionist") {
     const ok = canEditLead({
       sessionRole: gate.role,
       sessionUserId: gate.userId,
