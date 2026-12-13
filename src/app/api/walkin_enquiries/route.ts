@@ -791,7 +791,8 @@ export async function POST(req: Request) {
           lead_classification, returning_from_lead_id,
           assigned_to_user_id, assigned_receptionist_user_id, overseeing_site_head_user_id,
           budget_unit, receptionist_submitted,
-          site_location_id
+          site_location_id,
+          assigned_by_user_id, assigned_by_name
         )
         VALUES (
           $1,  $2,  $3,  $4,  $5,  $6,
@@ -807,7 +808,8 @@ export async function POST(req: Request) {
           CASE WHEN $29::int IS NULL THEN NULL ELSE $30 END,
           $31,
           $32, $33,
-          $34, $35, $36, $37, $38, $39
+          $34, $35, $36, $37, $38, $39,
+          $40, $41
         )
         RETURNING id`,
         [
@@ -856,7 +858,9 @@ export async function POST(req: Request) {
           overseeingSiteHeadUserId,           // $36 — integer FK, may be null
           budget_unit || null,                // $37
           isReceptionistToSmPath,             // $38 — true for walk-in sequential pipeline
-          effectiveSiteLocationId,                     // $39 — site location FK (default-resolved)
+          effectiveSiteLocationId,            // $39 — site location FK (default-resolved)
+          actorUserId,                        // $40 — who submitted this enquiry (session FK)
+          actorName,                          // $41 — who submitted this enquiry (session name)
         ]
       );
 

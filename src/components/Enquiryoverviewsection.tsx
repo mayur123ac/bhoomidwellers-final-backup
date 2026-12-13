@@ -629,10 +629,10 @@ const COLUMNS: Column[] = [
         key: "assigned_by",
         label: "Assigned By",
         minWidth: "min-w-[110px] sm:min-w-[140px]",
-        sortValue: (l) => String(l.assigned_receptionist || "").toLowerCase(),
-        filterValue: (l) => { const n = l.assigned_receptionist; return isBlank(n) ? null : String(n).trim(); },
+        sortValue: (l) => String(l.assigned_by_name || "").toLowerCase(),
+        filterValue: (l) => { const n = l.assigned_by_name; return isBlank(n) ? null : String(n).trim(); },
         render: (l, { theme, isDark }) => {
-            const name = l.assigned_receptionist;
+            const name = l.assigned_by_name;
             if (!name) return <span className="text-[11px] sm:text-xs italic opacity-35">—</span>;
             return (
                 <div className="flex flex-col gap-[2px] sm:gap-[3px]">
