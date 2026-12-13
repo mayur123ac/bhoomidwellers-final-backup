@@ -620,7 +620,8 @@ function useOnClickOutsideRecep(ref: React.RefObject<HTMLElement | null>, handle
 
 interface RcpColumnFilterProps {
   column: { key: string; label: string; type?: 'text' | 'number' | 'date' };
-  data: any[];
+  options: string[];
+  loadingOptions: boolean;
   activeFilter: Set<string> | null;
   activeSort: { key: string; direction: 'asc' | 'desc' } | null;
   onApply: (selectedValues: Set<string> | null) => void;
@@ -630,29 +631,28 @@ interface RcpColumnFilterProps {
 }
 
 const RcpColumnFilterDropdown: React.FC<RcpColumnFilterProps> = ({
-  column, data, activeFilter, activeSort, onApply, onSort, onClose, isDark,
+  column, options, loadingOptions, activeFilter, activeSort, onApply, onSort, onClose, isDark,
 }) => {
   const ref = useRef<HTMLDivElement>(null);
   useOnClickOutsideRecep(ref, onClose);
 
-  const uniqueValues = useMemo(() => {
-    const values = new Set<string>();
-    data.forEach(row => {
-      const val = row[column.key];
-      values.add(val === null || val === undefined || val === '' ? '(Blanks)' : String(val));
-    });
-    return Array.from(values).sort();
-  }, [data, column.key]);
-
   const [search, setSearch] = useState('');
   const [tempSelected, setTempSelected] = useState<Set<string>>(
-    activeFilter ? new Set(activeFilter) : new Set(uniqueValues)
+    activeFilter ? new Set(activeFilter) : new Set()
   );
 
+  // When options arrive (async fetch), auto-select-all if no active filter.
+  // The dropdown is remounted on each open so prevHasOptions starts at false.
+  useEffect(() => {
+    if (options.length > 0 && tempSelected.size === 0 && !activeFilter) {
+      setTempSelected(new Set(options));
+    }
+  }, [options]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const filteredValues = useMemo(() => {
-    if (!search) return uniqueValues;
-    return uniqueValues.filter(v => v.toLowerCase().includes(search.toLowerCase()));
-  }, [uniqueValues, search]);
+    if (!search) return options;
+    return options.filter(v => v.toLowerCase().includes(search.toLowerCase()));
+  }, [options, search]);
 
   const allFilteredSelected = filteredValues.length > 0 && filteredValues.every(v => tempSelected.has(v));
   const someFilteredSelected = filteredValues.some(v => tempSelected.has(v)) && !allFilteredSelected;
@@ -671,7 +671,8 @@ const RcpColumnFilterDropdown: React.FC<RcpColumnFilterProps> = ({
   };
 
   const handleApply = () => {
-    onApply(tempSelected.size === uniqueValues.length ? null : tempSelected);
+    const allSelected = options.length > 0 && options.every(v => tempSelected.has(v));
+    onApply(allSelected ? null : tempSelected);
     onClose();
   };
 
@@ -714,22 +715,28 @@ const RcpColumnFilterDropdown: React.FC<RcpColumnFilterProps> = ({
       </div>
 
       <div className={`max-h-48 overflow-y-auto px-2 pb-2 ${baseText}`}>
-        <label className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer ${hoverBg}`}>
-          <input type="checkbox" checked={allFilteredSelected}
-            ref={input => { if (input) input.indeterminate = someFilteredSelected; }}
-            onChange={toggleSelectAll}
-            className="rounded border-gray-300 text-[#007AFF] focus:ring-[#007AFF]" />
-          <span className="text-xs font-semibold">(Select All)</span>
-        </label>
-        {filteredValues.map(val => (
-          <label key={val} className={`flex items-center gap-2 px-2 py-1 cursor-pointer rounded-lg ${hoverBg}`}>
-            <input type="checkbox" checked={tempSelected.has(val)} onChange={() => toggleValue(val)}
-              className="rounded border-gray-300 text-[#007AFF] focus:ring-[#007AFF]" />
-            <span className="text-xs truncate">{val}</span>
-          </label>
-        ))}
-        {filteredValues.length === 0 && (
-          <div className={`px-2 py-3 text-center text-xs italic ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>No matches found</div>
+        {loadingOptions ? (
+          <div className={`px-2 py-4 text-center text-xs italic ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>Loading…</div>
+        ) : (
+          <>
+            <label className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer ${hoverBg}`}>
+              <input type="checkbox" checked={allFilteredSelected}
+                ref={input => { if (input) input.indeterminate = someFilteredSelected; }}
+                onChange={toggleSelectAll}
+                className="rounded border-gray-300 text-[#007AFF] focus:ring-[#007AFF]" />
+              <span className="text-xs font-semibold">(Select All)</span>
+            </label>
+            {filteredValues.map(val => (
+              <label key={val} className={`flex items-center gap-2 px-2 py-1 cursor-pointer rounded-lg ${hoverBg}`}>
+                <input type="checkbox" checked={tempSelected.has(val)} onChange={() => toggleValue(val)}
+                  className="rounded border-gray-300 text-[#007AFF] focus:ring-[#007AFF]" />
+                <span className="text-xs truncate">{val}</span>
+              </label>
+            ))}
+            {filteredValues.length === 0 && (
+              <div className={`px-2 py-3 text-center text-xs italic ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>No matches found</div>
+            )}
+          </>
         )}
       </div>
 
@@ -738,8 +745,8 @@ const RcpColumnFilterDropdown: React.FC<RcpColumnFilterProps> = ({
           className={`px-3 py-1.5 text-xs font-medium rounded-lg border ${isDark ? 'border-white/10 text-gray-300 hover:bg-white/5' : 'border-gray-200 text-gray-600 hover:bg-white'}`}>
           Cancel
         </button>
-        <button onClick={handleApply}
-          className={`px-3 py-1.5 text-xs font-medium rounded-lg ${isDark ? 'bg-[#0A84FF] text-white hover:bg-[#0A84FF]/90' : 'bg-[#007AFF] text-white hover:bg-[#0060CC]'}`}>
+        <button onClick={handleApply} disabled={loadingOptions}
+          className={`px-3 py-1.5 text-xs font-medium rounded-lg ${loadingOptions ? 'opacity-50 cursor-not-allowed' : ''} ${isDark ? 'bg-[#0A84FF] text-white hover:bg-[#0A84FF]/90' : 'bg-[#007AFF] text-white hover:bg-[#0060CC]'}`}>
           OK
         </button>
       </div>
@@ -1233,6 +1240,8 @@ export default function ReceptionistDashboard() {
   const [rcpColSort, setRcpColSort] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
   // Which column's filter popover is open
   const [openRcpFilterCol, setOpenRcpFilterCol] = useState<string | null>(null);
+  // Distinct values fetched from server per column (undefined = not yet loaded / loading)
+  const [colDistinctValues, setColDistinctValues] = useState<Record<string, string[] | undefined>>({});
 
   // Centralized Search Logic
   const applySearch = useCallback((leads: any[], query: string, col: string) => {
@@ -3175,7 +3184,28 @@ export default function ReceptionistDashboard() {
                             >
                               <button
                                 type="button"
-                                onClick={e => { e.stopPropagation(); setOpenRcpFilterCol(prev => prev === col.key ? null : col.key); }}
+                                onClick={async e => {
+                                  e.stopPropagation();
+                                  const nextKey = openRcpFilterCol === col.key ? null : col.key;
+                                  setOpenRcpFilterCol(nextKey);
+                                  if (!nextKey) return;
+                                  // sales_form is computed — hardcode options immediately
+                                  if (col.key === 'sales_form') {
+                                    setColDistinctValues(prev => ({ ...prev, [col.key]: ['Submitted', 'Not Submitted'] }));
+                                    return;
+                                  }
+                                  // Mark as loading, then fetch distinct values from DB
+                                  setColDistinctValues(prev => ({ ...prev, [col.key]: undefined }));
+                                  try {
+                                    const qs = new URLSearchParams({ distinct: col.key });
+                                    const res = await fetch(`/api/walkin_enquiries?${qs.toString()}`);
+                                    if (!res.ok) return;
+                                    const json = await res.json();
+                                    setColDistinctValues(prev => ({ ...prev, [col.key]: json.values ?? [] }));
+                                  } catch {
+                                    setColDistinctValues(prev => ({ ...prev, [col.key]: [] }));
+                                  }
+                                }}
                                 className={`group flex items-center gap-1.5 whitespace-nowrap transition-colors ${isFiltered || isSorted
                                   ? (isDark ? 'text-[#0A84FF]' : 'text-[#007AFF]')
                                   : isDark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-500 hover:text-gray-700'
@@ -3198,7 +3228,8 @@ export default function ReceptionistDashboard() {
                               {openRcpFilterCol === col.key && (
                                 <RcpColumnFilterDropdown
                                   column={col}
-                                  data={receptionistLeadsFiltered.map((l: any) => ({ [col.key]: getLeadValueForColRecep(l, col.key) }))}
+                                  options={colDistinctValues[col.key] ?? []}
+                                  loadingOptions={colDistinctValues[col.key] === undefined}
                                   activeFilter={rcpColFilters[col.key] ?? null}
                                   activeSort={rcpColSort?.key === col.key ? rcpColSort : null}
                                   onApply={vals => setRcpColFilters(prev => ({ ...prev, [col.key]: vals }))}

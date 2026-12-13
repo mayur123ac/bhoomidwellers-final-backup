@@ -235,6 +235,31 @@ export async function GET(req: Request) {
       }
     }
 
+    // Distinct values for column-filter dropdown population.
+    // Returns all org-scoped distinct values for the requested column, used to
+    // populate the checkbox list in the Front Desk Log column filter dropdown.
+    const distinctCol = searchParams.get("distinct");
+    if (distinctCol) {
+      const dbExpr = FILTERABLE_COLUMNS[distinctCol];
+      if (!dbExpr) return NextResponse.json({ values: [] });
+      const distinctRows = await query(
+        `SELECT DISTINCT ${dbExpr} AS val
+         FROM walkin_enquiries w
+         LEFT JOIN site_locations sl ON sl.id = w.site_location_id
+         LEFT JOIN users esm ON esm.id = w.sourcing_manager_id AND esm.organization_id = w.organization_id
+         LEFT JOIN channel_partners lcp ON lcp.id = w.channel_partner_id AND lcp.organization_id = w.organization_id
+         LEFT JOIN users psm ON psm.id = lcp.assigned_sourcing_manager_id AND psm.organization_id = w.organization_id
+         WHERE ${where}
+         ORDER BY val NULLS LAST
+         LIMIT 500`,
+        params
+      );
+      const values = distinctRows
+        .map((r: any) => r.val)
+        .filter((v: any) => v != null && String(v).trim() !== '');
+      return NextResponse.json({ values });
+    }
+
     const limitParam = `$${params.length + 1}`;
     const offsetParam = `$${params.length + 2}`;
 
