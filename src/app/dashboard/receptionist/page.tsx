@@ -1408,11 +1408,21 @@ export default function ReceptionistDashboard() {
      Server-side pagination fetches only the requested 35 records per page.
      searchColumn=basic matches name, phone and lead number — so the results
      are the same set, just drawn from the whole organization. */
-  const fetchPage = async (page: number, search = "") => {
+  const fetchPage = async (
+    page: number,
+    search = "",
+    colFilters: Record<string, Set<string> | null> = {},
+    colSort: { key: string; direction: "asc" | "desc" } | null = null,
+  ) => {
     try {
       const offset = (page - 1) * PAGE_SIZE;
       const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (search.trim()) { qs.set("q", search.trim()); qs.set("searchColumn", "basic"); }
+      if (colSort) { qs.set("sortKey", colSort.key); qs.set("sortDir", colSort.direction); }
+      for (const [colKey, allowedVals] of Object.entries(colFilters)) {
+        if (!allowedVals || allowedVals.size === 0) continue;
+        for (const val of allowedVals) qs.append(`filter[${colKey}]`, val);
+      }
       const res = await fetch(`/api/walkin_enquiries?${qs.toString()}`);
       if (!res.ok) return;
       const json = await res.json();
@@ -1458,7 +1468,7 @@ export default function ReceptionistDashboard() {
   const initialLoad = async () => {
     setIsFetchingEnquiries(true);
     setCurrentPage(1);
-    await Promise.all([fetchPage(1, searchRecep), fetchStats()]);
+    await Promise.all([fetchPage(1, searchRecep, rcpColFilters, rcpColSort), fetchStats()]);
     setIsFetchingEnquiries(false);
   };
 
@@ -1468,9 +1478,10 @@ export default function ReceptionistDashboard() {
     const clamped = Math.max(1, Math.min(page, totalPages));
     setCurrentPage(clamped);
     setIsFetchingEnquiries(true);
-    await fetchPage(clamped, searchRecep);
+    await fetchPage(clamped, searchRecep, rcpColFilters, rcpColSort);
     setIsFetchingEnquiries(false);
-  }, [totalPages, searchRecep]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [totalPages, searchRecep, rcpColFilters, rcpColSort]);
 
   /* Re-query from the top when the search term settles. Debounced, because this
      runs on a keystroke and each pass is a round trip; 300 ms is below the point
@@ -1485,11 +1496,21 @@ export default function ReceptionistDashboard() {
     const id = setTimeout(() => {
       setCurrentPage(1);
       setIsFetchingEnquiries(true);
-      fetchPage(1, searchRecep).then(() => setIsFetchingEnquiries(false));
+      fetchPage(1, searchRecep, rcpColFilters, rcpColSort).then(() => setIsFetchingEnquiries(false));
     }, 300);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchRecep]);
+
+  // Re-fetch from page 1 whenever column filters or sort change
+  const didMountColFilter = useRef(false);
+  useEffect(() => {
+    if (!didMountColFilter.current) { didMountColFilter.current = true; return; }
+    setCurrentPage(1);
+    setIsFetchingEnquiries(true);
+    fetchPage(1, searchRecep, rcpColFilters, rcpColSort).then(() => setIsFetchingEnquiries(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rcpColFilters, rcpColSort]);
 
   const fetchSourcingManagers = async () => {
     setIsFetchingSourcingManagers(true);
@@ -2436,33 +2457,9 @@ export default function ReceptionistDashboard() {
   // Search is handled server-side via the `q` param — no client-side filter needed.
   const receptionistLeadsBase = mergedLeads;
 
-  // Apply column-header checkbox filters
-  const receptionistLeadsFiltered = useMemo(() => {
-    let leads = receptionistLeadsBase;
-    for (const [colKey, allowedVals] of Object.entries(rcpColFilters)) {
-      if (!allowedVals) continue;
-      leads = leads.filter((l: any) => {
-        const displayVal = getLeadValueForColRecep(l, colKey);
-        const normalized = displayVal === '' ? '(Blanks)' : displayVal;
-        return allowedVals.has(normalized);
-      });
-    }
-    return leads;
-  }, [receptionistLeadsBase, rcpColFilters]);
-
-  // Apply column-level sort (falls back to default sr_no desc)
-  const receptionistLeads = useMemo(() => {
-    if (rcpColSort) {
-      const { key, direction } = rcpColSort;
-      return [...receptionistLeadsFiltered].sort((a, b) => {
-        const av = getLeadValueForColRecep(a, key);
-        const bv = getLeadValueForColRecep(b, key);
-        const cmp = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
-        return direction === 'asc' ? cmp : -cmp;
-      });
-    }
-    return [...receptionistLeadsFiltered].sort((a: any, b: any) => (Number(b.sr_no) || 0) - (Number(a.sr_no) || 0));
-  }, [receptionistLeadsFiltered, rcpColSort]);
+  // Server already applies column filters and sort — these are the current-page records.
+  const receptionistLeadsFiltered = receptionistLeadsBase;
+  const receptionistLeads = receptionistLeadsBase;
 
   const filteredAssigned = myAssignedLeads.filter((l: any) =>
     (l.name || "").toLowerCase().includes(searchAssigned.toLowerCase()) ||
@@ -3062,12 +3059,8 @@ export default function ReceptionistDashboard() {
                     </h2>
                     <span
                       className={`text-[10px] md:text-[11px] font-medium px-2.5 py-0.5 rounded-full tabular-nums tracking-wide ${isDark ? "bg-white/10 text-gray-300" : "bg-black/5 text-gray-600"}`}
-                      title={receptionistLeads.length !== totalCount ? `${receptionistLeads.length} of ${totalCount} leads loaded` : undefined}
                     >
-                      {receptionistLeads.length.toLocaleString("en-IN")}
-                      {receptionistLeads.length !== totalCount && (
-                        <span className="opacity-50"> / {Number(totalCount || 0).toLocaleString("en-IN")}</span>
-                      )}
+                      {Number(totalCount || 0).toLocaleString("en-IN")}
                     </span>
                   </div>
 

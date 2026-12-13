@@ -39,21 +39,45 @@ export const dynamic = "force-dynamic";
  * They are deliberately absent from the map below, and the dashboard keeps
  * filtering them client-side. Do not add them here without backfilling first.
  */
+// Values are fully table-qualified expressions; the orderBy clause uses them verbatim.
+// Receptionist column key aliases (client_name, date_created, etc.) are included so
+// the Front Desk Log can pass its col.key directly as sortKey without re-mapping.
 const SORTABLE_COLUMNS: Record<string, string> = {
-  lead_no: "sr_no",
-  name: "name",
-  phone: "phone",
-  email: "email",
-  status: "status",
-  source: "source",
-  budget: "budget",
-  configuration: "configuration",
-  assigned_to: "assigned_to",
-  assigned_receptionist: "assigned_receptionist",
-  cp_name: "cp_name",
-  cp_company: "cp_company",
-  created_at: "created_at",
-  enquiry_date: "enquiry_date",
+  lead_no:              "w.sr_no",
+  client_name:          "w.name",
+  name:                 "w.name",
+  phone:                "w.phone",
+  alt_phone:            "w.alt_phone",
+  email:                "w.email",
+  status:               "w.status",
+  source:               "w.source",
+  budget:               "w.budget",
+  configuration:        "w.configuration",
+  assigned_to:          "w.assigned_to",
+  sales_manager:        "w.assigned_to",
+  assigned_receptionist:"w.assigned_receptionist",
+  cp_name:              "w.cp_name",
+  cp_company:           "w.cp_company",
+  cp_phone:             "w.cp_phone",
+  created_at:           "w.created_at",
+  date_created:         "w.created_at",
+  enquiry_date:         "w.enquiry_date",
+  backdated:            "w.enquiry_date",
+  site_location:        "sl.name",
+  sourcing_manager:     "COALESCE(esm.name, psm.name)",
+};
+
+// Columns that can be filtered by value via filter[colKey]=val query params.
+// Values are table-qualified SQL expressions; "(Blanks)" is translated to IS NULL.
+const FILTERABLE_COLUMNS: Record<string, string> = {
+  source:           "w.source",
+  cp_name:          "w.cp_name",
+  cp_company:       "w.cp_company",
+  cp_phone:         "w.cp_phone",
+  sales_manager:    "w.assigned_to",
+  client_name:      "w.name",
+  site_location:    "sl.name",
+  sourcing_manager: "COALESCE(esm.name, psm.name)",
 };
 
 /* Which real columns a given searchColumn looks at. `basic` exists for the
@@ -166,17 +190,50 @@ export async function GET(req: Request) {
       }
     }
 
-    /* Sorting. The column comes from SORTABLE_COLUMNS, never from raw input, and
-       the direction is reduced to one of two literals — so neither can carry
-       anything into the SQL text. Default is unchanged. */
+    /* Sorting. The column expression comes from SORTABLE_COLUMNS (never from raw
+       input), and the direction is reduced to one of two literals — so neither
+       can carry anything into the SQL text. SORTABLE_COLUMNS values are already
+       fully table-qualified, so no w. prefix is added here. Default unchanged. */
     const requestedSort = searchParams.get("sortKey");
     const sortColumn = requestedSort ? SORTABLE_COLUMNS[requestedSort] : undefined;
     const sortDir = searchParams.get("sortDir") === "asc" ? "ASC" : "DESC";
-    // Qualify sort column and tiebreaker with w. — walk_in_assignment_queue also
-    // has `id` and `status`, both of which appear in SORTABLE_COLUMNS.
     const orderBy = sortColumn
-      ? `w.${sortColumn} ${sortDir} NULLS LAST, w.id ${sortDir}`
+      ? `${sortColumn} ${sortDir} NULLS LAST, w.id ${sortDir}`
       : "w.sr_no DESC NULLS LAST";
+
+    /* Column value filters (filter[colKey]=val, repeatable for OR within a column).
+       The column expression comes from FILTERABLE_COLUMNS (never raw input).
+       "(Blanks)" is a UI sentinel translated to IS NULL. */
+    for (const [rcpKey, dbExpr] of Object.entries(FILTERABLE_COLUMNS)) {
+      const vals = searchParams.getAll(`filter[${rcpKey}]`);
+      if (vals.length === 0) continue;
+      const nonBlank = vals.filter(v => v !== "(Blanks)");
+      const includeBlank = vals.includes("(Blanks)");
+      const conds: string[] = [];
+      if (nonBlank.length > 0) {
+        const placeholders = nonBlank.map(v => { params.push(v); return `$${params.length}`; });
+        conds.push(`${dbExpr} IN (${placeholders.join(", ")})`);
+      }
+      if (includeBlank) conds.push(`${dbExpr} IS NULL`);
+      if (conds.length > 0) where += ` AND (${conds.join(" OR ")})`;
+    }
+
+    /* sales_form filter — derived field (sales_form_submitted_at + deal_stage_outbox).
+       Only two meaningful values: "Submitted" / "Not Submitted". */
+    const salesFormFilter = (searchParams.getAll("filter[sales_form]"));
+    if (salesFormFilter.length === 1) {
+      if (salesFormFilter[0] === "Submitted") {
+        where += ` AND (w.sales_form_submitted_at IS NOT NULL OR EXISTS (
+          SELECT 1 FROM deal_stage_outbox o
+           WHERE o.lead_id = w.id AND o.organization_id = w.organization_id
+             AND o.event_type = 'sales_form_submitted'))`;
+      } else if (salesFormFilter[0] === "Not Submitted") {
+        where += ` AND w.sales_form_submitted_at IS NULL AND NOT EXISTS (
+          SELECT 1 FROM deal_stage_outbox o
+           WHERE o.lead_id = w.id AND o.organization_id = w.organization_id
+             AND o.event_type = 'sales_form_submitted')`;
+      }
+    }
 
     const limitParam = `$${params.length + 1}`;
     const offsetParam = `$${params.length + 2}`;
