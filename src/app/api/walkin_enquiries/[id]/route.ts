@@ -44,7 +44,7 @@ export async function GET(
 
   try {
     const session = await getServerSession();
-    if (!session) {
+    if (!session?.role) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
     }
 
@@ -53,16 +53,47 @@ export async function GET(
       return NextResponse.json({ success: false, message: "Invalid lead ID" }, { status: 400 });
     }
 
+    const orgId = await getOrganizationId();
+    const role = normalizeRole(session.role);
+
+    // Fetch ownership columns alongside the loan form fields so canEditLead()
+    // can run without a second round trip. Admin and Site Head are org-wide and
+    // skip the check; every other role (receptionist, sales manager) must own
+    // the lead. We return the same narrow set as before — ownership columns are
+    // stripped before the response is sent.
     const rows = await query(
-      "SELECT id, name, loan_tracking_info FROM walkin_enquiries WHERE id = $1 AND organization_id = $2",
-      [leadId, await getOrganizationId()]
+      `SELECT id, name, loan_tracking_info,
+              assigned_to_user_id, assigned_receptionist_user_id, overseeing_site_head_user_id,
+              assigned_to, assigned_receptionist, overseeing_site_head
+       FROM walkin_enquiries WHERE id = $1 AND organization_id = $2`,
+      [leadId, orgId]
     );
 
     if (rows.length === 0) {
       return NextResponse.json({ success: false, message: "Lead not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, data: rows[0] }, { status: 200 });
+    const lead = rows[0];
+
+    const isOrgWide = role === "admin" || role === "site head";
+    if (!isOrgWide) {
+      const sessionUserId = getSessionUserId(session);
+      const allowed = canEditLead({
+        sessionRole: session.role,
+        sessionUserId,
+        sessionName: String(session.name ?? "").trim(),
+        lead,
+      });
+      if (!allowed) {
+        // Indistinguishable from "not found" to avoid leaking lead existence.
+        return NextResponse.json({ success: false, message: "Lead not found" }, { status: 404 });
+      }
+    }
+
+    return NextResponse.json(
+      { success: true, data: { id: lead.id, name: lead.name, loan_tracking_info: lead.loan_tracking_info } },
+      { status: 200 }
+    );
   } catch (error: any) {
     console.error("[GET /api/walkin_enquiries/[id]]", error);
     return NextResponse.json({ success: false, message: error.message }, { status: 500 });

@@ -1425,7 +1425,7 @@ export default function ReceptionistDashboard() {
   ) => {
     try {
       const offset = (page - 1) * PAGE_SIZE;
-      const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset), myReception: "1" });
       if (search.trim()) { qs.set("q", search.trim()); qs.set("searchColumn", "basic"); }
       if (colSort) { qs.set("sortKey", colSort.key); qs.set("sortDir", colSort.direction); }
       for (const [colKey, allowedVals] of Object.entries(colFilters)) {
@@ -3197,7 +3197,7 @@ export default function ReceptionistDashboard() {
                                   // Mark as loading, then fetch distinct values from DB
                                   setColDistinctValues(prev => ({ ...prev, [col.key]: undefined }));
                                   try {
-                                    const qs = new URLSearchParams({ distinct: col.key });
+                                    const qs = new URLSearchParams({ distinct: col.key, myReception: "1" });
                                     const res = await fetch(`/api/walkin_enquiries?${qs.toString()}`);
                                     if (!res.ok) return;
                                     const json = await res.json();

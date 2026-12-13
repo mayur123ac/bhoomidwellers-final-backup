@@ -190,6 +190,37 @@ export async function GET(req: Request) {
       }
     }
 
+    // ?myReception=1 — scopes the Front Desk Log to leads owned by the current
+    // receptionist. Mirrors the predicate in /api/receptionist/leads and
+    // /api/receptionist/assigned: ID-first on both ownership columns, with a
+    // name-string fallback for pre-migration rows where the FK is still NULL.
+    // Identity is never taken from the request — always from the signed cookie.
+    const myReception = searchParams.get("myReception") === "1";
+    if (myReception) {
+      const sessionUserId = session._id ?? (session as any).id;
+      const hasId = sessionUserId != null && String(sessionUserId).trim() !== "";
+      if (hasId) {
+        params.push(Number(sessionUserId));
+        const idParam = `$${params.length}`;
+        const sessionName = String(session.name ?? "").trim().toLowerCase();
+        if (sessionName) {
+          params.push(sessionName);
+          const nameParam = `$${params.length}`;
+          where += ` AND (
+            w.assigned_receptionist_user_id = ${idParam}
+            OR w.assigned_to_user_id = ${idParam}
+            OR (w.assigned_receptionist_user_id IS NULL AND LOWER(TRIM(w.assigned_receptionist)) = ${nameParam})
+            OR (w.assigned_to_user_id IS NULL AND LOWER(TRIM(w.assigned_to)) = ${nameParam})
+          )`;
+        } else {
+          where += ` AND (
+            w.assigned_receptionist_user_id = ${idParam}
+            OR w.assigned_to_user_id = ${idParam}
+          )`;
+        }
+      }
+    }
+
     /* Sorting. The column expression comes from SORTABLE_COLUMNS (never from raw
        input), and the direction is reduced to one of two literals — so neither
        can carry anything into the SQL text. SORTABLE_COLUMNS values are already
