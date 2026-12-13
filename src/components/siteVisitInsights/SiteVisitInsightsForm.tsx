@@ -511,7 +511,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
         )}
         <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
           <Field label="Project / Building" s={s} error={errors.projectId}>
-            <Select s={s} disabled value={form.projectId ?? ""} aria-label="Project"
+            <Select s={s} disabled={ro} value={form.projectId ?? ""} aria-label="Project"
               onChange={(e) => {
                 const p = options.projects.find((x) => x.id === Number(e.target.value));
                 // Flats picked from the previous project's inventory no longer apply.
@@ -530,7 +530,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             </Select>
           </Field>
           <Field label="Site Visit Date" s={s} error={errors.visitDate}>
-            <input type="date" disabled value={form.visitDate || SV.todayIso()} className={s.input} aria-label="Site visit date" />
+            <input type="date" disabled={ro} value={form.visitDate || SV.todayIso()} onChange={(e) => set("visitDate", e.target.value)} className={s.input} aria-label="Site visit date" />
           </Field>
           <Field label="Duration at Site" s={s} error={errors.duration}>
             <AmountUnit>
