@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getOrganizationId } from "@/lib/tenantContext";
-import { requireSession } from "@/lib/serverAuth";
+import { requireSession, getSessionUserId } from "@/lib/serverAuth";
 import { normalizeRole } from "@/lib/cpRbac";
+import { ownedLeadSql } from "@/lib/leadAuth";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,9 @@ export async function GET() {
     const gate = await requireSession();
     if (!gate.ok) return gate.response;
 
-    if (normalizeRole(gate.session.role) === "sourcing manager") {
+    const role = normalizeRole(gate.session.role);
+
+    if (role === "sourcing manager") {
       return NextResponse.json(
         {
           success: false,
@@ -23,6 +26,23 @@ export async function GET() {
     }
 
     const orgId = await getOrganizationId();
+
+    // Fix 5: receptionists see stats only for their own leads, mirroring the
+    // myReception=1 predicate on the main listing endpoint. Identity comes from
+    // the signed session cookie — never from the request.
+    const isReceptionist = role === "receptionist";
+    const params: any[] = [orgId];
+    let ownershipClause = "";
+
+    if (isReceptionist) {
+      const sessionUserId = getSessionUserId(gate.session);
+      const sessionName = String(gate.session.name ?? "").trim().toLowerCase();
+      if (sessionUserId != null) {
+        params.push(sessionUserId);
+        params.push(sessionName);
+        ownershipClause = ` AND ${ownedLeadSql("w", `$${params.length - 1}`, `$${params.length}`)}`;
+      }
+    }
 
     const rows = await query(
       `SELECT
@@ -36,9 +56,9 @@ export async function GET() {
          COUNT(*) FILTER (
            WHERE lead_classification = 'RETURNING_LEAD'
          )::int AS returning
-       FROM walkin_enquiries
-       WHERE organization_id = $1`,
-      [orgId]
+       FROM walkin_enquiries w
+       WHERE w.organization_id = $1${ownershipClause}`,
+      params
     );
 
     const row = rows[0];
