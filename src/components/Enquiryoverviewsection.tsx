@@ -58,6 +58,32 @@ import React, { useEffect, useMemo, useState, useRef, useCallback } from "react"
 import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
 import { AdjustColumnsPopover } from "@/components/AdjustColumnsPanel";
 
+// ── Deal Stage Chip ───────────────────────────────────────────────────────────
+// 6 stages: Fresh → Contacted → Site Visit → Negotiation → Sales → Booked
+// Colors deliberately distinct so the stage is readable at a glance.
+// Colors validated against HubSpot / Pipedrive / Monday.com conventions:
+// cold → cool → warm (action) → caution → positive → closed-won
+const STAGE_STYLES: Record<string, { dark: string; light: string; dot: string }> = {
+    Fresh:       { dark: "bg-white/[0.05] text-gray-400 border-white/15",           light: "bg-gray-50 text-gray-500 border-gray-200",          dot: "text-gray-400"    },
+    Contacted:   { dark: "bg-blue-500/10 text-blue-300 border-blue-500/30",         light: "bg-blue-50 text-blue-700 border-blue-200",           dot: "text-blue-400"    },
+    "Site Visit":{ dark: "bg-orange-500/10 text-orange-300 border-orange-500/30",   light: "bg-orange-50 text-orange-700 border-orange-200",     dot: "text-orange-400"  },
+    Negotiation: { dark: "bg-amber-500/10 text-amber-300 border-amber-500/30",      light: "bg-amber-50 text-amber-700 border-amber-200",        dot: "text-amber-400"   },
+    Sales:       { dark: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",light: "bg-emerald-50 text-emerald-700 border-emerald-200",  dot: "text-emerald-400" },
+    Booked:      { dark: "bg-violet-500/10 text-violet-300 border-violet-500/30",   light: "bg-violet-50 text-violet-700 border-violet-200",     dot: "text-violet-400"  },
+};
+// Ordinal used for sorting (higher = further in pipeline)
+const STAGE_ORDINAL: Record<string, number> = { Fresh: 1, Contacted: 2, "Site Visit": 3, Negotiation: 4, Sales: 5, Booked: 6 };
+
+function DealStageChip({ stage, isDark }: { stage: string; isDark: boolean }) {
+    const style = STAGE_STYLES[stage] ?? STAGE_STYLES["Fresh"];
+    return (
+        <span className={`inline-flex items-center gap-1.5 rounded-full border font-bold uppercase whitespace-nowrap tracking-wide px-2.5 py-[5px] text-[10px] transition-colors ${isDark ? style.dark : style.light}`}>
+            <span className={`w-[7px] h-[7px] rounded-full bg-current ${style.dot} shrink-0`} aria-hidden />
+            {stage}
+        </span>
+    );
+}
+
 function DraggableTableContainer({ children, className, isDark }: { children: React.ReactNode, className?: string, isDark: boolean }) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const [isDragging, setIsDragging] = useState(false);
@@ -482,12 +508,12 @@ const COLUMNS: Column[] = [
     },
     {
         key: "status",
-        label: "Status",
+        label: "Stage",
         align: "center",
-        minWidth: "min-w-[100px] sm:min-w-[130px]",
-        sortValue: (l) => String(l.status || "Assigned").toLowerCase(),
-        filterValue: (l) => String(l.status || "Assigned").trim(),
-        render: (l, { isDark }) => <StatusChip status={l.status || "Assigned"} isDark={isDark} />,
+        minWidth: "min-w-[110px] sm:min-w-[140px]",
+        sortValue: (l) => STAGE_ORDINAL[l.current_deal_stage] ?? 0,
+        filterValue: (l) => l.current_deal_stage || "Fresh",
+        render: (l, { isDark }) => <DealStageChip stage={l.current_deal_stage || "Fresh"} isDark={isDark} />,
     },
     {
         key: "lost_status",

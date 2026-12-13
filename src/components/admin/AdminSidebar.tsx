@@ -102,17 +102,16 @@ export default function AdminSidebar<T extends AdminNavItem>({
           />
         )}
         <div
-          className={`flex items-center gap-3 px-4.5 py-2.5 rounded-xl transition-all duration-200 relative overflow-hidden ${
-            isActive ? "text-[#d946a8]" : "text-gray-500 hover:text-gray-200"
-          }`}
+          className={`flex items-center gap-3 px-4.5 py-2.5 rounded-xl transition-all duration-200 relative overflow-hidden ${isActive ? "text-[#d946a8]" : "text-gray-500 hover:text-gray-200"
+            }`}
           style={
             isActive
               ? {
-                  background:
-                    "linear-gradient(135deg, rgba(158,33,123,0.22) 0%, rgba(217,70,168,0.07) 100%)",
-                  boxShadow:
-                    "inset 0 0 0 1px rgba(217,70,168,0.28), 0 2px 16px rgba(158,33,123,0.12)",
-                }
+                background:
+                  "linear-gradient(135deg, rgba(158,33,123,0.22) 0%, rgba(217,70,168,0.07) 100%)",
+                boxShadow:
+                  "inset 0 0 0 1px rgba(217,70,168,0.28), 0 2px 16px rgba(158,33,123,0.12)",
+              }
               : {}
           }
         >
@@ -126,17 +125,15 @@ export default function AdminSidebar<T extends AdminNavItem>({
             <div className="absolute inset-0 rounded-xl bg-white/0 group-hover:bg-white/[0.04] transition-colors duration-200" />
           )}
           <div
-            className={`flex-shrink-0 transition-all duration-200 ${
-              isActive ? "text-[#d946a8]" : "text-gray-600 group-hover:text-gray-300"
-            }`}
+            className={`flex-shrink-0 transition-all duration-200 ${isActive ? "text-[#d946a8]" : "text-gray-600 group-hover:text-gray-300"
+              }`}
             style={isActive ? { filter: "drop-shadow(0 0 5px rgba(217,70,168,0.65))" } : {}}
           >
             <item.icon style={{ width: "17px", height: "17px" }} />
           </div>
           <span
-            className={`text-[12.5px] font-semibold whitespace-nowrap overflow-hidden transition-all duration-300 ${
-              isActive ? "text-[#d946a8]" : "text-gray-400 group-hover:text-gray-100"
-            }`}
+            className={`text-[12.5px] font-semibold whitespace-nowrap overflow-hidden transition-all duration-300 ${isActive ? "text-[#d946a8]" : "text-gray-400 group-hover:text-gray-100"
+              }`}
             style={{
               maxWidth: labelsVisible ? "140px" : "0px",
               opacity: labelsVisible ? 1 : 0,

@@ -108,6 +108,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
       // leads are messaged from, and it is the screen that explains why that
       // number stops sending once the Business API is connected.
       { href: "/dashboard/settings/whatsapp-integration", label: "WhatsApp Integration", icon: FaWhatsapp },
+      { href: "/dashboard/settings/email-config", label: "Email Configuration", icon: FaEnvelope, adminOnly: true },
       { href: "/dashboard/settings/developer-api", label: "Developer API", icon: FaPlug, adminOnly: true },
       { href: "/dashboard/settings/connected-accounts", label: "Connected Accounts", icon: FaPuzzlePiece, adminOnly: true, status: "planned" },
       { href: "/dashboard/settings/email-senders", label: "Email Senders", icon: FaEnvelope, adminOnly: true, status: "planned" },
@@ -159,10 +160,9 @@ const RAIL: RailItem[] = [
   { id: "monitoring", icon: FaChartPie, label: "Daily Monitor", link: "/dashboard?tab=monitoring" },
   { id: "live_activity", icon: FaSignal, label: "Attendance Tracker", link: "/dashboard?tab=live_activity" },
   { id: "geo", icon: FaMapMarkerAlt, label: "Geo Analytics", link: "/dashboard?tab=geo" },
-  { id: "callers", icon: FaPhoneAlt, label: "Caller Panel", link: "/dashboard/employees?tab=callers" },
+  // { id: "callers", icon: FaPhoneAlt, label: "Caller Panel", link: "/dashboard/employees?tab=callers" },
   { id: "employees", icon: FaIdCard, label: "Add Employee", link: "/dashboard/employees" },
   { id: "notifications", icon: FaWhatsapp, label: "WhatsApp Alerts", link: "/dashboard/employees?tab=notifications" },
-  { id: "email_config", icon: FaEnvelope, label: "Email Configuration", link: "/dashboard/settings/email-config" },
   { id: "creative_studio", icon: FaPalette, label: "AI Creative Studio", link: "/dashboard/employees?tab=creative_studio" },
   { id: "ai", icon: BhoomiAiGlyph, label: "Bhoomi AI", link: "/dashboard/employees?tab=ai", pinned: true },
   { id: "settings", icon: FaCog, label: "Settings", link: "/dashboard/settings", pinned: true },
@@ -236,7 +236,6 @@ const RAIL_GROUPS: Record<string, string> = {
   callers: "Admin",
   employees: "Admin",
   notifications: "Admin",
-  email_config: "Admin",
   creative_studio: "Admin",
 };
 
@@ -490,7 +489,7 @@ export default function SettingsShell({ children }: { children: React.ReactNode 
             Settings item in BOTH rails, so it highlights either way. */}
           <RoleSidebar
             role={user?.role}
-            activeId={pathname === "/dashboard/settings/email-config" ? "email_config" : "settings"}
+            activeId="settings"
             onNavigate={railSelect}
             expanded={isSidebarHovered}
             onExpandedChange={setIsSidebarHovered}
@@ -770,7 +769,7 @@ export default function SettingsShell({ children }: { children: React.ReactNode 
             <AdminMobileDrawer
               open={adminMobileNavOpen}
               onClose={() => setAdminMobileNavOpen(false)}
-              activeId={pathname === "/dashboard/settings/email-config" ? "email_config" : "settings"}
+              activeId="settings"
               onSelect={(item: any) => {
                 setAdminMobileNavOpen(false);
                 if (item.id === "settings") return;

@@ -938,24 +938,40 @@ export function ColumnFilterDropdown({
     // Position the dropdown relative to the anchor element
     useLayoutEffect(() => {
         if (!anchorEl) return;
-        const rect = anchorEl.getBoundingClientRect();
         const DROPDOWN_W = 260;
         const DROPDOWN_H = 380;
-        let top = rect.bottom + 4;
-        let left = rect.left;
 
-        // Flip up if not enough room below
-        if (top + DROPDOWN_H > window.innerHeight - 8) {
-            top = rect.top - DROPDOWN_H - 4;
-        }
-        // Clamp horizontally
-        if (left + DROPDOWN_W > window.innerWidth - 8) {
-            left = window.innerWidth - DROPDOWN_W - 8;
-        }
-        if (left < 8) left = 8;
-        setCoords({ top, left });
-        // Focus the search input once positioned
+        const reposition = () => {
+            if (!document.body.contains(anchorEl)) return;
+            const rect = anchorEl.getBoundingClientRect();
+            let top = rect.bottom + 4;
+            let left = rect.left;
+            if (top + DROPDOWN_H > window.innerHeight - 8) top = rect.top - DROPDOWN_H - 4;
+            if (top < 8) top = 8;
+            if (left + DROPDOWN_W > window.innerWidth - 8) left = window.innerWidth - DROPDOWN_W - 8;
+            if (left < 8) left = 8;
+            setCoords(prev =>
+                prev && Math.abs(prev.top - top) < 0.5 && Math.abs(prev.left - left) < 0.5
+                    ? prev
+                    : { top, left }
+            );
+        };
+
+        reposition();
+        const rafId = requestAnimationFrame(reposition);
         setTimeout(() => searchRef.current?.focus(), 30);
+
+        const handleScroll = (e: Event) => {
+            if (dropRef.current?.contains(e.target as Node)) return;
+            reposition();
+        };
+        window.addEventListener("scroll", handleScroll, true);
+        window.addEventListener("resize", reposition);
+        return () => {
+            cancelAnimationFrame(rafId);
+            window.removeEventListener("scroll", handleScroll, true);
+            window.removeEventListener("resize", reposition);
+        };
     }, [anchorEl]);
 
     // ColumnFilterDropdown only closes via explicit user action (✕, Cancel, OK)
@@ -1029,7 +1045,7 @@ export function ColumnFilterDropdown({
                 ref={dropRef}
                 onClick={(e) => e.stopPropagation()}
                 style={{ top: coords.top, left: coords.left, width: 260, zIndex: 9999 }}
-                className={`fixed left-2 right-auto lg:left-auto lg:right-2 max-w-[calc(100vw-1rem)] shadow-2xl rounded-xl border overflow-hidden animate-[menuIn_150ms_ease-out] ${panelCls}`}
+                className={`fixed max-w-[calc(100vw-1rem)] shadow-2xl rounded-xl border overflow-hidden animate-[menuIn_150ms_ease-out] ${panelCls}`}
                 role="dialog"
                 aria-label={`Filter ${columnLabel}`}
             >

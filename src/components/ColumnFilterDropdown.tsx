@@ -238,6 +238,11 @@ const ColumnFilterDropdown: React.FC<ColumnFilterDropdownProps> = ({
     if (!anchor) return;
 
     const reposition = () => repositionRef.current();
+    // Skip repositioning when the scroll originates inside the dropdown itself
+    const handleScroll = (e: Event) => {
+      if (dropdownRef.current?.contains(e.target as Node)) return;
+      repositionRef.current();
+    };
 
     // 1st pass: position with DROPDOWN_MAX_H estimate (dropdown not yet in DOM)
     reposition();
@@ -249,12 +254,12 @@ const ColumnFilterDropdown: React.FC<ColumnFilterDropdownProps> = ({
     const focusTimer = setTimeout(() => searchRef.current?.focus(), 30);
 
     // Reposition on scroll (capture phase to catch nested scrollable containers) and resize
-    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", reposition);
     return () => {
       cancelAnimationFrame(rafId);
       clearTimeout(focusTimer);
-      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", reposition);
     };
   }, []);

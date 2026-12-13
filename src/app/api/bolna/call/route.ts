@@ -42,9 +42,6 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({} as Record<string, any>));
 
   const leadId = Number.isFinite(Number(body.leadId)) ? Number(body.leadId) : null;
-  const callerLeadId = Number.isFinite(Number(body.callerLeadId))
-    ? Number(body.callerLeadId)
-    : null;
 
   // ── Resolve the number to dial ──
   //
@@ -65,16 +62,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, message: "Lead not found." }, { status: 404 });
     }
     toRaw = rows[0].phone;
-    leadName = rows[0].name;
-  } else if (callerLeadId !== null) {
-    const rows = await query<{ contact_no: string | null; name: string | null }>(
-      `SELECT contact_no, name FROM caller_leads WHERE id = $1 AND organization_id = $2`,
-      [callerLeadId, await getOrganizationId()]
-    );
-    if (rows.length === 0) {
-      return NextResponse.json({ success: false, message: "Lead not found." }, { status: 404 });
-    }
-    toRaw = rows[0].contact_no;
     leadName = rows[0].name;
   } else if (typeof body.to === "string") {
     toRaw = body.to;
@@ -139,7 +126,6 @@ export async function POST(req: NextRequest) {
     const record = await createCallRecord({
       executionId: res.execution_id ?? null,
       leadId,
-      callerLeadId,
       agentId: creds.agentId,
       channel: "phone",
       fromNumber: creds.phoneNumber || null,

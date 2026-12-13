@@ -43,6 +43,8 @@ interface Props extends LeadDetailsTheme {
   /** Unread CP Feedback messages on this lead (badge on the button). */
   cpFeedbackUnread?: number;
   followUpCount?: number;
+  /** Unread follow-ups since last viewed — drives the WhatsApp-style badge. */
+  followUpUnread?: number;
   formatDate: (d: string) => string;
   // Revisit
   isReturningLead?: boolean;
@@ -251,7 +253,7 @@ export default function LeadDetailsHeader({
   lead, permissions, bookingData, dealStageData, isDark, theme,
   onBack, onFillSalesform, onTrackLoan, onMarkClosing,
   onOpenLostModal, onRestore, onReopen, onOpenBookingView, onDeleteLead,
-  onFollowUps, onFeedbackToSM, cpFeedbackUnread, followUpCount, formatDate,
+  onFollowUps, onFeedbackToSM, cpFeedbackUnread, followUpCount, followUpUnread, formatDate,
   isReturningLead, showPrevLead, onTogglePrevLead, isLoadingRevisit, revisitHistory,
 }: Props) {
   const [showMobileActions, setShowMobileActions] = useState(false);
@@ -436,21 +438,15 @@ export default function LeadDetailsHeader({
                 {permissions.canFillSalesform && (
                   <ActionBtn icon={<FaFileAlt />} label="SM Feedback" onClick={onFillSalesform} className={theme.btnPrimary} />
                 )}
-                {permissions.canTrackLoan && (
-                  <ActionBtn icon={<FaCoins />} label="Track Loan" onClick={onTrackLoan} className={theme.btnSecondary} />
-                )}
-                {permissions.canMarkClosing && (
-                  <ActionBtn icon={<FaHandshake />} label="Mark Closing" onClick={onMarkClosing} className={theme.btnWarning} />
-                )}
                 {/* == Revisit toggle (desktop) ===================================== */}
                 {isReturningLead && onTogglePrevLead && (
-                  <div className={`px-3  sm:px-4`}>
+                  <div className={`px-1 sm:px-1`}>
                     <button
                       type="button"
                       onClick={onTogglePrevLead}
                       disabled={isLoadingRevisit && !revisitHistory}
                       className={`relative flex items-center justify-center gap-1.5 
-        h-8 w-8 sm:w-auto sm:h-9 sm:px-3.5 
+        h-8 w-8 sm:w-auto sm:h-9 sm:px-3.5 cursor-pointer
         rounded-[10px] text-[11px] sm:text-xs font-semibold tracking-wide
         transition-all duration-200 ease-in-out
         active:scale-95 shadow-sm border border-black/5 dark:border-white/5
@@ -461,6 +457,13 @@ export default function LeadDetailsHeader({
                     </button>
                   </div>
                 )}
+                {permissions.canTrackLoan && (
+                  <ActionBtn icon={<FaCoins />} label="Track Loan" onClick={onTrackLoan} className={theme.btnSecondary} />
+                )}
+                {permissions.canMarkClosing && (
+                  <ActionBtn icon={<FaHandshake />} label="Mark Closing" onClick={onMarkClosing} className={theme.btnWarning} />
+                )}
+
                 {permissions.canMarkLost && (
                   <ActionBtn icon={<FaFlag />} label="Mark Lost" onClick={onOpenLostModal} className={theme.btnDanger} />
                 )}
@@ -486,6 +489,10 @@ export default function LeadDetailsHeader({
             {/* Divider before follow-ups */}
             {onFollowUps && (
               <>
+                <style>{`
+                  @keyframes fu-badge-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
+                  .fu-badge-pulse{animation:fu-badge-pulse 1.4s ease-in-out infinite}
+                `}</style>
                 <div className={`hidden sm:block w-px h-6 mx-1 self-center ${isDark ? "bg-white/10" : "bg-black/10"}`} />
                 <button
                   type="button"
@@ -496,9 +503,16 @@ export default function LeadDetailsHeader({
                 >
                   <FaPencilAlt className="text-[12px] sm:text-[14px]" />
                   <span className="hidden sm:inline-block whitespace-nowrap">Follow-ups</span>
+                  {/* Total count — always shown so user knows how many exist */}
                   {(followUpCount ?? 0) > 0 && (
-                    <span className="absolute -top-1.5 -right-1.5 sm:static sm:-ml-0.5 min-w-[16px] h-[16px] flex items-center justify-center rounded-full text-[9px] font-bold bg-green-500 text-white px-1 leading-none shadow-sm">
+                    <span className="hidden sm:inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full text-[9px] font-bold bg-white/20 text-white px-1 leading-none">
                       {followUpCount}
+                    </span>
+                  )}
+                  {/* Unread badge — WhatsApp style: green dot, pulses, clears on open */}
+                  {(followUpUnread ?? 0) > 0 && (
+                    <span className="fu-badge-pulse absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#25D366] text-white text-[9px] font-bold flex items-center justify-center shadow-sm ring-2 ring-white/30">
+                      {followUpUnread! > 99 ? "99+" : followUpUnread}
                     </span>
                   )}
                 </button>
@@ -548,11 +562,15 @@ export default function LeadDetailsHeader({
               className="relative font-bold w-8 h-8 rounded-[10px] text-[13px] flex items-center justify-center gap-1.5 shadow-sm active:scale-95 bg-[#9E217B] hover:bg-[#b8268f] text-white border border-black/5 dark:border-white/5"
             >
               <FaPencilAlt />
-              {(followUpCount ?? 0) > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] flex items-center justify-center rounded-full text-[9px] font-bold bg-green-500 text-white px-1 shadow-sm">
+              {(followUpUnread ?? 0) > 0 ? (
+                <span className="fu-badge-pulse absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#25D366] text-white text-[9px] font-bold flex items-center justify-center shadow-sm ring-2 ring-white/30">
+                  {followUpUnread! > 99 ? "99+" : followUpUnread}
+                </span>
+              ) : (followUpCount ?? 0) > 0 ? (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] flex items-center justify-center rounded-full text-[9px] font-bold bg-white/25 text-white px-1 shadow-sm">
                   {followUpCount}
                 </span>
-              )}
+              ) : null}
             </button>
           )}
         </div>

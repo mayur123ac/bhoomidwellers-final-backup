@@ -6,6 +6,7 @@ import {
   FaDesktop, FaWhatsapp,
   FaChartBar, FaComments,
   FaBolt, FaPhone, FaComment, FaEnvelope, FaFolder, FaRobot,
+  FaCheckCircle,
 } from "react-icons/fa";
 import dynamic from "next/dynamic";
 import LeadDetailsHeader from "./LeadDetailsHeader";
@@ -104,6 +105,72 @@ export interface LeadDetailsPanelProps extends LeadDetailsTheme {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
+// Unread follow-up tracking — WhatsApp style
+// ---------------------------------------------------------------------------
+
+const FU_SEEN_KEY = (leadId: number | string) => `fu_seen_${leadId}`;
+
+function getFuSeenTs(leadId: number | string): number {
+  try { return parseInt(localStorage.getItem(FU_SEEN_KEY(leadId)) || "0", 10); }
+  catch { return 0; }
+}
+function markFuSeen(leadId: number | string) {
+  try { localStorage.setItem(FU_SEEN_KEY(leadId), String(Date.now())); }
+  catch { /* storage unavailable */ }
+}
+
+// ---------------------------------------------------------------------------
+// Follow-up Done! achievement popup
+// ---------------------------------------------------------------------------
+
+function FollowUpAchievement({ show }: { show: boolean }) {
+  if (!show) return null;
+  return (
+    <div className="fixed inset-0 pointer-events-none z-[9999] flex items-end justify-center pb-28 sm:pb-20">
+      <style>{`
+        @keyframes fu-achievement-rise {
+          0%   { opacity: 0; transform: translateY(32px) scale(0.82); }
+          18%  { opacity: 1; transform: translateY(-6px) scale(1.06); }
+          30%  { transform: translateY(0) scale(1); }
+          72%  { opacity: 1; transform: translateY(0) scale(1); }
+          100% { opacity: 0; transform: translateY(-18px) scale(0.95); }
+        }
+        @keyframes fu-confetti-1 { 0%{transform:translate(0,0) rotate(0deg);opacity:1} 100%{transform:translate(-28px,-54px) rotate(200deg);opacity:0} }
+        @keyframes fu-confetti-2 { 0%{transform:translate(0,0) rotate(0deg);opacity:1} 100%{transform:translate(18px,-64px) rotate(-160deg);opacity:0} }
+        @keyframes fu-confetti-3 { 0%{transform:translate(0,0) rotate(0deg);opacity:1} 100%{transform:translate(38px,-48px) rotate(120deg);opacity:0} }
+        @keyframes fu-confetti-4 { 0%{transform:translate(0,0) rotate(0deg);opacity:1} 100%{transform:translate(-16px,-70px) rotate(-220deg);opacity:0} }
+        @keyframes fu-confetti-5 { 0%{transform:translate(0,0) rotate(0deg);opacity:1} 100%{transform:translate(50px,-56px) rotate(180deg);opacity:0} }
+        .fu-achievement { animation: fu-achievement-rise 2.4s cubic-bezier(.22,1,.36,1) forwards; }
+        .fu-c1 { animation: fu-confetti-1 2s ease-out 0.1s forwards; }
+        .fu-c2 { animation: fu-confetti-2 2s ease-out 0.2s forwards; }
+        .fu-c3 { animation: fu-confetti-3 2s ease-out 0.05s forwards; }
+        .fu-c4 { animation: fu-confetti-4 2s ease-out 0.15s forwards; }
+        .fu-c5 { animation: fu-confetti-5 2s ease-out 0.25s forwards; }
+      `}</style>
+      <div className="relative">
+        {/* Confetti particles */}
+        <span className="fu-c1 absolute top-1 left-4 w-2.5 h-2.5 rounded-sm bg-yellow-400 opacity-0" />
+        <span className="fu-c2 absolute top-0 right-6 w-2 h-2 rounded-full bg-green-400 opacity-0" />
+        <span className="fu-c3 absolute top-2 right-2 w-3 h-1.5 rounded-sm bg-pink-400 opacity-0" />
+        <span className="fu-c4 absolute top-1 left-10 w-2 h-2.5 rounded-sm bg-blue-400 opacity-0" />
+        <span className="fu-c5 absolute top-0 left-1/2 w-2 h-2 rounded-full bg-orange-400 opacity-0" />
+        {/* Badge */}
+        <div className="fu-achievement flex items-center gap-3 pl-4 pr-5 py-3.5 rounded-2xl shadow-2xl border border-white/10"
+          style={{ background: "linear-gradient(135deg, #1a7f4f 0%, #25D366 100%)" }}>
+          <span className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
+            <FaCheckCircle className="text-white text-xl" />
+          </span>
+          <div>
+            <p className="font-bold text-white text-[15px] leading-tight">Follow-up Done!</p>
+            <p className="text-green-100 text-[12px] mt-0.5">Great work! 🎉 Keep the momentum going.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Calls tab: renders call-type follow-ups using the existing ManualCallBubble
 // ---------------------------------------------------------------------------
 
@@ -182,6 +249,48 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
   const [detailTab, setDetailTab] = useState<"personal" | "loan" | "smfeedback">("personal");
   const [rightPanel, setRightPanel] = useState<"dealstage" | "followups" | "smchat">("dealstage");
   const [activityTab, setActivityTab] = useState<ActivityTab>("updates");
+
+  // ── Unread follow-up count (WhatsApp-style) ──────────────────────────────
+  const [unreadFollowUps, setUnreadFollowUps] = useState(0);
+
+  // Recompute unread whenever followUps list changes or the panel opens/closes
+  useEffect(() => {
+    if (rightPanel === "followups") {
+      markFuSeen(lead.id);
+      setUnreadFollowUps(0);
+      return;
+    }
+    const seenTs = getFuSeenTs(lead.id);
+    const count = followUps.filter((f: any) => {
+      const ts = new Date(f.createdAt || f.created_at || 0).getTime();
+      return ts > seenTs;
+    }).length;
+    setUnreadFollowUps(count);
+  }, [followUps, lead.id, rightPanel]);
+
+  // ── Achievement animation ─────────────────────────────────────────────────
+  const [showAchievement, setShowAchievement] = useState(false);
+
+  const triggerAchievement = useCallback(() => {
+    setShowAchievement(true);
+    setTimeout(() => setShowAchievement(false), 2500);
+  }, []);
+
+  // Wrapped onSendFollowUp — fires achievement after the form is submitted
+  const handleSendFollowUp = useCallback((e: React.FormEvent<HTMLFormElement>) => {
+    onSendFollowUp(e);
+    triggerAchievement();
+  }, [onSendFollowUp, triggerAchievement]);
+
+  // Open follow-ups panel and mark as read
+  const handleFollowUpsToggle = useCallback(() => {
+    const nextPanel = rightPanel === "followups" ? "dealstage" : "followups";
+    setRightPanel(nextPanel);
+    if (nextPanel === "followups") {
+      markFuSeen(lead.id);
+      setUnreadFollowUps(0);
+    }
+  }, [rightPanel, lead.id]);
   // CP Feedback: only roles in the feature see the button (the API enforces it too).
   const canUseCpFeedback = canUseCpFeedbackClient(currentUser?.role) && lead?.source === "Channel Partner";
   const cpFeedbackUnread = useCpFeedbackUnread(canUseCpFeedback);
@@ -255,10 +364,11 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
         onReopen={onReopen}
         onOpenBookingView={onOpenBookingView}
         onDeleteLead={onDeleteLead}
-        onFollowUps={() => setRightPanel(rightPanel === "followups" ? "dealstage" : "followups")}
+        onFollowUps={handleFollowUpsToggle}
         onFeedbackToSM={canUseCpFeedback ? () => setRightPanel(rightPanel === "smchat" ? "dealstage" : "smchat") : undefined}
         cpFeedbackUnread={cpFeedbackUnread.byLead[String(lead?.id)] ?? 0}
         followUpCount={followUps.length}
+        followUpUnread={unreadFollowUps}
         formatDate={formatDate}
         isReturningLead={isReturningLead}
         showPrevLead={showPrevLead}
@@ -488,7 +598,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
                     followUps={followUps}
                     customNote={customNote}
                     setCustomNote={setCustomNote}
-                    onSendNote={onSendFollowUp}
+                    onSendNote={handleSendFollowUp}
                     onDeleteFollowUp={onDeleteFollowUp}
                     onRetryFollowUp={onRetryFollowUp}
                     canDeleteFollowUps={canDeleteFollowUps}
@@ -622,6 +732,9 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
           </div>
         </div>
       </div>
+
+      {/* Achievement popup — fires when a follow-up is successfully submitted */}
+      <FollowUpAchievement show={showAchievement} />
     </div>
   );
 }

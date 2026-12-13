@@ -7,11 +7,15 @@
 // author (or an admin / site head). All permission decisions are made by the
 // server; this component only renders what the API says the user may see.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FaChevronDown, FaPlus, FaTrash, FaTimes, FaHistory, FaLock, FaBuilding } from "react-icons/fa";
 import * as SV from "@/lib/siteVisitInsights";
 import type { FlatEntry, Money, Opt, ReportInput } from "@/lib/siteVisitInsights";
 import * as ED from "@/lib/enquiryDetails";
 import type { EnquiryContext, EnquiryEditable, EnquiryField } from "@/lib/enquiryDetails";
+
+// Provides isDark to custom Select dropdowns without prop-drilling.
+const ThemeCtx = React.createContext(false);
 
 type Theme = Record<string, any>;
 type Unit = { id: number; project_id: number | null; project_name: string; tower: string; wing: string | null; flat_no: string; unit_type: string; floor: number; status: string };
@@ -146,15 +150,133 @@ const toggle = (arr: string[], v: string) => (arr.includes(v) ? arr.filter((x) =
 const numOrNull = (raw: string) => (raw.trim() === "" ? null : Number(raw));
 
 /**
- * Native <select> with one consistent look: fixed height, truncating label,
- * and a chevron that sits centred at the right edge whatever the width. The
- * wrapper (not the select) takes layout classes.
+ * Custom-styled dropdown — replaces native <select> so the panel matches the
+ * form's dark/light theme. Renders via a fixed-position portal so it is never
+ * clipped by the scrollable Shell container. Accepts <option> children exactly
+ * like a native select; onChange receives a synthetic event with the chosen value.
  */
-function Select({ s, className = "", children, ...rest }: React.SelectHTMLAttributes<HTMLSelectElement> & { s: S }) {
+function Select({ s, className = "", children, disabled, value, onChange, "aria-label": ariaLabel }: React.SelectHTMLAttributes<HTMLSelectElement> & { s: S }) {
+  const isDark = React.useContext(ThemeCtx);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 0 });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // Parse <option> children into a plain array.
+  const opts = useMemo((): { value: string; label: string }[] => {
+    const result: { value: string; label: string }[] = [];
+    React.Children.forEach(children, (child) => {
+      if (React.isValidElement(child)) {
+        const p = child.props as { value?: unknown; children?: React.ReactNode };
+        result.push({ value: String(p.value ?? ""), label: String(p.children ?? "") });
+      }
+    });
+    return result;
+  }, [children]);
+
+  const selOpt = opts.find((o) => o.value === String(value ?? ""));
+  const isPlaceholder = !selOpt?.value;
+
+  const openPanel = () => {
+    if (disabled) return;
+    if (!open) {
+      const r = triggerRef.current?.getBoundingClientRect();
+      if (r) setPos({ top: r.bottom + 4, left: r.left, width: r.width });
+      setOpen(true);
+    } else {
+      setOpen(false);
+    }
+  };
+
+  // Close on outside click.
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!triggerRef.current?.contains(e.target as Node) && !panelRef.current?.contains(e.target as Node))
+        setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+
+  // Close on scroll / resize so the panel doesn't drift from its trigger.
+  // Guard: ignore scroll events that originate inside the panel itself
+  // (the user scrolling through the option list to find their flat).
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: Event) => {
+      if (panelRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
+    window.addEventListener("scroll", h, true);
+    window.addEventListener("resize", h);
+    return () => { window.removeEventListener("scroll", h, true); window.removeEventListener("resize", h); };
+  }, [open]);
+
+  const pick = (v: string) => {
+    onChange?.({ target: { value: v } } as React.ChangeEvent<HTMLSelectElement>);
+    setOpen(false);
+  };
+
+  const handleKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") { setOpen(false); return; }
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPanel(); return; }
+    if (!open) return;
+    const cur = opts.findIndex((o) => o.value === String(value ?? ""));
+    if (e.key === "ArrowDown") { e.preventDefault(); const n = opts[Math.min(cur + 1, opts.length - 1)]; if (n) pick(n.value); }
+    if (e.key === "ArrowUp") { e.preventDefault(); const n = opts[Math.max(cur - 1, 0)]; if (n) pick(n.value); }
+  };
+
   return (
     <div className={`relative min-w-0 ${className}`}>
-      <select {...rest} className={s.select}>{children}</select>
-      <FaChevronDown aria-hidden="true" className={`pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9px] ${s.muted}`} />
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        onClick={openPanel}
+        onKeyDown={handleKey}
+        aria-label={ariaLabel as string | undefined}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`${s.select} w-full flex items-center ${isPlaceholder ? "opacity-60" : ""}`}
+      >
+        <span className="flex-1 min-w-0 truncate text-left">{selOpt?.label ?? ""}</span>
+      </button>
+      <FaChevronDown aria-hidden className={`pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[9px] ${s.muted} transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
+
+      {open && typeof document !== "undefined" && createPortal(
+        <div
+          ref={panelRef}
+          role="listbox"
+          aria-label={ariaLabel as string | undefined}
+          style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, zIndex: 9999 }}
+          className={`rounded-xl border overflow-hidden ${isDark ? "bg-[#2C2C2E] border-white/15 shadow-[0_8px_40px_rgba(0,0,0,0.65)]" : "bg-white border-black/10 shadow-[0_8px_40px_rgba(0,0,0,0.14)]"}`}
+        >
+          <div className="max-h-52 overflow-y-auto custom-scrollbar py-1">
+            {opts.map((opt, i) => {
+              const sel = opt.value === String(value ?? "");
+              return (
+                <button
+                  key={`${i}-${opt.value}`}
+                  type="button"
+                  role="option"
+                  aria-selected={sel}
+                  onClick={() => pick(opt.value)}
+                  className={`w-full text-left px-3 py-2 text-xs transition-colors
+                    ${sel
+                      ? isDark ? "bg-[#9E217B]/25 text-[#f0a8d8] font-semibold" : "bg-[#9E217B]/10 text-[#9E217B] font-semibold"
+                      : !opt.value
+                        ? isDark ? "text-gray-500 hover:bg-white/[0.05]" : "text-gray-400 hover:bg-black/[0.03]"
+                        : isDark ? "text-gray-200 hover:bg-white/[0.07]" : "text-gray-800 hover:bg-black/[0.04]"}`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }
@@ -445,7 +567,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
 
   if (loadError) {
     return (
-      <Shell s={s} theme={theme} onClose={onClose} title={SV.MODULE_NAME}>
+      <Shell s={s} theme={theme} isDark={isDark} onClose={onClose} title={SV.MODULE_NAME}>
         <div className="p-6 text-center">
           <p className={`text-xs mb-3 ${s.muted}`}>{loadError}</p>
           <button type="button" onClick={() => void load()} className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${theme.btnPrimary}`}>Try Again</button>
@@ -455,7 +577,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   }
   if (!data) {
     return (
-      <Shell s={s} theme={theme} onClose={onClose} title={SV.MODULE_NAME}>
+      <Shell s={s} theme={theme} isDark={isDark} onClose={onClose} title={SV.MODULE_NAME}>
         <div className="flex flex-col gap-2 p-1" aria-busy="true" aria-label="Loading">
           {[0, 1, 2, 3].map((i) => <div key={i} className={`h-12 rounded-2xl animate-pulse ${isDark ? "bg-white/5" : "bg-black/5"}`} />)}
         </div>
@@ -464,7 +586,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   }
 
   return (
-    <Shell s={s} theme={theme} onClose={requestClose} title={SV.MODULE_NAME} subtitle={data.lead.name}>
+    <Shell s={s} theme={theme} isDark={isDark} onClose={requestClose} title={SV.MODULE_NAME} subtitle={data.lead.name}>
       <div ref={topRef} />
       {/* Visit history / draft switcher */}
       <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-0.5 px-0.5 custom-scrollbar">
@@ -822,18 +944,20 @@ function toLocalInput(iso: string) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function Shell({ children, s, theme, onClose, title, subtitle }: { children: React.ReactNode; s: S; theme: Theme; onClose: () => void; title: string; subtitle?: string }) {
+function Shell({ children, s, theme, isDark, onClose, title, subtitle }: { children: React.ReactNode; s: S; theme: Theme; isDark: boolean; onClose: () => void; title: string; subtitle?: string }) {
   return (
-    <div className={`lp-fade flex-1 lg:min-h-0 overflow-y-auto custom-scrollbar rounded-xl p-3 border ${theme.chatPanel}`} style={theme.chatPanelGl}>
-      <div className="flex items-start justify-between gap-2 mb-3">
-        <div className="min-w-0">
-          <h3 className={`text-[14px] font-bold tracking-tight flex items-center gap-2 ${s.text}`}><FaBuilding className="text-[11px] opacity-70" />{title}</h3>
-          {subtitle && <p className={`text-[11px] truncate ${s.muted}`}>{subtitle}</p>}
+    <ThemeCtx.Provider value={isDark}>
+      <div className={`lp-fade flex-1 lg:min-h-0 overflow-y-auto custom-scrollbar rounded-xl p-3 border ${theme.chatPanel}`} style={theme.chatPanelGl}>
+        <div className="flex items-start justify-between gap-2 mb-3">
+          <div className="min-w-0">
+            <h3 className={`text-[14px] font-bold tracking-tight flex items-center gap-2 ${s.text}`}><FaBuilding className="text-[11px] opacity-70" />{title}</h3>
+            {subtitle && <p className={`text-[11px] truncate ${s.muted}`}>{subtitle}</p>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`p-1.5 rounded-lg cursor-pointer ${s.muted} hover:opacity-70`}><FaTimes /></button>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close" className={`p-1.5 rounded-lg cursor-pointer ${s.muted} hover:opacity-70`}><FaTimes /></button>
+        <div className="flex flex-col gap-2.5">{children}</div>
       </div>
-      <div className="flex flex-col gap-2.5">{children}</div>
-    </div>
+    </ThemeCtx.Provider>
   );
 }
 

@@ -28,8 +28,6 @@ import CallRecordingModal from "@/components/CallRecordingModal";
 interface Props {
   /** walkin_enquiries.id. The server re-reads the number from this. */
   leadId?: number | null;
-  /** caller_leads.id, for the tele-calling list. */
-  callerLeadId?: number | null;
   /** Display only, and the fallback dial target when there is no lead id. */
   phone?: string | null;
   leadName?: string | null;
@@ -50,7 +48,6 @@ function hasDialableNumber(phone: string | null | undefined): boolean {
 
 export default function CallingButtons({
   leadId = null,
-  callerLeadId = null,
   phone = null,
   leadName = null,
   isDark = true,
@@ -70,11 +67,10 @@ export default function CallingButtons({
   // the dialer was opened, so it's still available.
   useEffect(() => {
     if (!isAndroidApp()) return;
-    console.log("[BD-CALL] mount effect: checking localStorage for pending session, leadId=%s callerLeadId=%s", leadId, callerLeadId);
+    console.log("[BD-CALL] mount effect: checking localStorage for pending session, leadId=%s", leadId);
     const stored = loadPendingSession();
     if (stored) {
-      const matchesLead = (leadId && stored.leadId === leadId) ||
-        (callerLeadId && stored.callerLeadId === callerLeadId);
+      const matchesLead = (leadId && stored.leadId === leadId);
       console.log("[BD-CALL] PENDING_SESSION_FOUND stored=%o matchesLead=%s", stored, matchesLead);
       if (matchesLead) {
         const session: CallSessionResult = {
@@ -87,7 +83,7 @@ export default function CallingButtons({
         console.log("[BD-CALL] MODAL_OPENED (from localStorage recovery)");
       }
     }
-  }, [leadId, callerLeadId]);
+  }, [leadId]);
 
   // Listen for app returning from dialer (Android only).
   // Uses both Capacitor App plugin AND native document 'resume' event
@@ -135,8 +131,8 @@ export default function CallingButtons({
   }, []);
 
   // A record with no usable number is the one case that disables both buttons.
-  const dialable = hasDialableNumber(phone) || leadId !== null || callerLeadId !== null;
-  const knownMissing = !hasDialableNumber(phone) && leadId === null && callerLeadId === null;
+  const dialable = hasDialableNumber(phone) || leadId !== null;
+  const knownMissing = !hasDialableNumber(phone) && leadId === null;
 
   const manualDisabled = !dialable || busy !== null;
   const aiDisabled = !dialable || !aiCallingEnabled || !loaded || busy !== null;
@@ -157,12 +153,11 @@ export default function CallingButtons({
 
   const runManual = async () => {
     if (manualDisabled) return;
-    console.log("[BD-CALL] runManual: mode=%s leadId=%s callerLeadId=%s phone=%s", manualCallingMode, leadId, callerLeadId, phone);
+    console.log("[BD-CALL] runManual: mode=%s leadId=%s phone=%s", manualCallingMode, leadId, phone);
     setBusy("manual");
     try {
       const result = await placeManualCall({
         leadId,
-        callerLeadId,
         phone,
         mode: manualCallingMode,
       });
@@ -187,7 +182,7 @@ export default function CallingButtons({
     if (aiDisabled) return;
     setBusy("ai");
     try {
-      const result = await placeAiCall({ leadId, callerLeadId, phone, leadName });
+      const result = await placeAiCall({ leadId, phone, leadName });
       notify("ok", result?.message || "Call placed.");
       onCallInitiated?.();
     } catch (err: any) {

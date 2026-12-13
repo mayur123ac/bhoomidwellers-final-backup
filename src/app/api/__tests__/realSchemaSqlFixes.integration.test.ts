@@ -82,7 +82,7 @@ describeIfDb("queries against the real schema", () => {
     await db.query(`DELETE FROM api_key_usage WHERE organization_id = ANY($1::uuid[])`, [orgs]);
     for (const t of [
       "payroll_adjustments", "payroll_records", "payroll_periods",
-      "api_keys", "call_sessions", "caller_leads", "deal_stage_outbox", "inventory_unit_history", "booking_history",
+      "api_keys", "call_sessions", "deal_stage_outbox", "inventory_unit_history", "booking_history",
       "inventory_units", "booking_applications", "user_permissions", "email_change_otps", "audit_logs_skip",
       "notification_preferences", "organization_settings", "follow_ups", "walkin_enquiries",
       "channel_partners", "users",
@@ -309,19 +309,6 @@ describeIfDb("queries against the real schema", () => {
   });
 
   // ── Calls, outbox, import ──────────────────────────────────────────────────
-
-  it("a call session can be opened for a caller lead", async () => {
-    const callerLead = await one<{ id: number }>(
-      `INSERT INTO caller_leads (name, contact_no, organization_id) VALUES ('Synthetic Caller', '9000000003', $1) RETURNING id`, [ORG]);
-    await as(ADMIN);
-    const route = await import("../call-sessions/route");
-    const res = await json(await route.POST(await req("POST", "/x", { callerLeadId: callerLead.id })));
-    expect(res.status).toBe(200);
-    expect(res.body.phoneNumber).toBe("9000000003");
-
-    await as(OTHER_ADMIN);
-    expect((await json(await route.POST(await req("POST", "/x", { callerLeadId: callerLead.id })))).status).toBe(404);
-  });
 
   it("a call session returns a lead's phone only to people who may work that lead", async () => {
     const hr = { id: 971004, name: "Hal Hr", role: "hr", org: ORG };

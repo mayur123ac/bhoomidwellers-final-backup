@@ -10,11 +10,11 @@ export async function POST(req: Request) {
     if (!gate.ok) return gate.response;
 
     const body = await req.json().catch(() => ({}));
-    const { leadId, callerLeadId } = body;
+    const { leadId } = body;
 
-    if (!leadId && !callerLeadId) {
+    if (!leadId) {
       return NextResponse.json(
-        { success: false, message: "leadId or callerLeadId is required" },
+        { success: false, message: "leadId is required" },
         { status: 400 }
       );
     }
@@ -47,18 +47,6 @@ export async function POST(req: Request) {
         );
       }
       phoneNumber = rows[0].phone;
-    } else if (callerLeadId) {
-      const rows = await query<{ phone: string }>(
-        `SELECT contact_no AS phone FROM caller_leads WHERE id = $1 AND organization_id = $2`,
-        [callerLeadId, orgId]
-      );
-      if (rows.length === 0) {
-        return NextResponse.json(
-          { success: false, message: "Caller lead not found" },
-          { status: 404 }
-        );
-      }
-      phoneNumber = rows[0].phone;
     }
 
     if (!phoneNumber || phoneNumber.replace(/\D/g, "").length < 10) {
@@ -72,10 +60,10 @@ export async function POST(req: Request) {
 
     const rows = await query<{ id: number; created_at: string }>(
       `INSERT INTO call_sessions
-         (organization_id, lead_id, caller_lead_id, user_id, user_name, phone_number, status, direction)
-       VALUES ($1, $2, $3, $4, $5, $6, 'initiated', 'outbound')
+         (organization_id, lead_id, user_id, user_name, phone_number, status, direction)
+       VALUES ($1, $2, $3, $4, $5, 'initiated', 'outbound')
        RETURNING id, created_at`,
-      [orgId, leadId || null, callerLeadId || null, gate.userId, userName, phoneNumber]
+      [orgId, leadId || null, gate.userId, userName, phoneNumber]
     );
 
     return NextResponse.json({

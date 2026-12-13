@@ -8,9 +8,9 @@
 import type { IconType } from "react-icons";
 import {
   FaThLarge, FaFileInvoiceDollar, FaBoxes, FaHandshake, FaComments,
-  FaUniversity, FaClipboardList, FaUsers, FaIdCard, FaPhoneAlt,
+  FaUniversity, FaClipboardList, FaUsers, FaIdCard,
   FaSignal, FaCalendarAlt, FaUserClock, FaChartPie, FaFileInvoice,
-  FaMapMarkerAlt, FaWhatsapp, FaCog, FaMoneyBillWave, FaEnvelope,
+  FaMapMarkerAlt, FaWhatsapp, FaCog, FaMoneyBillWave,
   FaPalette,
 } from "react-icons/fa";
 import { BhoomiAiGlyph } from "@/components/bhoomi-ai/BhoomiAiIcon";
@@ -64,7 +64,6 @@ export function getAdminNavItems(): AdminNavEntry[] {
     { id: "receptionist",           icon: FaClipboardList,      label: "Receptionist",            group: "Team",          owner: "dashboard" },
     { id: "sales",                  icon: FaUsers,              label: "Sales Managers",          group: "Team",          owner: "dashboard" },
     { id: "site_head",              icon: FaUniversity,         label: "Site Heads",              group: "Team",          owner: "dashboard" },
-    { id: "callers",                icon: FaPhoneAlt,           label: "Caller Panel",            group: "Team",          owner: "employees", section: "callers" },
     { id: "employees",              icon: FaIdCard,             label: "Add Employee",            group: "Team",          owner: "employees", section: "employees" },
 
     // ── INSIGHTS ──
@@ -80,7 +79,6 @@ export function getAdminNavItems(): AdminNavEntry[] {
 
     // ── ADMIN & TOOLS ──
     { id: "notifications",          icon: FaWhatsapp,           label: "WhatsApp Alerts",         group: "Admin & Tools", owner: "employees", section: "notifications" },
-    { id: "email_config",           icon: FaEnvelope,           label: "Email Configuration",     group: "Admin & Tools", owner: "settings", href: "/dashboard/settings/email-config" },
     { id: "creative_studio",        icon: FaPalette,            label: "AI Creative Studio",      group: "Admin & Tools", owner: "employees", section: "creative_studio" },
     // ai renders in-place on BOTH pages — owner is "local" so each page treats it as its own view
     { id: "ai",                     icon: BhoomiAiGlyph,        label: "Bhoomi AI",               group: "Admin & Tools", owner: "local",  pinned: true },

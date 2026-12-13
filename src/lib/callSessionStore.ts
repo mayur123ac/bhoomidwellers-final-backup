@@ -11,7 +11,6 @@ export interface PendingCallSession {
   phoneNumber: string;
   callStartedAt: number; // epoch ms
   leadId?: number | null;
-  callerLeadId?: number | null;
 }
 
 export function savePendingSession(session: PendingCallSession): void {

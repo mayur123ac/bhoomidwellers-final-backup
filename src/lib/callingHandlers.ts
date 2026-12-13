@@ -11,7 +11,6 @@ import { savePendingSession } from "@/lib/callSessionStore";
 
 export interface CallTarget {
   leadId?: number | null;
-  callerLeadId?: number | null;
   phone?: string | null;
   leadName?: string | null;
 }
@@ -29,7 +28,6 @@ export interface CallSessionResult {
 /** Body shared by both routes: ids when we have them, a raw number otherwise. */
 function targetBody(t: CallTarget): Record<string, unknown> {
   if (t.leadId != null) return { leadId: t.leadId };
-  if (t.callerLeadId != null) return { callerLeadId: t.callerLeadId };
   return { to: t.phone };
 }
 
@@ -77,10 +75,10 @@ export async function placeManualCall(
     throw new Error("No phone number on record.");
   }
 
-  console.log("[BD-CALL] CALL_STARTED", { digits, mode: target.mode, leadId: target.leadId, callerLeadId: target.callerLeadId });
+  console.log("[BD-CALL] CALL_STARTED", { digits, mode: target.mode, leadId: target.leadId });
 
   const android = isAndroidApp();
-  const hasId = !!(target.leadId || target.callerLeadId);
+  const hasId = !!(target.leadId);
   console.log("[BD-CALL] session guard: android=%s, hasId=%s", android, hasId);
 
   let callSession: CallSessionResult | undefined;
@@ -91,7 +89,6 @@ export async function placeManualCall(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           leadId: target.leadId || undefined,
-          callerLeadId: target.callerLeadId || undefined,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -105,7 +102,6 @@ export async function placeManualCall(
         savePendingSession({
           ...callSession,
           leadId: target.leadId,
-          callerLeadId: target.callerLeadId,
         });
       }
     } catch (e) {

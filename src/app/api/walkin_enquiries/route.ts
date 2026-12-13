@@ -210,7 +210,14 @@ export async function GET(req: Request) {
                     WHERE o.lead_id = w.id
                       AND o.organization_id = w.organization_id
                       AND o.event_type = 'sales_form_submitted'
-                 )) AS sales_form_submitted
+                 )) AS sales_form_submitted,
+                -- Current deal stage: highest stage reached by this lead.
+                -- Uses idx_dsh_lead_ordinal(lead_id, stage_ordinal DESC) — indexed.
+                (SELECT dsh.stage
+                   FROM deal_stage_history dsh
+                  WHERE dsh.lead_id = w.id
+                  ORDER BY dsh.stage_ordinal DESC
+                  LIMIT 1) AS current_deal_stage
          FROM walkin_enquiries w
          LEFT JOIN walk_in_assignment_queue q
            ON q.lead_id = w.id AND q.status = 'pending'
