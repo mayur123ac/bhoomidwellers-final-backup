@@ -626,6 +626,25 @@ const COLUMNS: Column[] = [
         },
     },
     {
+        key: "assigned_by",
+        label: "Assigned By",
+        minWidth: "min-w-[110px] sm:min-w-[140px]",
+        sortValue: (l) => String(l.assigned_receptionist || "").toLowerCase(),
+        filterValue: (l) => { const n = l.assigned_receptionist; return isBlank(n) ? null : String(n).trim(); },
+        render: (l, { theme, isDark }) => {
+            const name = l.assigned_receptionist;
+            if (!name) return <span className="text-[11px] sm:text-xs italic opacity-35">—</span>;
+            return (
+                <div className="flex flex-col gap-[2px] sm:gap-[3px]">
+                    <span className={`font-semibold text-[11px] sm:text-xs ${theme.text}`}>{name}</span>
+                    <span className={`text-[8px] sm:text-[9px] font-bold uppercase tracking-wide px-1 sm:px-1.5 py-[2px] rounded border w-fit ${isDark ? "bg-white/[0.04] border-white/10 text-gray-400" : "bg-gray-50 border-gray-200 text-gray-500"}`}>
+                        Receptionist
+                    </span>
+                </div>
+            );
+        },
+    },
+    {
         key: "reassign",
         label: "Reassign",
         align: "center",
