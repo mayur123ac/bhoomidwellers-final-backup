@@ -6,16 +6,16 @@
 // by writing logout_time to today's attendance_records row.
 //
 // IMPORTANT — employee_sessions is intentionally NOT touched here.
-// The heartbeat route (api/attendance/heartbeat) treats a session row with
-// is_active = false as a forced logout signal and returns { forceLogout: true }
-// with a 401, which the client's useActivityTracker immediately responds to by
-// calling clearCrmSession() and redirecting to "/". Closing the session here
-// would therefore log the user out of the CRM, which is not what "Done for the
-// Day" means — the user may still be using the CRM after checking out of their
-// attendance record.
+// The heartbeat route treats a session row with is_active = false as a forced
+// logout signal. Closing the session here would therefore log the user out of
+// the CRM, which is not what "Done for the Day" means.
 //
 // Idempotent: if logout_time is already set, returns the existing value with
 // success: true and no DB mutation.
+//
+// Canonical projection: if the employee has a canonical_employee_id and active
+// sharing rules, the checkout is fanned out to projection rows in target orgs
+// atomically within the same transaction (Option C lifecycle guarantee).
 
 import { NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
@@ -23,6 +23,12 @@ import { requireRole, getSessionUserId } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { broadcastEvent } from "@/lib/eventBus";
 import { broadcastToOrg } from "@/lib/supabase/broadcast";
+import {
+  getProjectionTargets,
+  createCanonicalEvent,
+  fanOutCheckout,
+  ProjectionTarget,
+} from "@/lib/attendanceProjection";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,9 +58,7 @@ export async function POST() {
 
     const orgId = await getOrganizationId();
 
-    // Find today's attendance record (same IST-day logic as mark and status routes).
-    // ORDER BY id ASC to match the mark/status routes — always anchor to the
-    // employee's first punch of the day, not a later duplicate.
+    // Find today's attendance record (first punch, same IST-day logic as mark/status/remark).
     const rows = await query<{
       id: number;
       login_time: string;
@@ -63,9 +67,11 @@ export async function POST() {
     }>(
       `SELECT id, login_time, logout_time, working_track
          FROM attendance_records
-        WHERE employee_id = $1
-          AND organization_id = $2
-          AND DATE(login_time AT TIME ZONE 'Asia/Kolkata') = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date
+        WHERE employee_id      = $1
+          AND organization_id  = $2
+          AND DATE(login_time AT TIME ZONE 'Asia/Kolkata')
+              = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date
+          AND (is_projection IS NOT TRUE)
         ORDER BY id ASC
         LIMIT 1`,
       [userId, orgId]
@@ -80,7 +86,6 @@ export async function POST() {
 
     const record = rows[0];
 
-    // Idempotent: already checked out — return the existing values.
     if (record.logout_time) {
       return NextResponse.json({
         success: true,
@@ -91,15 +96,25 @@ export async function POST() {
       });
     }
 
-    // Wrap period + record completion in a transaction for atomicity.
-    // Uses the transaction() helper which holds a single pool client for the
-    // entire BEGIN/COMMIT lifecycle — bare query("BEGIN") would release the
-    // client back to the pool after BEGIN, so subsequent queries would run on
-    // different connections outside any transaction.
-    const { logoutTime, workingTrack } = await transaction(async (client) => {
+    // Fetch canonical identity and projection targets BEFORE the transaction
+    // (read-only; targets don't change mid-transaction).
+    let canonicalId: string | null = null;
+    let projTargets: ProjectionTarget[] = [];
+
+    const canonicalRows = await query<{ canonical_employee_id: string | null }>(`
+      SELECT canonical_employee_id FROM users WHERE id = $1 AND organization_id = $2
+    `, [userId, orgId]);
+    canonicalId = canonicalRows[0]?.canonical_employee_id ?? null;
+
+    if (canonicalId) {
+      projTargets = await getProjectionTargets(canonicalId, orgId);
+    }
+
+    let logoutTime: string = new Date().toISOString();
+    let workingTrack: number | null = null;
+
+    await transaction(async (client) => {
       // Complete the active attendance period (if one exists).
-      // duration_seconds = elapsed time from period start to now.
-      // The partial UNIQUE index ensures at most one active period per attendance.
       await client.query(
         `UPDATE attendance_periods
             SET completed_at     = CURRENT_TIMESTAMP,
@@ -109,16 +124,8 @@ export async function POST() {
         [record.id]
       );
 
-      // Write logout_time, working_track, and completion_source atomically.
-      // working_track = logout_time − submitted_at: the gross attendance span
-      // from "Mark Attendance" click to "Done for the Day" click. With multiple
-      // periods this includes break time; the net working hours live in the
-      // attendance_periods rows (SUM of duration_seconds).
-      //
-      // submitted_at is TIMESTAMP (no timezone) on Neon, stored as UTC wall-clock.
-      // `submitted_at AT TIME ZONE 'UTC'` reinterprets it as a TIMESTAMPTZ, so the
-      // subtraction (TIMESTAMPTZ − TIMESTAMPTZ → INTERVAL) is timezone-safe
-      // regardless of the DB session's own timezone setting.
+      // Write logout_time and working_track on the source record.
+      // working_track = gross span (logout - submitted_at); net hours are in periods.
       const updated = await client.query<{ logout_time: string; working_track: number }>(
         `UPDATE attendance_records
             SET logout_time        = CURRENT_TIMESTAMP,
@@ -129,20 +136,49 @@ export async function POST() {
         [record.id, orgId]
       );
 
-      return {
-        logoutTime: updated.rows[0]?.logout_time ?? new Date().toISOString(),
-        workingTrack: updated.rows[0]?.working_track ?? null as number | null,
-      };
+      logoutTime = updated.rows[0]?.logout_time ?? new Date().toISOString();
+      workingTrack = updated.rows[0]?.working_track ?? null;
+
+      // Write canonical event and fan-out to projections inside the same transaction.
+      if (canonicalId && projTargets.length > 0) {
+        const attendanceDate = new Date(record.login_time).toISOString().slice(0, 10);
+        const eventId = await createCanonicalEvent(
+          client,
+          "ATTENDANCE_CHECKED_OUT",
+          canonicalId,
+          attendanceDate,
+          orgId,
+          userId,
+          {
+            loginTime: record.login_time,
+            logoutTime,
+            workingSeconds: workingTrack ?? undefined,
+          }
+        );
+
+        // Link source record to the canonical event
+        await client.query(
+          `UPDATE attendance_records SET canonical_event_id = $1 WHERE id = $2`,
+          [eventId, record.id]
+        );
+
+        await fanOutCheckout(
+          client,
+          projTargets,
+          record.login_time,
+          logoutTime,
+          workingTrack ?? 0
+        );
+      }
     });
 
-    // Broadcast so admin/site-head Live Activity view reflects the checkout.
     broadcastEvent(orgId, { type: "ATTENDANCE_SYNC", userId }, ["admin", "site_head"]);
     broadcastToOrg(orgId, "activity.attendance_sync", { type: "ATTENDANCE_SYNC", userId });
 
     return NextResponse.json({
       success: true,
       message: "Checked out successfully.",
-      logoutTime,
+      logoutTime: logoutTime!,
       workingTrack,
       alreadyCompleted: false,
     });

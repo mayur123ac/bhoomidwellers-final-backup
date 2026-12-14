@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { query } from "@/lib/db";
+import { query, transaction } from "@/lib/db";
 import { requireRole, getSessionUserId } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
 import { broadcastEvent } from "@/lib/eventBus";
 import { broadcastToOrg } from "@/lib/supabase/broadcast";
+import { fanOutMark, createCanonicalEvent } from "@/lib/attendanceProjection";
 
 export async function POST(req: NextRequest) {
     try {
@@ -133,6 +134,51 @@ export async function POST(req: NextRequest) {
         // on their next manual refresh, since heartbeats don't carry these fields.
         broadcastEvent(orgId, { type: "ATTENDANCE_SYNC", userId: targetUserId }, ["admin", "site_head"]);
         broadcastToOrg(orgId, "activity.attendance_sync", { type: "ATTENDANCE_SYNC", userId: targetUserId });
+
+        // Best-effort canonical event + projection fan-out.
+        // Runs after the source record commits, inside its own try/catch.
+        // A projection failure does not fail the mark — the reconciliation cron
+        // will back-fill missing projections.
+        try {
+            const canonicalRows = await query<{ canonical_employee_id: string | null }>(`
+                SELECT canonical_employee_id FROM users WHERE id = $1 AND organization_id = $2
+            `, [targetUserId, orgId]);
+            const canonicalId = canonicalRows[0]?.canonical_employee_id ?? null;
+
+            if (canonicalId) {
+                const attendanceDate = result[0].login_time
+                    ? new Date(result[0].login_time).toISOString().slice(0, 10)
+                    : new Date().toISOString().slice(0, 10);
+
+                let eventId: string | null = null;
+                try {
+                    await transaction(async (client) => {
+                        eventId = await createCanonicalEvent(
+                            client,
+                            "ATTENDANCE_MARKED",
+                            canonicalId,
+                            attendanceDate,
+                            orgId,
+                            targetUserId,
+                            { loginTime: result[0].login_time ?? null }
+                        );
+                        // Link the source record to the canonical event
+                        await client.query(`
+                            UPDATE attendance_records SET canonical_event_id = $1 WHERE id = $2
+                        `, [eventId, result[0].id]);
+                    });
+                } catch (evErr) {
+                    console.error("[attendance/mark] canonical event write failed:", evErr);
+                }
+
+                if (eventId) {
+                    const sourceLoginTime = (result[0] as any).login_time ?? new Date().toISOString();
+                    await fanOutMark(canonicalId, orgId, sourceLoginTime, eventId);
+                }
+            }
+        } catch (projErr) {
+            console.error("[attendance/mark] projection fan-out failed (non-fatal):", projErr);
+        }
 
         return NextResponse.json({
             success: true,

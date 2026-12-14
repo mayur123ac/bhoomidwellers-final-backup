@@ -219,6 +219,10 @@ export async function autoCompleteAttendance(
     const { periodsCompleted, recordsResult } = await transaction(async (client) => {
       // Step 1: Complete active attendance_periods for eligible records.
       // $3 is the optional org filter — when NULL, all orgs are processed.
+      // is_projection IS NOT TRUE — projection rows are owned by the source org;
+      // the source org's auto-complete already closes them. Auto-completing a
+      // projection at the target org's shift_end would truncate hours for
+      // employees whose source org has a later shift_end (Option C rule #2).
       const periodsRes = await client.query<{ id: number }>(`
         WITH eligible_records AS (
           SELECT ar.id
@@ -226,6 +230,7 @@ export async function autoCompleteAttendance(
           WHERE ar.logout_time IS NULL
             AND DATE(ar.login_time AT TIME ZONE 'Asia/Kolkata') = $1::date
             AND ($3::uuid IS NULL OR ar.organization_id = $3::uuid)
+            AND (ar.is_projection IS NOT TRUE)
         )
         UPDATE attendance_periods ap
         SET completed_at     = $2::timestamptz,
@@ -237,7 +242,7 @@ export async function autoCompleteAttendance(
         RETURNING ap.id
       `, [targetDate, completionBoundary, organizationId]);
 
-      // Step 2: Complete the attendance_records themselves.
+      // Step 2: Complete the attendance_records themselves (source rows only).
       const recordsRes = await client.query<{ id: number; organization_id: string }>(`
         UPDATE attendance_records
         SET logout_time        = $2::timestamptz,
@@ -246,6 +251,7 @@ export async function autoCompleteAttendance(
         WHERE logout_time IS NULL
           AND DATE(login_time AT TIME ZONE 'Asia/Kolkata') = $1::date
           AND ($3::uuid IS NULL OR organization_id = $3::uuid)
+          AND (is_projection IS NOT TRUE)
         RETURNING id, organization_id
       `, [targetDate, completionBoundary, organizationId, completionSource]);
 
