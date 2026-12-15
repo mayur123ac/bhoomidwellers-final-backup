@@ -340,8 +340,6 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
   if (mode === "submit") {
     const hasFlat = value.flats.some((f) => f.configuration || f.flatNo || f.inventoryUnitId);
     if (!hasFlat) errors.flats = "Add at least one flat shown (configuration or flat number).";
-    if (!value.smAssessment) errors.smAssessment = "Choose your assessment.";
-    if (!value.nextAction) errors.nextAction = "Choose the next action.";
     if (value.nextVisitPlanned && !value.nextVisitAt) errors.nextVisitAt = "Pick the planned visit date.";
   }
 

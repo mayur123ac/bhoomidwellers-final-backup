@@ -651,9 +651,9 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               {options.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </Select>
           </Field>
-          <Field label="Site Visit Date" s={s} error={errors.visitDate}>
+          {/* <Field label="Site Visit Date" s={s} error={errors.visitDate}>
             <input type="date" disabled={ro} value={form.visitDate || SV.todayIso()} onChange={(e) => set("visitDate", e.target.value)} className={s.input} aria-label="Site visit date" />
-          </Field>
+          </Field> */}
           <Field label="Duration at Site" s={s} error={errors.duration}>
             <AmountUnit>
               <input type="number" inputMode="numeric" min={1} disabled={ro} placeholder="0" aria-label="Duration" value={form.duration.value ?? ""}
@@ -850,10 +850,10 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
       {internalVisible && (
         <Section n={secNo(6)} title="Internal Sales Feedback" open={!!open[6]} onToggle={() => setOpen((o) => ({ ...o, 6: !o[6] }))} s={s} isDark={isDark}
           filled={filled([form.supervisorUserId, form.smAssessment, form.objections, form.nextAction, form.smComments])}>
-          <Field label="Sales Manager Assessment *" s={s} error={errors.smAssessment}>
+          <Field label="Sales Manager Assessment" s={s} error={errors.smAssessment}>
             <Radio name="Sales manager assessment" disabled={ro} value={form.smAssessment} options={SV.ASSESSMENTS} onChange={(v) => set("smAssessment", v)} s={s} />
           </Field>
-          <Field label="Next Action Required *" s={s} error={errors.nextAction}>
+          <Field label="Next Action Required" s={s} error={errors.nextAction}>
             <Radio name="Next action required" disabled={ro} value={form.nextAction} options={SV.NEXT_ACTIONS} onChange={(v) => set("nextAction", v)} s={s} />
           </Field>
           <Field label="Main Customer Objections" s={s}>
