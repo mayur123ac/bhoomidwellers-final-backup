@@ -1,24 +1,32 @@
-// api/platform/attendance-links/route.ts
+// app/api/hr/attendance-links/route.ts
 //
-// Super-admin endpoint for managing canonical employee identity links and
-// attendance sharing rules across all organisations.
+// HR endpoint for managing canonical employee identity links and attendance
+// sharing rules across the HR user's authorized organisations.
 //
-// GET  — returns all employees (with canonical link status) + all sharing rules
+// GET  — employees + sharing rules + org list (filtered to authorizedOrgIds)
 // POST — actions: link, unlink, add_rule, deactivate_rule
 
 import { NextRequest, NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
-import { requireSuperAdmin } from "@/lib/superAdmin";
+import { requireHR } from "@/lib/serverAuth";
 
 export const dynamic = "force-dynamic";
 
 // ── GET ──────────────────────────────────────────────────────────────────────
 
 export async function GET() {
-  const gate = await requireSuperAdmin();
+  const gate = await requireHR();
   if (!gate.ok) return gate.response;
 
-  // All employees across all orgs, with canonical identity info
+  const { authorizedOrgIds } = gate;
+
+  if (authorizedOrgIds.length === 0) {
+    return NextResponse.json(
+      { success: false, message: "No organization access configured." },
+      { status: 403 }
+    );
+  }
+
   const employeeRows = await query<{
     id: number;
     username: string;
@@ -38,10 +46,11 @@ export async function GET() {
       u.canonical_employee_id
     FROM users u
     JOIN organizations o ON o.id = u.organization_id
-    WHERE u.role NOT IN ('super_admin')
-      AND u.organization_id IS NOT NULL
+    WHERE u.organization_id = ANY($1::uuid[])
+      AND u.role NOT IN ('super_admin')
+      AND u.deleted_at IS NULL
     ORDER BY o.name, u.username
-  `);
+  `, [authorizedOrgIds]);
 
   // Resolve linkedWith for each canonical group
   const canonicalGroups: Record<string, Array<{ id: number; username: string; orgName: string }>> = {};
@@ -70,7 +79,7 @@ export async function GET() {
       : [],
   }));
 
-  // All sharing rules
+  // Sharing rules where BOTH orgs are in the HR user's authorized list
   const ruleRows = await query<{
     id: string;
     source_org_id: string;
@@ -91,8 +100,10 @@ export async function GET() {
     FROM attendance_sharing_rules asr
     JOIN organizations src ON src.id = asr.source_org_id
     JOIN organizations tgt ON tgt.id = asr.target_org_id
+    WHERE asr.source_org_id = ANY($1::uuid[])
+      AND asr.target_org_id = ANY($1::uuid[])
     ORDER BY src.name, tgt.name
-  `);
+  `, [authorizedOrgIds]);
 
   const sharingRules = ruleRows.map(r => ({
     id: r.id,
@@ -104,19 +115,22 @@ export async function GET() {
     createdAt: r.created_at,
   }));
 
-  // All orgs (for the "add rule" dropdown)
   const orgRows = await query<{ id: string; name: string }>(`
-    SELECT id, name FROM organizations ORDER BY name
-  `);
+    SELECT id, name FROM organizations
+    WHERE id = ANY($1::uuid[])
+    ORDER BY name
+  `, [authorizedOrgIds]);
 
-  return NextResponse.json({ employees, sharingRules, orgs: orgRows });
+  return NextResponse.json({ success: true, employees, sharingRules, orgs: orgRows });
 }
 
 // ── POST ─────────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  const gate = await requireSuperAdmin();
+  const gate = await requireHR();
   if (!gate.ok) return gate.response;
+
+  const { authorizedOrgIds } = gate;
 
   const body = await req.json();
   const { action } = body;
@@ -125,7 +139,10 @@ export async function POST(req: NextRequest) {
   if (action === "link") {
     const { userIdA, userIdB } = body;
     if (!userIdA || !userIdB || userIdA === userIdB) {
-      return NextResponse.json({ success: false, message: "userIdA and userIdB required and must differ" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, message: "userIdA and userIdB required and must differ" },
+        { status: 400 }
+      );
     }
 
     const users = await query<{
@@ -143,8 +160,17 @@ export async function POST(req: NextRequest) {
     }
 
     const [a, b] = users;
+
+    // IDOR: both users must be in the HR's authorized orgs
+    if (!authorizedOrgIds.includes(a.organization_id) || !authorizedOrgIds.includes(b.organization_id)) {
+      return NextResponse.json({ success: false, message: "Not authorized to link these employees" }, { status: 403 });
+    }
+
     if (a.organization_id === b.organization_id) {
-      return NextResponse.json({ success: false, message: "Both users are in the same organization" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, message: "Both users are in the same organization" },
+        { status: 400 }
+      );
     }
 
     const canonicalId = await transaction(async (client) => {
@@ -186,14 +212,25 @@ export async function POST(req: NextRequest) {
   // ── Unlink one employee ──────────────────────────────────────────────────
   if (action === "unlink") {
     const { userId } = body;
-    if (!userId) return NextResponse.json({ success: false, message: "userId required" }, { status: 400 });
+    if (!userId) {
+      return NextResponse.json({ success: false, message: "userId required" }, { status: 400 });
+    }
 
-    const user = await query<{ canonical_employee_id: string | null }>(`
-      SELECT canonical_employee_id FROM users WHERE id = $1
+    const user = await query<{ canonical_employee_id: string | null; organization_id: string }>(`
+      SELECT canonical_employee_id, organization_id FROM users WHERE id = $1
     `, [userId]);
 
-    if (!user.length || !user[0].canonical_employee_id) {
-      return NextResponse.json({ success: false, message: "User not found or not linked" }, { status: 404 });
+    if (!user.length) {
+      return NextResponse.json({ success: false, message: "User not found" }, { status: 404 });
+    }
+
+    // IDOR check
+    if (!authorizedOrgIds.includes(user[0].organization_id)) {
+      return NextResponse.json({ success: false, message: "Not authorized" }, { status: 403 });
+    }
+
+    if (!user[0].canonical_employee_id) {
+      return NextResponse.json({ success: false, message: "User is not linked" }, { status: 404 });
     }
 
     const canonicalId = user[0].canonical_employee_id;
@@ -201,7 +238,6 @@ export async function POST(req: NextRequest) {
     await transaction(async (client) => {
       await client.query(`UPDATE users SET canonical_employee_id = NULL WHERE id = $1`, [userId]);
 
-      // If this was the last member, clean up the canonical_employees row
       const remaining = await client.query<{ n: string }>(`
         SELECT COUNT(*)::text AS n FROM users WHERE canonical_employee_id = $1
       `, [canonicalId]);
@@ -218,7 +254,15 @@ export async function POST(req: NextRequest) {
   if (action === "add_rule") {
     const { sourceOrgId, targetOrgId } = body;
     if (!sourceOrgId || !targetOrgId || sourceOrgId === targetOrgId) {
-      return NextResponse.json({ success: false, message: "sourceOrgId and targetOrgId required and must differ" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, message: "sourceOrgId and targetOrgId required and must differ" },
+        { status: 400 }
+      );
+    }
+
+    // IDOR: both orgs must be in the HR's authorized list
+    if (!authorizedOrgIds.includes(sourceOrgId) || !authorizedOrgIds.includes(targetOrgId)) {
+      return NextResponse.json({ success: false, message: "Not authorized for one or both organizations" }, { status: 403 });
     }
 
     const result = await query<{ id: string }>(`
@@ -235,7 +279,25 @@ export async function POST(req: NextRequest) {
   // ── Deactivate sharing rule ──────────────────────────────────────────────
   if (action === "deactivate_rule") {
     const { ruleId } = body;
-    if (!ruleId) return NextResponse.json({ success: false, message: "ruleId required" }, { status: 400 });
+    if (!ruleId) {
+      return NextResponse.json({ success: false, message: "ruleId required" }, { status: 400 });
+    }
+
+    // Verify the rule belongs to authorized orgs before deactivating
+    const rule = await query<{ source_org_id: string; target_org_id: string }>(`
+      SELECT source_org_id, target_org_id FROM attendance_sharing_rules WHERE id = $1
+    `, [ruleId]);
+
+    if (!rule.length) {
+      return NextResponse.json({ success: false, message: "Rule not found" }, { status: 404 });
+    }
+
+    if (
+      !authorizedOrgIds.includes(rule[0].source_org_id) ||
+      !authorizedOrgIds.includes(rule[0].target_org_id)
+    ) {
+      return NextResponse.json({ success: false, message: "Not authorized" }, { status: 403 });
+    }
 
     await query(`UPDATE attendance_sharing_rules SET is_active = FALSE WHERE id = $1`, [ruleId]);
     return NextResponse.json({ success: true });
