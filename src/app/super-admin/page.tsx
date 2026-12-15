@@ -35,6 +35,7 @@ import {
   IoMegaphoneOutline, IoMegaphone,
   IoSettingsOutline, IoSettings,
   IoMoonOutline, IoSunnyOutline,
+  IoLinkOutline, IoLink,
 } from "react-icons/io5";
 
 import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
@@ -53,10 +54,11 @@ import SystemUpdatesView from "@/components/superadmin/SystemUpdatesView";
 import UsersView from "@/components/superadmin/UsersView";
 import ActivityView from "@/components/superadmin/ActivityView";
 import SettingsView from "@/components/superadmin/SettingsView";
+import AttendanceLinkView from "@/components/superadmin/AttendanceLinkView";
 import AddOrganizationModal, { type CreatedOrg } from "@/components/superadmin/AddOrganizationModal";
 import LogoutConfirmDialog from "@/components/LogoutConfirmDialog";
 
-type TabId = "dashboard" | "organizations" | "users" | "updates" | "activity" | "settings";
+type TabId = "dashboard" | "organizations" | "users" | "updates" | "activity" | "attendance-links" | "settings";
 
 const NAV = [
   { id: "dashboard", icon: IoGridOutline, activeIcon: IoGrid, title: "Dashboard", short: "Home" },
@@ -66,6 +68,7 @@ const NAV = [
   // Settings: it is a thing you DO across the estate, not a preference.
   { id: "updates", icon: IoMegaphoneOutline, activeIcon: IoMegaphone, title: "System Updates", short: "Updates" },
   { id: "activity", icon: IoPulseOutline, activeIcon: IoPulse, title: "Activity", short: "Activity" },
+  { id: "attendance-links", icon: IoLinkOutline, activeIcon: IoLink, title: "Link Attendance", short: "Links" },
 ] as const;
 
 const SETTINGS_ITEM = {
@@ -78,6 +81,7 @@ const SUBTITLES: Record<TabId, string> = {
   users: "Every user, across every organization",
   updates: "Publish announcements and product updates across the CRM.",
   activity: "Platform-wide audit and activity",
+  "attendance-links": "Link the same person across two organisations and control which org's attendance is projected.",
   settings: "Platform configuration",
 };
 
@@ -448,6 +452,7 @@ export default function SuperAdminPanel() {
                 {tab === "users" && <UsersView t={t} users={data.users} />}
                 {tab === "updates" && <SystemUpdatesView t={t} />}
                 {tab === "activity" && <ActivityView t={t} activity={data.activity} />}
+                {tab === "attendance-links" && <AttendanceLinkView t={t} />}
                 {tab === "settings" && <SettingsView t={t} onSignedOut={handleLogout} />}
               </>
             )}
