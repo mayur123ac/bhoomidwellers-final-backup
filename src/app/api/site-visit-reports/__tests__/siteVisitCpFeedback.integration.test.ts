@@ -167,7 +167,7 @@ describeIfDb("Site Visit Report → CP Feedback (real Postgres)", () => {
     desiredConfigurations: ["2bhk"], preferredView: "Garden",
     smAssessment: "interested", objections: ["price"], nextAction: "negotiation",
     smComments: "Needs a second round", followupRemarks: "Call Friday",
-    nextVisitPlanned: true, nextVisitAt: "2026-12-12T05:30:00.000Z", nextVisitPlannedBy: "customer",
+    nextVisitPlanned: true, nextVisitAt: "2026-12-12T05:30:00.000Z",
     financials: { ...lib.emptyFinancials(), workProfile: "salaried", jobLocation: "Hinjewadi", cibilScore: 763,
       preferredBank: "hdfc", loanEligibility: "eligible", monthlyIncome: { amount: 93, unit: "thousand" } },
     ...over,

@@ -617,13 +617,13 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               {options.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </Select>
           </Field>
-          <Field label="Visit date" s={s} error={errors.visitDate}>
+          {/* <Field label="Visit date" s={s} error={errors.visitDate}>
             <input type="date" disabled={ro} value={df.visitDate || SV.todayIso()}
               onChange={(e) => set("visitDate", e.target.value)} className={s.input} aria-label="Visit date" />
-          </Field>
+          </Field> */}
         </div>
         <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
-          <Field
+          {/* <Field
             label="Duration at site"
             hint={!ro && autoTrack ? "auto · tracking time" : !ro ? "manual" : undefined}
             s={s}
@@ -645,10 +645,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
                 Reset to auto
               </button>
             )}
-          </Field>
-          <Field label="Visit arranged by" s={s} error={errors.visitPlannedBy}>
-            <Radio name="Visit planned by" disabled={ro} value={df.visitPlannedBy} options={SV.PLANNED_BY} onChange={(v) => set("visitPlannedBy", v)} s={s} />
-          </Field>
+          </Field> */}
         </div>
         <Field label="Did they also visit another project?" s={s}>
           <Radio name="Other project visited" disabled={ro}
@@ -742,7 +739,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
           <Radio name="Next visit planned" disabled={ro}
             value={df.nextVisitPlanned == null ? null : df.nextVisitPlanned ? "yes" : "no"}
             options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }]}
-            onChange={(v) => setForm((f) => ({ ...f, nextVisitPlanned: v == null ? null : v === "yes", ...(v === "yes" ? {} : { nextVisitAt: null, nextVisitPlannedBy: null }) }))} s={s} />
+            onChange={(v) => setForm((f) => ({ ...f, nextVisitPlanned: v == null ? null : v === "yes", ...(v === "yes" ? {} : { nextVisitAt: null }) }))} s={s} />
         </Field>
         {df.nextVisitPlanned && (
           <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
@@ -753,9 +750,6 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             <Field label="Planned visit time" s={s}>
               <input type="time" disabled={ro || !nextDate} aria-label="Planned visit time"
                 value={nextTime} onChange={(e) => setNext(nextDate, e.target.value)} className={s.input} />
-            </Field>
-            <Field label="Planned by" s={s}>
-              <Radio name="Planned visit by" disabled={ro} value={df.nextVisitPlannedBy} options={SV.PLANNED_BY} onChange={(v) => set("nextVisitPlannedBy", v)} s={s} />
             </Field>
           </div>
         )}

@@ -268,7 +268,7 @@ describeIfDb("Site Visit & Customer Insights API (real Postgres)", () => {
     const no = await create(ids.lead, base({ nextVisitPlanned: false, nextVisitAt: "2026-12-20T05:30:00.000Z" }));
     expect(no.body.data.report.nextVisitAt).toBeNull();
     expect((await db.query(`SELECT count(*)::int n FROM site_visits WHERE lead_id = $1`, [ids.lead])).rows[0].n).toBe(0);
-    const yes = await create(ids.lead, base({ nextVisitPlanned: true, nextVisitAt: "2026-12-20T05:30:00.000Z", nextVisitPlannedBy: "customer" }));
+    const yes = await create(ids.lead, base({ nextVisitPlanned: true, nextVisitAt: "2026-12-20T05:30:00.000Z" }));
     expect(yes.status).toBe(201);
     const sv = (await db.query(`SELECT status, visit_date FROM site_visits WHERE lead_id = $1`, [ids.lead])).rows;
     expect(sv).toHaveLength(1);

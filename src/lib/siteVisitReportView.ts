@@ -7,7 +7,7 @@
 
 import {
   labelOf, ASSESSMENTS, BANKS, BUILDING_PREFERENCES, COMPETITOR_PLANS, CONFIGURATIONS, DEVELOPER_CONNECTION,
-  DIRECTIONS, FLAT_PREFERENCES, LOAN_ELIGIBILITY, LOAN_PLANNED, NEXT_ACTIONS, OBJECTIONS, PLANNED_BY,
+  DIRECTIONS, FLAT_PREFERENCES, LOAN_ELIGIBILITY, LOAN_PLANNED, NEXT_ACTIONS, OBJECTIONS,
   PURCHASE_TIMELINES, REGISTRATION_PLANS, RESIDENCE, USE_TYPES, WORK_PROFILES,
   type FlatEntry, type Money, type Opt, type ReportInput,
 } from "@/lib/siteVisitInsights";
@@ -91,7 +91,6 @@ export function buildReportSections(
       ["Visit duration", formatReportDuration(r.duration)],
       ["Other project visited", r.otherProjectVisited == null ? null : r.otherProjectVisited ? "Yes" : "No"],
       ["Project code name", r.projectCodeName || null],
-      ["Visit planned by", labelOf(PLANNED_BY, r.visitPlannedBy)],
     ]),
     section("Customer Preferences", [
       ["Configuration preferences", many(CONFIGURATIONS, r.desiredConfigurations)],
@@ -135,7 +134,6 @@ export function buildReportSections(
     section("Next Visit", [
       ["Another visit planned", nextVisit],
       ["Planned date and time", formatReportDateTime(r.nextVisitAt)],
-      ["Planned by", r.nextVisitPlanned ? labelOf(PLANNED_BY, r.nextVisitPlannedBy) : ""],
     ]),
   ].filter((s) => s.rows.length > 0);
 }

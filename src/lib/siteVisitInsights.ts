@@ -15,7 +15,6 @@ export const CONFIGURATIONS = [
   o("1bhk", "1 BHK"), o("1_5bhk", "1.5 BHK"), o("2bhk", "2 BHK"), o("2_5bhk", "2.5 BHK"),
   o("3bhk", "3 BHK"), o("3_5bhk", "3.5 BHK"), o("4bhk", "4 BHK"), o("other", "Other"),
 ];
-export const PLANNED_BY = [o("customer", "Customer"), o("sales_manager", "Sales Manager")];
 export const DIRECTIONS = [o("north", "North"), o("south", "South"), o("east", "East"), o("west", "West"), o("no_preference", "No Preference")];
 export const FLAT_PREFERENCES = [
   o("higher_floor", "Higher Floor"), o("lower_floor", "Lower Floor"), o("garden_view", "Garden View"),
@@ -124,7 +123,6 @@ export type ReportInput = {
   visitDate: string;                  // YYYY-MM-DD
   duration: { value: number | null; unit: string | null };
   otherProjectVisited: boolean | null; // did the customer visit another project?
-  visitPlannedBy: string | null;
   flats: FlatEntry[];
   directionVastu: string[];
   buildingPreferences: string[];
@@ -155,7 +153,6 @@ export type ReportInput = {
   smComments: string;
   nextVisitPlanned: boolean | null;
   nextVisitAt: string | null;         // ISO / datetime-local
-  nextVisitPlannedBy: string | null;
   followupRemarks: string;
 };
 
@@ -179,7 +176,7 @@ export const emptyFinancials = (): Financials => ({
 
 export const emptyReport = (): ReportInput => ({
   projectId: null, projectName: "", projectCodeName: "", visitDate: todayIso(), duration: { value: null, unit: "minutes" },
-  otherProjectVisited: null, visitPlannedBy: null, flats: [emptyFlat()],
+  otherProjectVisited: null, flats: [emptyFlat()],
   directionVastu: [], buildingPreferences: [], buildingPreferencesOther: "", preferredView: "",
   futurePreferredLocation: "", previousSiteVisits: "", developerConnection: null, competitorPlans: [],
   competitorDetails: "", customerBudget: { amount: null, unit: "lakh" }, ownContribution: { amount: null, unit: "lakh" },
@@ -187,7 +184,7 @@ export const emptyReport = (): ReportInput => ({
   familyMembers: null, currentResidence: null, desiredConfigurations: [],
   useType: null, planningPurchase: null, loanPlanned: null, supervisorUserId: null,
   smAssessment: null, objections: [], objectionOther: "", nextAction: null, smComments: "",
-  nextVisitPlanned: null, nextVisitAt: null, nextVisitPlannedBy: null, followupRemarks: "",
+  nextVisitPlanned: null, nextVisitAt: null, followupRemarks: "",
 });
 
 /** "No Preference" excludes the four directions, and vice versa. */
@@ -300,7 +297,6 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
     visitDate,
     duration: { value: durationValue, unit: durationValue == null ? null : one(r.duration?.unit ?? "minutes", DURATION_UNITS, "durationUnit") },
     otherProjectVisited,
-    visitPlannedBy: one(r.visitPlannedBy, PLANNED_BY, "visitPlannedBy"),
     flats,
     directionVastu,
     buildingPreferences: many(r.buildingPreferences, BUILDING_PREFERENCES, "buildingPreferences"),
@@ -331,7 +327,6 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
     smComments: str(r.smComments, "smComments", TEXT_MAX),
     nextVisitPlanned,
     nextVisitAt,
-    nextVisitPlannedBy: nextVisitPlanned ? one(r.nextVisitPlannedBy, PLANNED_BY, "nextVisitPlannedBy") : null,
     followupRemarks: str(r.followupRemarks, "followupRemarks", TEXT_MAX),
   };
 

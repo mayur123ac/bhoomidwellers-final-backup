@@ -82,14 +82,14 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
   const [reports, flats] = await Promise.all([
     query(
       `SELECT r.id, r.lead_id, r.project_name, to_char(r.visit_date, 'YYYY-MM-DD') AS visit_date_text,
-              r.duration_value, r.duration_unit, r.project_visit_count, r.visit_planned_by,
+              r.duration_value, r.duration_unit, r.project_visit_count,
               r.direction_vastu, r.building_preferences, r.building_preferences_other, r.preferred_view,
               r.future_preferred_location, r.previous_site_visits, r.developer_connection,
               r.competitor_plans, r.competitor_details, r.customer_budget_amount, r.customer_budget_unit,
               r.special_offers, r.registration_plan, r.decision_maker_name, r.family_members,
               r.current_residence, r.desired_configurations, r.use_type, r.planning_purchase, r.loan_planned,
               r.sm_assessment, r.objections, r.objection_other, r.next_action, r.sm_comments,
-              r.next_visit_planned, r.next_visit_at, r.next_visit_planned_by, r.followup_remarks,
+              r.next_visit_planned, r.next_visit_at, r.followup_remarks,
               r.created_by_name, r.submitted_at, r.updated_at, s.name AS supervisor_name
          FROM site_visit_reports r
          LEFT JOIN users s ON s.id = r.supervisor_user_id AND s.organization_id = r.organization_id
@@ -109,7 +109,7 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
     const input: Partial<ReportInput> = {
       projectName: r.project_name ?? "", visitDate: r.visit_date_text,
       duration: { value: r.duration_value == null ? null : Number(r.duration_value), unit: r.duration_unit },
-      otherProjectVisited: r.other_project_visited ?? null, visitPlannedBy: r.visit_planned_by,
+      otherProjectVisited: r.other_project_visited ?? null,
       flats: flats.filter((f) => f.report_id === r.id).map((f) => ({
         inventoryUnitId: null, offeredUnitId: null,
         wing: f.wing ?? "", flatNo: f.flat_no ?? "", configuration: f.configuration,
@@ -132,7 +132,7 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
       smAssessment: r.sm_assessment, objections: r.objections ?? [], objectionOther: r.objection_other ?? "",
       nextAction: r.next_action, smComments: r.sm_comments ?? "",
       nextVisitPlanned: r.next_visit_planned, nextVisitAt: iso(r.next_visit_at),
-      nextVisitPlannedBy: r.next_visit_planned_by, followupRemarks: r.followup_remarks ?? "",
+      followupRemarks: r.followup_remarks ?? "",
     };
     const submittedAt = iso(r.submitted_at);
     const updatedAt = iso(r.updated_at);

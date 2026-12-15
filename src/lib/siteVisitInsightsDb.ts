@@ -122,7 +122,7 @@ function reportDto(r: any, flats: any[], fin: any | undefined, history: any[], v
     projectId: r.project_id, projectName: r.project_name ?? "", projectCodeName: r.project_code_name ?? "",
     visitDate: r.visit_date_text,
     duration: { value: r.duration_value == null ? null : Number(r.duration_value), unit: r.duration_unit },
-    otherProjectVisited: r.other_project_visited ?? null, visitPlannedBy: r.visit_planned_by,
+    otherProjectVisited: r.other_project_visited ?? null,
     flats: flats.map(flatDto),
     directionVastu: r.direction_vastu ?? [], buildingPreferences: r.building_preferences ?? [],
     buildingPreferencesOther: r.building_preferences_other ?? "", preferredView: r.preferred_view ?? "",
@@ -144,7 +144,7 @@ function reportDto(r: any, flats: any[], fin: any | undefined, history: any[], v
     nextAction: internalOk ? r.next_action : null,
     smComments: internalOk ? r.sm_comments ?? "" : "",
     nextVisitPlanned: r.next_visit_planned, nextVisitAt: r.next_visit_at ? new Date(r.next_visit_at).toISOString() : null,
-    nextVisitPlannedBy: r.next_visit_planned_by, followupRemarks: r.followup_remarks ?? "",
+    followupRemarks: r.followup_remarks ?? "",
   };
   return {
     id: r.id as number,
@@ -352,26 +352,26 @@ async function assertOwnedRefs(c: PoolClient, v: Viewer, input: ReportInput, exi
 }
 
 const REPORT_COLS = [
-  "project_id", "project_name", "project_code_name", "visit_date", "duration_value", "duration_unit", "other_project_visited", "visit_planned_by",
+  "project_id", "project_name", "project_code_name", "visit_date", "duration_value", "duration_unit", "other_project_visited",
   "direction_vastu", "building_preferences", "building_preferences_other", "preferred_view", "future_preferred_location",
   "previous_site_visits", "developer_connection", "competitor_plans", "competitor_details",
   "customer_budget_amount", "customer_budget_unit", "own_contribution_amount", "own_contribution_unit",
   "special_offers", "registration_plan", "decision_maker_name", "family_members", "current_residence",
   "desired_configurations", "supervisor_user_id", "sm_assessment", "objections", "objection_other", "next_action",
-  "sm_comments", "next_visit_planned", "next_visit_at", "next_visit_planned_by", "followup_remarks",
+  "sm_comments", "next_visit_planned", "next_visit_at", "followup_remarks",
   "use_type", "planning_purchase", "loan_planned",
 ] as const;
 
 const nz = (s: string) => (s ? s : null);
 function reportValues(i: ReportInput): unknown[] {
   return [
-    i.projectId, nz(i.projectName), nz(i.projectCodeName), i.visitDate, i.duration.value, i.duration.unit, i.otherProjectVisited, i.visitPlannedBy,
+    i.projectId, nz(i.projectName), nz(i.projectCodeName), i.visitDate, i.duration.value, i.duration.unit, i.otherProjectVisited,
     i.directionVastu, i.buildingPreferences, nz(i.buildingPreferencesOther), nz(i.preferredView), nz(i.futurePreferredLocation),
     nz(i.previousSiteVisits), i.developerConnection, i.competitorPlans, nz(i.competitorDetails),
     i.customerBudget.amount, i.customerBudget.unit, i.ownContribution.amount, i.ownContribution.unit,
     nz(i.specialOffers), i.registrationPlan, nz(i.decisionMakerName), i.familyMembers, i.currentResidence,
     i.desiredConfigurations, i.supervisorUserId, i.smAssessment, i.objections, nz(i.objectionOther), i.nextAction,
-    nz(i.smComments), i.nextVisitPlanned, i.nextVisitPlanned ? i.nextVisitAt : null, i.nextVisitPlannedBy, nz(i.followupRemarks),
+    nz(i.smComments), i.nextVisitPlanned, i.nextVisitPlanned ? i.nextVisitAt : null, nz(i.followupRemarks),
     i.useType, i.planningPurchase, i.loanPlanned,
   ];
 }
