@@ -323,6 +323,9 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   const [showOptional, setShowOptional] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
+  // Auto-tracks elapsed time from when the form was mounted so duration fills itself in.
+  const mountedAtRef = useRef(Date.now());
+  const [autoTrack, setAutoTrack] = useState(true);
 
   const current = typeof selected === "number" ? data?.reports.find((r) => r.id === selected) ?? null : null;
   // Submitted reports are permanently immutable. Locked leads are always read-only.
@@ -332,6 +335,21 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   // In read-only mode, always show all detail groups so the reviewer sees the full report.
   const showDetails = showOptional || readOnly;
   const dirty = !readOnly && selected === "new" && baseline !== "" && JSON.stringify(form) !== baseline;
+
+  // Auto-fill duration from elapsed time (mount → now), updating every minute.
+  // Stops updating once the user manually edits the field.
+  useEffect(() => {
+    if (readOnly || selected !== "new" || !autoTrack) return;
+    const compute = () => {
+      const mins = Math.round((Date.now() - mountedAtRef.current) / 60000);
+      if (mins < 60) return { value: Math.max(1, mins), unit: "minutes" };
+      const hrs = Math.round((mins / 60) * 2) / 2; // nearest 0.5
+      return { value: hrs, unit: "hours" };
+    };
+    setForm((f) => ({ ...f, duration: compute() }));
+    const id = setInterval(() => setForm((f) => ({ ...f, duration: compute() })), 60000);
+    return () => clearInterval(id);
+  }, [readOnly, selected, autoTrack]);
 
   const openReport = useCallback((d: ListData, id: number | "new", defaultProject?: { id: number; name: string }) => {
     const r = typeof id === "number" ? d.reports.find((x) => x.id === id) : null;
@@ -605,15 +623,28 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
           </Field>
         </div>
         <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
-          <Field label="Duration at site" s={s} error={errors.duration}>
+          <Field
+            label="Duration at site"
+            hint={!ro && autoTrack ? "auto · tracking time" : !ro ? "manual" : undefined}
+            s={s}
+            error={errors.duration}
+          >
             <AmountUnit>
               <input type="number" inputMode="numeric" min={1} disabled={ro} placeholder="0" aria-label="Duration"
-                value={df.duration.value ?? ""} onChange={(e) => set("duration", { ...df.duration, value: numOrNull(e.target.value), unit: df.duration.unit ?? "minutes" })}
+                value={df.duration.value ?? ""}
+                onChange={(e) => { setAutoTrack(false); set("duration", { ...df.duration, value: numOrNull(e.target.value), unit: df.duration.unit ?? "minutes" }); }}
                 className={s.amount} />
-              <Select s={s} disabled={ro} aria-label="Duration unit" value={df.duration.unit ?? "minutes"} onChange={(e) => set("duration", { ...df.duration, unit: e.target.value })}>
+              <Select s={s} disabled={ro} aria-label="Duration unit" value={df.duration.unit ?? "minutes"}
+                onChange={(e) => { setAutoTrack(false); set("duration", { ...df.duration, unit: e.target.value }); }}>
                 {SV.DURATION_UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
               </Select>
             </AmountUnit>
+            {!ro && !autoTrack && (
+              <button type="button" onClick={() => { mountedAtRef.current = Date.now(); setAutoTrack(true); }}
+                className={`mt-1.5 text-[10px] font-semibold underline cursor-pointer ${s.muted}`}>
+                Reset to auto
+              </button>
+            )}
           </Field>
           <Field label="Visit arranged by" s={s} error={errors.visitPlannedBy}>
             <Radio name="Visit planned by" disabled={ro} value={df.visitPlannedBy} options={SV.PLANNED_BY} onChange={(v) => set("visitPlannedBy", v)} s={s} />
