@@ -108,9 +108,9 @@ function LinkModal({
       !alreadyLinked.has(e.id) &&
       (
         !needle ||
-        e.username.toLowerCase().includes(needle) ||
+        (e.username ?? "").toLowerCase().includes(needle) ||
         (e.email ?? "").toLowerCase().includes(needle) ||
-        e.orgName.toLowerCase().includes(needle)
+        (e.orgName ?? "").toLowerCase().includes(needle)
       )
     );
   }, [employees, source, q]);
@@ -454,9 +454,9 @@ export default function AttendanceLinkView({ t }: { t: SuperAdminTheme }) {
       if (orgFilter !== "all" && e.orgName !== orgFilter) return false;
       if (!needle) return true;
       return (
-        e.username.toLowerCase().includes(needle) ||
+        (e.username ?? "").toLowerCase().includes(needle) ||
         (e.email ?? "").toLowerCase().includes(needle) ||
-        e.orgName.toLowerCase().includes(needle) ||
+        (e.orgName ?? "").toLowerCase().includes(needle) ||
         e.role.toLowerCase().includes(needle)
       );
     });
