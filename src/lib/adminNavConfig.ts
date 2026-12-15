@@ -11,7 +11,7 @@ import {
   FaUniversity, FaClipboardList, FaUsers, FaIdCard,
   FaSignal, FaCalendarAlt, FaUserClock, FaChartPie, FaFileInvoice,
   FaMapMarkerAlt, FaWhatsapp, FaCog, FaMoneyBillWave,
-  FaPalette,
+  FaPalette, FaHeadset,
 } from "react-icons/fa";
 import { BhoomiAiGlyph } from "@/components/bhoomi-ai/BhoomiAiIcon";
 
@@ -76,6 +76,7 @@ export function getAdminNavItems(): AdminNavEntry[] {
     // ── MY ACCOUNT ──
     { id: "attendance",             icon: FaUserClock,          label: "My Attendance",           group: "My Account",    owner: "dashboard" },
     { id: "my-salary",              icon: FaMoneyBillWave,      label: "My Salary",               group: "My Account",    owner: "dashboard" },
+    { id: "hr_connect",             icon: FaHeadset,            label: "HR Connect",              group: "My Account",    owner: "employees", section: "hr_connect" },
 
     // ── ADMIN & TOOLS ──
     { id: "notifications",          icon: FaWhatsapp,           label: "WhatsApp Alerts",         group: "Admin & Tools", owner: "employees", section: "notifications" },

@@ -264,6 +264,70 @@ export async function requireRoles(allowedRoles: string[]): Promise<SessionGate>
   return gate;
 }
 
+// ── HR cross-org gate ─────────────────────────────────────────────────────────
+
+export type HRGate =
+  | { ok: true; session: SessionUser; userId: number | null; authorizedOrgIds: string[] }
+  | { ok: false; response: NextResponse };
+
+/**
+ * HR authorization gate with cross-organization access.
+ *
+ * Returns the list of organization IDs the caller is authorized to access:
+ *   - HR users with hr_org_access rows  → all orgs in that table
+ *   - HR users with no rows yet         → their session org (single-org fallback)
+ *   - Admin users                       → their session org only
+ *
+ * Never trusts client-supplied org IDs — the authorized list is always read
+ * from hr_org_access, which only Super Admin can modify.
+ *
+ * Usage:
+ *   const gate = await requireHR();
+ *   if (!gate.ok) return gate.response;
+ *   const { authorizedOrgIds } = gate;
+ */
+export async function requireHR(): Promise<HRGate> {
+  const gate = await requireRoles(["hr", "admin"]);
+  if (!gate.ok) return gate;
+
+  const normalize = (r: unknown) =>
+    (r ?? "").toString().trim().toLowerCase().replace(/_/g, " ");
+  const isHR = normalize(gate.session.role) === "hr";
+
+  try {
+    const { query } = await import("./db");
+
+    if (isHR) {
+      const userId = getSessionUserId(gate.session);
+      const rows = await query<{ organization_id: string }>(
+        "SELECT organization_id FROM hr_org_access WHERE hr_user_id = $1",
+        [userId]
+      );
+
+      if (rows.length > 0) {
+        return {
+          ok: true,
+          session: gate.session,
+          userId: gate.userId,
+          authorizedOrgIds: rows.map((r) => r.organization_id),
+        };
+      }
+      // No explicit grants → fall back to session org (single-org HR account)
+    }
+
+    // Admin users, or HR with no grants → session org only
+    const sessionOrg = gate.session.org;
+    const authorizedOrgIds = sessionOrg ? [sessionOrg] : [];
+    return { ok: true, session: gate.session, userId: gate.userId, authorizedOrgIds };
+  } catch (hrGateErr) {
+    console.error("[requireHR] DB error querying hr_org_access — falling back to session org:", hrGateErr);
+    // DB error → fail open with session org so a DB outage doesn't lock HR out
+    const sessionOrg = gate.session.org;
+    const authorizedOrgIds = sessionOrg ? [sessionOrg] : [];
+    return { ok: true, session: gate.session, userId: gate.userId, authorizedOrgIds };
+  }
+}
+
 /**
  * Legacy auth gate. Delegates to requireRoles() so that every caller gets the
  * revocation check, deactivation check, and consistent role normalisation —

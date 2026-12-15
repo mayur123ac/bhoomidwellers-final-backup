@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useActivityTracker } from "@/hooks/useActivityTracker";
 import BhoomiAiPanel from "@/components/bhoomi-ai/BhoomiAiPanel";
 import CreativeStudioPanel from "@/components/creative-studio/CreativeStudioPanel";
+import dynamic from "next/dynamic";
 import { BhoomiAiGlyph } from "@/components/bhoomi-ai/BhoomiAiIcon";
 import { getAdminNavItems, getAdminNavGroups, filterNavByRole, type AdminNavEntry } from "@/lib/adminNavConfig";
 // The canvas colour, imported rather than retyped, so the header and the
@@ -48,6 +49,8 @@ import AdminSidebar from "@/components/admin/AdminSidebar";
 import AdminMobileDrawer from "@/components/admin/AdminMobileDrawer";
 import AppHeader from "@/components/AppHeader";
 import { Menu } from "lucide-react";
+
+const EmployeeHRConnect = dynamic(() => import("@/components/hr/EmployeeHRConnect"), { ssr: false });
 
 type RoleType = { _id: string; name: string };
 type EmployeeType = {
@@ -194,7 +197,7 @@ export default function EmployeesPage() {
     });
     const t = useMemo(() => buildTheme(isDark), [isDark]);
 
-    const [activeSection, setActiveSection] = useState<"employees" | "ai" | "notifications" | "creative_studio">("employees");
+    const [activeSection, setActiveSection] = useState<"employees" | "ai" | "notifications" | "creative_studio" | "hr_connect">("employees");
     const [isSidebarHovered, setIsSidebarHovered] = useState(false);
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
     // Org name for the sidebar header — fetched once, null while loading.
@@ -336,6 +339,7 @@ export default function EmployeesPage() {
         if (tab === "ai") setActiveSection("ai");
         else if (tab === "notifications") setActiveSection("notifications");
         else if (tab === "creative_studio") setActiveSection("creative_studio");
+        else if (tab === "hr_connect") setActiveSection("hr_connect");
 
         const userRole = parsed.role?.toLowerCase() || "";
         if (userRole === "admin" || userRole === "site head" || userRole === "site_head") {
@@ -753,7 +757,9 @@ export default function EmployeesPage() {
                     isDark={isDark}
                     context={activeSection === "ai" ? "Bhoomi AI"
                         : activeSection === "notifications" ? "WhatsApp Alerts"
-                            : activeSection === "creative_studio" ? "AI Creative Studio" : "Add Employee"}
+                            : activeSection === "creative_studio" ? "AI Creative Studio"
+                                : activeSection === "hr_connect" ? "HR Connect"
+                                    : "Add Employee"}
                     role="Admin Root"
                     orgName={sidebarOrgName}
                 >
@@ -1521,6 +1527,15 @@ export default function EmployeesPage() {
                     <main className={`flex-1 overflow-y-auto px-4 sm:px-8 py-8 transition-colors duration-300 ${isDark ? "bg-[#000000]" : "bg-[#F2F2F7]"} custom-scrollbar font-sans antialiased`}>
                         <div className="max-w-[1400px] mx-auto">
                             <CreativeStudioPanel />
+                        </div>
+                    </main>
+
+                ) : activeSection === "hr_connect" ? (
+
+                    /* ════════════ HR CONNECT ════════════ */
+                    <main className={`flex-1 overflow-y-auto px-4 sm:px-8 py-8 transition-colors duration-300 ${isDark ? "bg-[#000000]" : "bg-[#F2F2F7]"} custom-scrollbar font-sans antialiased`}>
+                        <div className="max-w-[900px] mx-auto">
+                            <EmployeeHRConnect isDark={isDark} />
                         </div>
                     </main>
 
