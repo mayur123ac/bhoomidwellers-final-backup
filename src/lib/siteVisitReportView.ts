@@ -87,6 +87,7 @@ export function buildReportSections(
   return [
     section("Sales Feedback", [
       ["Other project visited", r.otherProjectVisited == null ? null : r.otherProjectVisited ? "Yes" : "No"],
+      ["Other project name", r.otherProjectVisited ? r.otherProjectName : null],
       ["Job designation", r.jobDesignation],
       ["Customer budget", formatReportMoney(r.customerBudget)],
       ["Own contribution", staff ? formatReportMoney(r.ownContribution) : ""],

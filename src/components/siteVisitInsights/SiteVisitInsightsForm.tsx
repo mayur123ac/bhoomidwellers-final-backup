@@ -621,6 +621,10 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             value={df.otherProjectVisited === true ? "yes" : df.otherProjectVisited === false ? "no" : null}
             options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }]}
             onChange={(v) => set("otherProjectVisited", v === "yes" ? true : v === "no" ? false : null)} s={s} />
+          {df.otherProjectVisited === true && (
+            <input disabled={ro} value={df.otherProjectName} onChange={(e) => set("otherProjectName", e.target.value)}
+              placeholder="Name of project" className={`${s.input} mt-2`} aria-label="Other project name" />
+          )}
         </Field>
       </Group>
 

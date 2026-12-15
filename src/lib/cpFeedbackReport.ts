@@ -83,6 +83,7 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
     query(
       `SELECT r.id, r.lead_id, r.project_name, to_char(r.visit_date, 'YYYY-MM-DD') AS visit_date_text,
               r.duration_value, r.duration_unit, r.project_visit_count,
+              r.other_project_name,
               r.direction_vastu, r.building_preferences, r.building_preferences_other, r.preferred_view,
               r.future_preferred_location, r.previous_site_visits, r.developer_connection,
               r.competitor_plans, r.competitor_details, r.customer_budget_amount, r.customer_budget_unit,
@@ -111,6 +112,7 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
       projectName: r.project_name ?? "", visitDate: r.visit_date_text,
       duration: { value: r.duration_value == null ? null : Number(r.duration_value), unit: r.duration_unit },
       otherProjectVisited: r.other_project_visited ?? null,
+      otherProjectName: r.other_project_name ?? "",
       flats: flats.filter((f) => f.report_id === r.id).map((f) => ({
         inventoryUnitId: null, offeredUnitId: null,
         wing: f.wing ?? "", flatNo: f.flat_no ?? "", configuration: f.configuration,

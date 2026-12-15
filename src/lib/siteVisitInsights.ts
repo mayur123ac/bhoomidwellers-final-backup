@@ -123,6 +123,7 @@ export type ReportInput = {
   visitDate: string;                  // YYYY-MM-DD
   duration: { value: number | null; unit: string | null };
   otherProjectVisited: boolean | null; // did the customer visit another project?
+  otherProjectName: string;            // name of the other project (when otherProjectVisited = true)
   flats: FlatEntry[];
   directionVastu: string[];
   buildingPreferences: string[];
@@ -178,7 +179,7 @@ export const emptyFinancials = (): Financials => ({
 
 export const emptyReport = (): ReportInput => ({
   projectId: null, projectName: "", projectCodeName: "", visitDate: todayIso(), duration: { value: null, unit: "minutes" },
-  otherProjectVisited: null, flats: [emptyFlat()],
+  otherProjectVisited: null, otherProjectName: "", flats: [emptyFlat()],
   directionVastu: [], buildingPreferences: [], buildingPreferencesOther: "", preferredView: "",
   futurePreferredLocation: "", previousSiteVisits: "", developerConnection: null, competitorPlans: [],
   competitorDetails: "", customerBudget: { amount: null, unit: "lakh" }, ownContribution: { amount: null, unit: "lakh" },
@@ -301,6 +302,7 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
     visitDate,
     duration: { value: durationValue, unit: durationValue == null ? null : one(r.duration?.unit ?? "minutes", DURATION_UNITS, "durationUnit") },
     otherProjectVisited,
+    otherProjectName: otherProjectVisited ? str(r.otherProjectName, "otherProjectName") : "",
     flats,
     directionVastu,
     buildingPreferences: many(r.buildingPreferences, BUILDING_PREFERENCES, "buildingPreferences"),
