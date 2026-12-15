@@ -598,23 +598,52 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             <button type="button" onClick={() => void reloadOptions()} className="px-2.5 py-1 rounded-lg font-semibold border border-current cursor-pointer">Retry</button>
           </div>
         )}
-        <Field label="Project" s={s} error={errors.projectId}>
-          <Select s={s} disabled={ro} value={df.projectId ?? ""} aria-label="Project"
-            onChange={(e) => {
-              const p = options.projects.find((x) => x.id === Number(e.target.value));
-              const inProject = (id: number | null) => id == null || !p || options.units.some((u) => u.id === id && u.project_id === p.id);
-              setForm((f) => ({
-                ...f, projectId: p?.id ?? null, projectName: p?.name ?? "",
-                flats: f.flats.map((x) => ({
-                  ...x,
-                  ...(inProject(x.inventoryUnitId) ? {} : { inventoryUnitId: null, wing: "", flatNo: "" }),
-                  ...(inProject(x.offeredUnitId) ? {} : { offeredUnitId: null, offeredWing: "", offeredFlatNo: "" }),
-                })),
-              }));
-            }}>
-            <option value="">{optionsError ? "Unavailable" : options.projects.length ? "Select project" : "No projects in inventory"}</option>
-            {options.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
+        <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+          <Field label="Project" s={s} error={errors.projectId}>
+            <Select s={s} disabled={ro} value={df.projectId ?? ""} aria-label="Project"
+              onChange={(e) => {
+                const p = options.projects.find((x) => x.id === Number(e.target.value));
+                const inProject = (id: number | null) => id == null || !p || options.units.some((u) => u.id === id && u.project_id === p.id);
+                setForm((f) => ({
+                  ...f, projectId: p?.id ?? null, projectName: p?.name ?? "",
+                  flats: f.flats.map((x) => ({
+                    ...x,
+                    ...(inProject(x.inventoryUnitId) ? {} : { inventoryUnitId: null, wing: "", flatNo: "" }),
+                    ...(inProject(x.offeredUnitId) ? {} : { offeredUnitId: null, offeredWing: "", offeredFlatNo: "" }),
+                  })),
+                }));
+              }}>
+              <option value="">{optionsError ? "Unavailable" : options.projects.length ? "Select project" : "No projects in inventory"}</option>
+              {options.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Visit date" s={s} error={errors.visitDate}>
+            <input type="date" disabled={ro} value={df.visitDate || SV.todayIso()}
+              onChange={(e) => set("visitDate", e.target.value)} className={s.input} aria-label="Visit date" />
+          </Field>
+        </div>
+        <Field
+          label="Duration at site"
+          hint={!ro && autoTrack ? "auto · tracking time" : !ro ? "manual" : undefined}
+          s={s}
+          error={errors.duration}
+        >
+          <AmountUnit>
+            <input type="number" inputMode="numeric" min={1} disabled={ro} placeholder="0" aria-label="Duration"
+              value={df.duration.value ?? ""}
+              onChange={(e) => { setAutoTrack(false); set("duration", { ...df.duration, value: numOrNull(e.target.value), unit: df.duration.unit ?? "minutes" }); }}
+              className={s.amount} />
+            <Select s={s} disabled={ro} aria-label="Duration unit" value={df.duration.unit ?? "minutes"}
+              onChange={(e) => { setAutoTrack(false); set("duration", { ...df.duration, unit: e.target.value }); }}>
+              {SV.DURATION_UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+            </Select>
+          </AmountUnit>
+          {!ro && !autoTrack && (
+            <button type="button" onClick={() => { mountedAtRef.current = Date.now(); setAutoTrack(true); }}
+              className={`mt-1.5 text-[10px] font-semibold underline cursor-pointer ${s.muted}`}>
+              Reset to auto
+            </button>
+          )}
         </Field>
         <Field label="Did they also visit another project?" s={s}>
           <Radio name="Other project visited" disabled={ro}
