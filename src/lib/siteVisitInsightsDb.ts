@@ -87,10 +87,9 @@ const canSeeFinancials = (v: Viewer, lead: any, authorId?: number | null) =>
     (v.userId != null && (Number(lead.assigned_to_user_id) === v.userId || Number(authorId) === v.userId))
   );
 
+// Submitted reports are permanently immutable. Only the author can edit their own draft.
 const canEditReport = (v: Viewer, report: any) =>
-  report.status === "draft"
-    ? v.userId != null && Number(report.created_by_id) === v.userId
-    : isOrgWideRole(v.role) || (v.userId != null && Number(report.created_by_id) === v.userId);
+  report.status === "draft" && v.userId != null && Number(report.created_by_id) === v.userId;
 
 // ── Row ⇄ DTO ───────────────────────────────────────────────────────────────
 const money = (amount: any, unit: any): Money => ({ amount: amount == null ? null : Number(amount), unit: unit ?? null });
