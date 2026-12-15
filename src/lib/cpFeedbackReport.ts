@@ -90,6 +90,7 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
               r.current_residence, r.desired_configurations, r.use_type, r.planning_purchase, r.loan_planned,
               r.sm_assessment, r.objections, r.objection_other, r.next_action, r.sm_comments,
               r.next_visit_planned, r.next_visit_at, r.followup_remarks,
+              r.banker_connected, r.job_designation,
               r.created_by_name, r.submitted_at, r.updated_at, s.name AS supervisor_name
          FROM site_visit_reports r
          LEFT JOIN users s ON s.id = r.supervisor_user_id AND s.organization_id = r.organization_id
@@ -133,6 +134,7 @@ export async function loadReportCards(orgId: string, reportIds: number[]): Promi
       nextAction: r.next_action, smComments: r.sm_comments ?? "",
       nextVisitPlanned: r.next_visit_planned, nextVisitAt: iso(r.next_visit_at),
       followupRemarks: r.followup_remarks ?? "",
+      bankerConnected: r.banker_connected ?? "", jobDesignation: r.job_designation ?? "",
     };
     const submittedAt = iso(r.submitted_at);
     const updatedAt = iso(r.updated_at);

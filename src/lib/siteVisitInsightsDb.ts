@@ -136,6 +136,7 @@ function reportDto(r: any, flats: any[], fin: any | undefined, history: any[], v
     decisionMakerName: r.decision_maker_name ?? "", familyMembers: r.family_members,
     currentResidence: r.current_residence, desiredConfigurations: r.desired_configurations ?? [],
     useType: r.use_type ?? null, planningPurchase: r.planning_purchase ?? null, loanPlanned: r.loan_planned ?? null,
+    bankerConnected: r.banker_connected ?? "", jobDesignation: r.job_designation ?? "",
     // Section 6 is filtered here, server-side, so it never reaches a receptionist's browser.
     supervisorUserId: internalOk ? r.supervisor_user_id : null,
     smAssessment: internalOk ? r.sm_assessment : null,
@@ -360,6 +361,7 @@ const REPORT_COLS = [
   "desired_configurations", "supervisor_user_id", "sm_assessment", "objections", "objection_other", "next_action",
   "sm_comments", "next_visit_planned", "next_visit_at", "followup_remarks",
   "use_type", "planning_purchase", "loan_planned",
+  "banker_connected", "job_designation",
 ] as const;
 
 const nz = (s: string) => (s ? s : null);
@@ -373,6 +375,7 @@ function reportValues(i: ReportInput): unknown[] {
     i.desiredConfigurations, i.supervisorUserId, i.smAssessment, i.objections, nz(i.objectionOther), i.nextAction,
     nz(i.smComments), i.nextVisitPlanned, i.nextVisitPlanned ? i.nextVisitAt : null, nz(i.followupRemarks),
     i.useType, i.planningPurchase, i.loanPlanned,
+    nz(i.bankerConnected), nz(i.jobDesignation),
   ];
 }
 

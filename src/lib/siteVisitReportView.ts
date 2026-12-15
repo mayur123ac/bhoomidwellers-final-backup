@@ -85,11 +85,19 @@ export function buildReportSections(
   const nextVisit = r.nextVisitPlanned === true ? "Yes" : r.nextVisitPlanned === false ? "No" : "";
 
   return [
+    section("Sales Feedback", [
+      ["Other project visited", r.otherProjectVisited == null ? null : r.otherProjectVisited ? "Yes" : "No"],
+      ["Job designation", r.jobDesignation],
+      ["Customer budget", formatReportMoney(r.customerBudget)],
+      ["Own contribution", staff ? formatReportMoney(r.ownContribution) : ""],
+      ["Loan eligibility", labelOf(LOAN_ELIGIBILITY, fin?.loanEligibility)],
+      ["Banker connected", r.bankerConnected],
+      ["Special offers", r.specialOffers],
+    ]),
     section("Site Visit Details", [
       ["Project", r.projectName],
       ["Visit date", formatReportDate(r.visitDate)],
       ["Visit duration", formatReportDuration(r.duration)],
-      ["Other project visited", r.otherProjectVisited == null ? null : r.otherProjectVisited ? "Yes" : "No"],
       ["Project code name", r.projectCodeName || null],
     ]),
     section("Customer Preferences", [
@@ -105,17 +113,13 @@ export function buildReportSections(
       ["Competitor plans", many(COMPETITOR_PLANS, r.competitorPlans)],
       ["Competitor details", r.competitorDetails],
     ]),
-    section(staff ? "Budget and Financial Information" : "Budget", [
-      ["Customer budget", formatReportMoney(r.customerBudget)],
-      ["Own contribution", staff ? formatReportMoney(r.ownContribution) : ""],
-      ["Special offers", r.specialOffers],
+    section(staff ? "Financial Information" : "Registration", [
       ["Registration plan", labelOf(REGISTRATION_PLANS, r.registrationPlan)],
       ["Loan planned", labelOf(LOAN_PLANNED, r.loanPlanned)],
       ["Financial profile", fin?.notDisclosed ? "Not disclosed" : ""],
       ["Work profile", labelOf(WORK_PROFILES, fin?.workProfile)],
       ["Job location", fin?.jobLocation],
       ["Monthly income", formatReportMoney(fin?.monthlyIncome)],
-      ["Loan eligibility", labelOf(LOAN_ELIGIBILITY, fin?.loanEligibility)],
       ["CIBIL score", fin?.cibilScore],
       ["Preferred bank", labelOf(BANKS, fin?.preferredBank)],
     ]),

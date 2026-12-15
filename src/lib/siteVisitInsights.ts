@@ -145,6 +145,8 @@ export type ReportInput = {
   useType: string | null;
   planningPurchase: string | null;
   loanPlanned: string | null;
+  bankerConnected: string;
+  jobDesignation: string;
   supervisorUserId: number | null;
   smAssessment: string | null;
   objections: string[];
@@ -182,7 +184,9 @@ export const emptyReport = (): ReportInput => ({
   competitorDetails: "", customerBudget: { amount: null, unit: "lakh" }, ownContribution: { amount: null, unit: "lakh" },
   specialOffers: "", registrationPlan: null, financials: emptyFinancials(), decisionMakerName: "",
   familyMembers: null, currentResidence: null, desiredConfigurations: [],
-  useType: null, planningPurchase: null, loanPlanned: null, supervisorUserId: null,
+  useType: null, planningPurchase: null, loanPlanned: null,
+  bankerConnected: "", jobDesignation: "",
+  supervisorUserId: null,
   smAssessment: null, objections: [], objectionOther: "", nextAction: null, smComments: "",
   nextVisitPlanned: null, nextVisitAt: null, followupRemarks: "",
 });
@@ -319,6 +323,8 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
     useType: one(r.useType, USE_TYPES, "useType"),
     planningPurchase: one(r.planningPurchase, PURCHASE_TIMELINES, "planningPurchase"),
     loanPlanned: one(r.loanPlanned, LOAN_PLANNED, "loanPlanned"),
+    bankerConnected: str(r.bankerConnected, "bankerConnected"),
+    jobDesignation: str(r.jobDesignation, "jobDesignation"),
     supervisorUserId: id(r.supervisorUserId, "supervisorUserId"),
     smAssessment: one(r.smAssessment, ASSESSMENTS, "smAssessment"),
     objections: many(r.objections, OBJECTIONS, "objections"),
