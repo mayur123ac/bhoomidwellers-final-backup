@@ -24,8 +24,10 @@ export interface ProjectionTarget {
 
 /**
  * Fetch target orgs for a canonical employee. Returns orgs where:
- *   1. An active attendance_sharing_rule exists: source_org_id → target_org_id
- *   2. The canonical employee has a users row in that target org.
+ *   1. An active attendance_sharing_rule exists between sourceOrgId and the peer
+ *      (rule may point in EITHER direction — marking at either end fans out to
+ *      the other, so a single rule covers both orgs)
+ *   2. The canonical employee has a users row in that peer org.
  *
  * Returns [] when the employee has no canonical_employee_id or no sharing rules.
  */
@@ -33,13 +35,23 @@ export async function getProjectionTargets(
   canonicalEmployeeId: string,
   sourceOrgId: string
 ): Promise<ProjectionTarget[]> {
+  // The CASE selects the "other" org: if sourceOrgId is the source in the rule,
+  // the peer is the target, and vice versa. This makes one rule bidirectional.
   const rows = await query<{ target_org_id: string; target_employee_id: number }>(`
-    SELECT asr.target_org_id, u.id AS target_employee_id
+    SELECT
+      CASE
+        WHEN asr.source_org_id = $2 THEN asr.target_org_id
+        ELSE asr.source_org_id
+      END AS target_org_id,
+      u.id AS target_employee_id
     FROM attendance_sharing_rules asr
     JOIN users u
-      ON  u.organization_id = asr.target_org_id
-      AND u.canonical_employee_id = $1
-    WHERE asr.source_org_id = $2
+      ON  u.canonical_employee_id = $1
+      AND u.organization_id = CASE
+            WHEN asr.source_org_id = $2 THEN asr.target_org_id
+            ELSE asr.source_org_id
+          END
+    WHERE (asr.source_org_id = $2 OR asr.target_org_id = $2)
       AND asr.is_active = TRUE
   `, [canonicalEmployeeId, sourceOrgId]);
 
