@@ -592,93 +592,36 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
 
       {/* ── Group 1: Where and when ──────────────────────────────────────── */}
       <Group title="Where and when" s={s} isDark={isDark}>
-        {/* ── Group 0: Sales feedback ──────────────────────────────────────── */}
-        <Group title="Sales feedback" s={s} isDark={isDark}>
-          <Field label="Job designation" hint="optional" s={s}>
-            <input disabled={ro} value={df.jobDesignation} onChange={(e) => set("jobDesignation", e.target.value)}
-              placeholder="e.g. Software Engineer, Doctor…" className={s.input} aria-label="Job designation" />
-          </Field>
-          <Field label="Did they also visit another project?" s={s}>
-            <Radio name="Other project visited" disabled={ro}
-              value={df.otherProjectVisited === true ? "yes" : df.otherProjectVisited === false ? "no" : null}
-              options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }]}
-              onChange={(v) => set("otherProjectVisited", v === "yes" ? true : v === "no" ? false : null)} s={s} />
-          </Field>
-          <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
-            <Field label="Customer's max budget" s={s} error={errors.customerBudget}>
-              <MoneyInput label="Customer budget" disabled={ro} value={df.customerBudget} units={SV.MONEY_UNITS} s={s} onChange={(m) => set("customerBudget", m)} />
-            </Field>
-            <Field label="Own contribution (OCR)" s={s} error={errors.ownContribution}>
-              <MoneyInput label="Own contribution" disabled={ro} value={df.ownContribution} units={SV.MONEY_UNITS} s={s} onChange={(m) => set("ownContribution", m)} />
-            </Field>
-          </div>
-          <Field label="Loan eligibility" s={s}>
-            <Radio name="Loan eligibility" disabled={ro} value={df.financials.loanEligibility} options={SV.LOAN_ELIGIBILITY} onChange={(v) => setFin({ loanEligibility: v })} s={s} />
-          </Field>
-          <Field label="Banker connected to" hint="optional" s={s}>
-            <input disabled={ro} value={df.bankerConnected} onChange={(e) => set("bankerConnected", e.target.value)}
-              placeholder="Banker name / branch" className={s.input} aria-label="Banker connected to" />
-          </Field>
-          <Field label="Special offer given" hint="optional" s={s}>
-            <input disabled={ro} value={df.specialOffers} onChange={(e) => set("specialOffers", e.target.value)} className={s.input} aria-label="Special offer given" />
-          </Field>
-        </Group>
-
         {optionsError && (
           <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-[11px] bg-amber-500/10 text-amber-600 border border-amber-500/20">
             <span className="flex-1 min-w-0">{optionsError}</span>
             <button type="button" onClick={() => void reloadOptions()} className="px-2.5 py-1 rounded-lg font-semibold border border-current cursor-pointer">Retry</button>
           </div>
         )}
-        <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
-          <Field label="Project" s={s} error={errors.projectId}>
-            <Select s={s} disabled={ro} value={df.projectId ?? ""} aria-label="Project"
-              onChange={(e) => {
-                const p = options.projects.find((x) => x.id === Number(e.target.value));
-                const inProject = (id: number | null) => id == null || !p || options.units.some((u) => u.id === id && u.project_id === p.id);
-                setForm((f) => ({
-                  ...f, projectId: p?.id ?? null, projectName: p?.name ?? "",
-                  flats: f.flats.map((x) => ({
-                    ...x,
-                    ...(inProject(x.inventoryUnitId) ? {} : { inventoryUnitId: null, wing: "", flatNo: "" }),
-                    ...(inProject(x.offeredUnitId) ? {} : { offeredUnitId: null, offeredWing: "", offeredFlatNo: "" }),
-                  })),
-                }));
-              }}>
-              <option value="">{optionsError ? "Unavailable" : options.projects.length ? "Select project" : "No projects in inventory"}</option>
-              {options.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </Select>
-          </Field>
-          {/* <Field label="Visit date" s={s} error={errors.visitDate}>
-            <input type="date" disabled={ro} value={df.visitDate || SV.todayIso()}
-              onChange={(e) => set("visitDate", e.target.value)} className={s.input} aria-label="Visit date" />
-          </Field> */}
-        </div>
-        <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
-          {/* <Field
-            label="Duration at site"
-            hint={!ro && autoTrack ? "auto · tracking time" : !ro ? "manual" : undefined}
-            s={s}
-            error={errors.duration}
-          >
-            <AmountUnit>
-              <input type="number" inputMode="numeric" min={1} disabled={ro} placeholder="0" aria-label="Duration"
-                value={df.duration.value ?? ""}
-                onChange={(e) => { setAutoTrack(false); set("duration", { ...df.duration, value: numOrNull(e.target.value), unit: df.duration.unit ?? "minutes" }); }}
-                className={s.amount} />
-              <Select s={s} disabled={ro} aria-label="Duration unit" value={df.duration.unit ?? "minutes"}
-                onChange={(e) => { setAutoTrack(false); set("duration", { ...df.duration, unit: e.target.value }); }}>
-                {SV.DURATION_UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
-              </Select>
-            </AmountUnit>
-            {!ro && !autoTrack && (
-              <button type="button" onClick={() => { mountedAtRef.current = Date.now(); setAutoTrack(true); }}
-                className={`mt-1.5 text-[10px] font-semibold underline cursor-pointer ${s.muted}`}>
-                Reset to auto
-              </button>
-            )}
-          </Field> */}
-        </div>
+        <Field label="Project" s={s} error={errors.projectId}>
+          <Select s={s} disabled={ro} value={df.projectId ?? ""} aria-label="Project"
+            onChange={(e) => {
+              const p = options.projects.find((x) => x.id === Number(e.target.value));
+              const inProject = (id: number | null) => id == null || !p || options.units.some((u) => u.id === id && u.project_id === p.id);
+              setForm((f) => ({
+                ...f, projectId: p?.id ?? null, projectName: p?.name ?? "",
+                flats: f.flats.map((x) => ({
+                  ...x,
+                  ...(inProject(x.inventoryUnitId) ? {} : { inventoryUnitId: null, wing: "", flatNo: "" }),
+                  ...(inProject(x.offeredUnitId) ? {} : { offeredUnitId: null, offeredWing: "", offeredFlatNo: "" }),
+                })),
+              }));
+            }}>
+            <option value="">{optionsError ? "Unavailable" : options.projects.length ? "Select project" : "No projects in inventory"}</option>
+            {options.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+        </Field>
+        <Field label="Did they also visit another project?" s={s}>
+          <Radio name="Other project visited" disabled={ro}
+            value={df.otherProjectVisited === true ? "yes" : df.otherProjectVisited === false ? "no" : null}
+            options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }]}
+            onChange={(v) => set("otherProjectVisited", v === "yes" ? true : v === "no" ? false : null)} s={s} />
+        </Field>
       </Group>
 
       {/* ── Group 2: Flats shown ─────────────────────────────────────────── */}
@@ -702,9 +645,26 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
       {/* ── Group 3: Pricing ─────────────────────────────────────────────── */}
       <Group title="Pricing" s={s} isDark={isDark}>
         <p className={`text-[10px] ${s.muted}`}>Quoted price and customer offer are recorded on each flat above.</p>
+        <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+          <Field label="Customer's budget" s={s} error={errors.customerBudget}>
+            <MoneyInput label="Customer budget" disabled={ro} value={df.customerBudget} units={SV.MONEY_UNITS} s={s} onChange={(m) => set("customerBudget", m)} />
+          </Field>
+          <Field label="Own contribution (OCR)" s={s} error={errors.ownContribution}>
+            <MoneyInput label="Own contribution" disabled={ro} value={df.ownContribution} units={SV.MONEY_UNITS} s={s} onChange={(m) => set("ownContribution", m)} />
+          </Field>
+        </div>
         <Field label="Registration plan" s={s}>
           <Radio name="Registration plan" disabled={ro} value={df.registrationPlan} options={SV.REGISTRATION_PLANS} onChange={(v) => set("registrationPlan", v)} s={s} />
         </Field>
+        <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+          <Field label="Special offers given" hint="optional" s={s}>
+            <input disabled={ro} value={df.specialOffers} onChange={(e) => set("specialOffers", e.target.value)} className={s.input} aria-label="Special offers given" />
+          </Field>
+          <Field label="Banker connected to" hint="optional" s={s}>
+            <input disabled={ro} value={df.bankerConnected} onChange={(e) => set("bankerConnected", e.target.value)}
+              placeholder="Banker name / branch" className={s.input} aria-label="Banker connected to" />
+          </Field>
+        </div>
         {current && current.priceHistory.length > 0 && (
           <details className={`rounded-xl px-3 py-2 ${isDark ? "bg-white/[0.03]" : "bg-black/[0.03]"}`}>
             <summary className={`text-[11px] font-semibold cursor-pointer ${s.muted}`}>
@@ -836,6 +796,10 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               )}
             </Field>
             <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+              <Field label="Job designation" hint="optional" s={s}>
+                <input disabled={ro} value={df.jobDesignation} onChange={(e) => set("jobDesignation", e.target.value)}
+                  placeholder="e.g. Software Engineer, Doctor…" className={s.input} aria-label="Job designation" />
+              </Field>
               <Field label="Decision maker name" hint="optional" s={s}>
                 <input disabled={ro} value={df.decisionMakerName} onChange={(e) => set("decisionMakerName", e.target.value)} className={s.input} aria-label="Decision maker name" />
               </Field>
@@ -893,6 +857,11 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
                     </Select>
                   </Field>
                 </div>
+              )}
+              {!df.financials.notDisclosed && (
+                <Field label="Loan eligibility" s={s}>
+                  <Radio name="Loan eligibility" disabled={ro} value={df.financials.loanEligibility} options={SV.LOAN_ELIGIBILITY} onChange={(v) => setFin({ loanEligibility: v })} s={s} />
+                </Field>
               )}
               {loanPlannedField}
             </Group>
