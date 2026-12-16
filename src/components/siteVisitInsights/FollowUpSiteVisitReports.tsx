@@ -79,7 +79,37 @@ export default function FollowUpSiteVisitReports({ leadId, refreshKey, theme, fo
     );
   }
   // Never show one lead's reports under another while the next lead loads.
-  if (!data || data.leadId !== leadId || data.reports.length === 0) return null;
+  if (!data || data.leadId !== leadId) return null;
+  if (data.reports.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center text-center py-10 px-4 min-h-[180px] w-full">
+        <div
+          className={`w-10 h-10 rounded-[12px] border flex items-center justify-center mb-3  border-black/5 dark:border-white/10"}`}
+        >
+          <svg
+            className={`w-4 h-4 ${theme.textMuted || theme.textFaint}`}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="9" y1="13" x2="15" y2="13" />
+            <line x1="9" y1="17" x2="13" y2="17" />
+          </svg>
+        </div>
+        <p className={`text-[13px] font-semibold tracking-tight ${theme.text || ""}`}>
+          No SM Feedback Available
+        </p>
+        <p className={`text-[11px] font-medium mt-1 max-w-[260px] leading-relaxed ${theme.textMuted || theme.textFaint}`}>
+          Sales manager feedback and visit notes will appear here once submitted.
+        </p>
+      </div>
+    );
+  }
 
   const { reports } = data;
   const current = reports.find((r) => r.id === selectedId) ?? reports[0];
