@@ -89,7 +89,7 @@ interface DashboardData {
 const NAV_ITEMS = [
   { id: "overview", icon: IoGridOutline, activeIcon: IoGrid, title: "Overview" },
   { id: "analytics", icon: IoStatsChartOutline, activeIcon: IoStatsChart, title: "Analytics" },
-  { id: "workforce", icon: IoPeopleOutline, activeIcon: IoPeople, title: "Live Workforce" },
+  { id: "attendance", icon: IoTimeOutline, activeIcon: IoTime, title: "Attendance" },
   { id: "employees", icon: IoPersonOutline, activeIcon: IoPerson, title: "Employees" },
   { id: "holidays", icon: IoCalendarOutline, activeIcon: IoCalendar, title: "Holidays" },
   { id: "payroll", icon: IoWalletOutline, activeIcon: IoWallet, title: "Payroll" },
@@ -98,7 +98,6 @@ const NAV_ITEMS = [
   { id: "resources", icon: IoCubeOutline, activeIcon: IoCube, title: "Resources" },
   { id: "my-salary", icon: IoWalletOutline, activeIcon: IoWallet, title: "My Salary" },
   { id: "attendance-links", icon: IoLinkOutline, activeIcon: IoLink, title: "Link Attendance" },
-  { id: "attendance", icon: IoTimeOutline, activeIcon: IoTime, title: "Attendance" },
 ];
 
 // ─── Status badge ──────────────────────────────────────────────────────────
@@ -527,126 +526,6 @@ export default function HRDashboard() {
               <HRAnalyticsDashboard isDark={isDark} />
             )}
 
-            {/* ── LIVE WORKFORCE TABLE ───────────────────────────── */}
-            {activeTab === "workforce" && (
-              <>
-                <SectionHeader title="Live Workforce" subtitle="Real-time employee session and activity data" isDark={isDark} />
-
-                {/* Live donut KPIs */}
-                {!loading && data && (
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <KpiCard label="Active" value={data.liveWorkforce.active} sub="In session" accent="text-emerald-400" isDark={isDark} />
-                    <KpiCard label="Idle" value={data.liveWorkforce.idle} sub="No activity >5m" accent="text-amber-400" isDark={isDark} />
-                    <KpiCard label="Offline" value={data.liveWorkforce.offline} sub="No session today" accent={isDark ? "text-gray-400" : "text-gray-500"} isDark={isDark} />
-                    <KpiCard label="Logged Out" value={data.liveWorkforce.logged_out} sub="Ended session" accent="text-blue-400" isDark={isDark} />
-                  </div>
-                )}
-
-                {loading ? <ChartSkeleton isDark={isDark} /> : !data ? null : data.liveTable.length === 0 ? (
-                  <EmptyState label="No employee session data for today yet." isDark={isDark} />
-                ) : (() => {
-                  const wfFiltered = wfFilterRows(data.liveTable, getWfDisplayValue);
-                  const wfSorted = wfSortRows(wfFiltered, getWfDisplayValue);
-                  return (
-                    <div className={`rounded-3xl overflow-hidden border ${isDark ? "border-[#38383A]" : "border-[#E5E5EA]"}`}>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
-                          <thead>
-                            <tr className={isDark ? "bg-[#1C1C1E] text-[#98989D]" : "bg-[#F5F5F7] text-[#86868B]"}>
-                              {wfColumns.map((col) => {
-                                const isFiltered = !!(wfColFilters[col.key]);
-                                const isSorted = wfColSort?.key === col.key;
-                                const isActive = isFiltered || isSorted;
-                                return (
-                                  <th key={col.key} className="text-left text-[10px] font-bold uppercase tracking-wider px-4 py-3 whitespace-nowrap relative">
-                                    <button
-                                      type="button"
-                                      onClick={e => { e.stopPropagation(); setWfOpenFilterCol(prev => prev === col.key ? null : col.key); }}
-                                      className={`group flex items-center gap-1.5 whitespace-nowrap transition-colors ${isActive ? "" : isDark ? "text-[#98989D] hover:text-gray-200" : "text-[#86868B] hover:text-gray-700"
-                                        }`}
-                                      style={isActive ? { color: "#007AFF" } : undefined}
-                                      title={`Filter / Sort by ${col.label}`}
-                                    >
-                                      {col.label}
-                                      <span
-                                        className={`inline-flex items-center justify-center w-4 h-4 rounded transition-colors ${isActive ? "" : isDark ? "text-[#48484A] group-hover:text-gray-400" : "text-gray-300 group-hover:text-gray-500"
-                                          }`}
-                                        style={isActive ? { backgroundColor: "#007AFF22", color: "#007AFF" } : undefined}
-                                      >
-                                        {isSorted
-                                          ? wfColSort?.direction === "asc" ? <FaSortAlphaDown className="w-2.5 h-2.5" /> : <FaSortAlphaUp className="w-2.5 h-2.5" />
-                                          : <FaFilter className="w-2 h-2 cursor-pointer" />}
-                                      </span>
-                                      {isFiltered && <span className="w-1.5 h-1.5 rounded-full bg-[#007AFF] inline-block" />}
-                                    </button>
-                                    {wfOpenFilterCol === col.key && (
-                                      <SharedColumnFilterDropdown
-                                        column={col}
-                                        data={data.liveTable.map(r => ({ [col.key]: getWfDisplayValue(r, col.key) }))}
-                                        activeFilter={wfColFilters[col.key] ?? null}
-                                        activeSort={wfColSort?.key === col.key ? wfColSort : null}
-                                        onApply={vals => wfApplyFilter(col.key, vals)}
-                                        onSort={dir => wfApplySort(col.key, dir)}
-                                        onClose={() => setWfOpenFilterCol(null)}
-                                        isDark={isDark}
-                                      />
-                                    )}
-                                  </th>
-                                );
-                              })}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {wfSorted.map((row, i) => (
-                              <tr key={row.userId}
-                                className={`border-t transition-colors ${isDark ? "border-[#2C2C2E] hover:bg-[#1C1C1E]" : "border-[#F5F5F7] hover:bg-gray-50"
-                                  } ${i % 2 === 0 ? isDark ? "bg-[#0A0A0A]" : "bg-white" : isDark ? "bg-[#111]" : "bg-[#FAFAFA]"}`}>
-                                <td className="px-4 py-3">
-                                  <div className="flex items-center gap-2">
-                                    <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white flex-shrink-0 bg-emerald-600`}>
-                                      {row.name.charAt(0).toUpperCase()}
-                                    </div>
-                                    <span className={`font-semibold text-xs truncate max-w-[100px] ${textPrimary}`}>{row.name}</span>
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span className={`text-xs ${textSecondary}`}>{row.role}</span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span className={`text-xs font-mono ${textSecondary}`}>
-                                    {row.loginTime
-                                      ? new Date(row.loginTime).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })
-                                      : "—"}
-                                  </span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <StatusBadge status={row.status} isDark={isDark} />
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span className={`text-xs truncate max-w-[120px] block ${textSecondary}`}>{row.currentModule}</span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span className={`text-xs truncate max-w-[100px] block ${textSecondary}`}>{row.activeLead}</span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span className={`text-xs truncate max-w-[120px] block ${textSecondary}`}>{row.currentAction}</span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span className={`text-xs font-mono ${textSecondary}`}>
-                                    {row.workingHours != null ? `${row.workingHours}h` : "—"}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </>
-            )}
-
             {/* ── EMPLOYEES (Phase 2) ──────────────────────────── */}
             {activeTab === "employees" && (
               <HREmployeeDirectory isDark={isDark} />
@@ -682,9 +561,9 @@ export default function HRDashboard() {
               <HRAttendanceLinkView isDark={isDark} />
             )}
 
-            {/* ── ATTENDANCE TRACKER ───────────────────────── */}
+            {/* ── ATTENDANCE TRACKER (+ live workforce when today) ─────── */}
             {activeTab === "attendance" && (
-              <HRAttendanceTracker isDark={isDark} />
+              <HRAttendanceTracker isDark={isDark} liveWorkforce={data?.liveWorkforce} />
             )}
 
             {/* ── MY SALARY (Phase 3.5) ──────────────────────── */}

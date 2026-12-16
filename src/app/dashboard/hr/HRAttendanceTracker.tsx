@@ -40,7 +40,14 @@ function StatusPill({ status, isDark }: { status: string; isDark: boolean }) {
   );
 }
 
-export default function HRAttendanceTracker({ isDark }: { isDark: boolean }) {
+interface LiveWorkforce {
+  active: number;
+  idle: number;
+  offline: number;
+  logged_out: number;
+}
+
+export default function HRAttendanceTracker({ isDark, liveWorkforce }: { isDark: boolean; liveWorkforce?: LiveWorkforce }) {
   const todayIst = new Intl.DateTimeFormat("en-CA", { timeZone: IST }).format(new Date());
   const [date, setDate] = useState(todayIst);
   const [data, setData] = useState<any>(null);
@@ -147,6 +154,24 @@ export default function HRAttendanceTracker({ isDark }: { isDark: boolean }) {
           </button>
         </div>
       </div>
+
+      {/* Live session KPIs — today only */}
+      {data?.isToday && liveWorkforce && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[
+            { label: "Active", value: liveWorkforce.active, color: isDark ? "text-emerald-400" : "text-emerald-600", sub: "In session now" },
+            { label: "Idle", value: liveWorkforce.idle, color: isDark ? "text-amber-400" : "text-amber-600", sub: "No activity >5m" },
+            { label: "Logged Out", value: liveWorkforce.logged_out, color: isDark ? "text-blue-400" : "text-blue-600", sub: "Ended session" },
+            { label: "Offline", value: liveWorkforce.offline, color: isDark ? "text-gray-400" : "text-gray-500", sub: "No session today" },
+          ].map((k) => (
+            <div key={k.label} className={`rounded-2xl p-4 flex flex-col gap-0.5 ${card}`}>
+              <span className={`text-[9px] font-bold uppercase tracking-widest ${textMuted}`}>{k.label}</span>
+              <span className={`text-2xl font-black ${k.color}`}>{k.value}</span>
+              <span className={`text-[10px] ${textMuted}`}>{k.sub}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* KPI bar */}
       {!loading && (
