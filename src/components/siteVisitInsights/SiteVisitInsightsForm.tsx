@@ -19,6 +19,7 @@ type Dto = {
   updatedAt: string; submittedAt: string | null; canEdit: boolean; financialsVisible: boolean; report: ReportInput;
   internalVisible?: boolean;
   priceHistory: { id: number; field: string; flatLabel: string | null; old: Money; new: Money; changedBy: string; changedAt: string }[];
+  linkedReminder?: { id: number; reminderType: string; remindAt: string; status: string; note: string | null } | null;
 };
 type LeadInfo = { id: number; name: string; enquirySource: string | null; preferredLocation: string | null; locked: boolean };
 type ListData = {
@@ -745,19 +746,33 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             onChange={(v) => {
               set("nextAction", v);
               if (v !== "followup") set("notifyFollowup", false);
-              if (v !== "scheduled_callback") set("callbackAt", null);
+              // callbackAt is shared between scheduled_callback and followup-notify; always clear on action switch
+              set("callbackAt", null);
               if (v !== "scheduled_next_visit") { set("nextVisitPlanned", null); set("nextVisitAt", null); }
-
             }} s={s} />
         </Field>
 
         {/* Followup sub-options */}
         {df.nextAction === "followup" && (
-          <label className={`flex items-center gap-2 text-[12px] cursor-pointer ${s.text}`}>
-            <input type="checkbox" disabled={ro} checked={df.notifyFollowup}
-              onChange={(e) => set("notifyFollowup", e.target.checked)} />
-            Notify employee for follow-up
-          </label>
+          <>
+            <label className={`flex items-center gap-2 text-[12px] cursor-pointer ${s.text}`}>
+              <input type="checkbox" disabled={ro} checked={df.notifyFollowup}
+                onChange={(e) => set("notifyFollowup", e.target.checked)} />
+              Notify employee for follow-up
+            </label>
+            {df.notifyFollowup && (
+              <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+                <Field label="Remind at date *" s={s}>
+                  <input type="date" disabled={ro} aria-label="Remind at date" min={SV.todayIso()}
+                    value={callbackDate} onChange={(e) => setCallback(e.target.value, callbackTime)} className={s.input} />
+                </Field>
+                <Field label="Remind at time" s={s}>
+                  <input type="time" disabled={ro || !callbackDate} aria-label="Remind at time"
+                    value={callbackTime} onChange={(e) => setCallback(callbackDate, e.target.value)} className={s.input} />
+                </Field>
+              </div>
+            )}
+          </>
         )}
 
         {/* Scheduled Call Back — date + time */}
@@ -785,6 +800,25 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               <input type="time" disabled={ro || !nextDate} aria-label="Planned visit time"
                 value={nextTime} onChange={(e) => setNext(nextDate, e.target.value)} className={s.input} />
             </Field>
+          </div>
+        )}
+
+        {/* Linked reminder — shown in read-only view when a reminder was auto-created */}
+        {ro && current?.linkedReminder && (
+          <div className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${isDark ? "bg-white/[0.06] text-gray-300" : "bg-black/[0.04] text-gray-600"}`}>
+            <span className="mt-0.5 shrink-0">🔔</span>
+            <span>
+              <span className="font-medium">Reminder set: </span>
+              {new Date(current.linkedReminder.remindAt).toLocaleString("en-IN", {
+                day: "2-digit", month: "short", year: "numeric",
+                hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata",
+              })}
+              {current.linkedReminder.status !== "pending" && (
+                <span className={`ml-2 capitalize ${current.linkedReminder.status === "completed" ? "text-green-500" : "text-gray-400"}`}>
+                  · {current.linkedReminder.status}
+                </span>
+              )}
+            </span>
           </div>
         )}
       </Group>

@@ -27,6 +27,7 @@ import {
 import { resolvePhone } from "@/lib/phoneAccess";
 import { postReportFeedback, touchReportFeedback } from "@/lib/cpFeedbackReport";
 import { canCreateCpFeedback, loadThread, makeViewer, notifyThread } from "@/lib/cpFeedback";
+import { broadcastReminderCreated } from "@/lib/reminderEvents";
 
 /** Closed / Closing (any casing) and Lost leads are read-only. */
 export const isLockedLead = (lead: { status?: unknown; is_lost_lead?: unknown }) =>
@@ -115,7 +116,7 @@ function financialDto(f: any | undefined): Financials | null {
   };
 }
 
-function reportDto(r: any, flats: any[], fin: any | undefined, history: any[], v: Viewer, lead: any) {
+function reportDto(r: any, flats: any[], fin: any | undefined, history: any[], v: Viewer, lead: any, reminder?: any) {
   const finOk = canSeeFinancials(v, lead, r.created_by_id);
   const internalOk = canSeeInternal(v, r.created_by_id);
   const report: ReportInput = {
@@ -167,6 +168,13 @@ function reportDto(r: any, flats: any[], fin: any | undefined, history: any[], v
       old: money(h.old_amount, h.old_unit), new: money(h.new_amount, h.new_unit),
       changedBy: h.changed_by_name, changedAt: h.changed_at,
     })),
+    linkedReminder: reminder ? {
+      id: reminder.id as number,
+      reminderType: reminder.reminder_type as string,
+      remindAt: new Date(reminder.remind_at).toISOString(),
+      status: reminder.status as string,
+      note: (reminder.note as string | null) ?? null,
+    } : null,
   };
 }
 export type ReportDto = ReturnType<typeof reportDto>;
@@ -195,12 +203,19 @@ async function loadReports(db: Db | null, v: Viewer, lead: any, onlyId?: number)
   const [flats, fins, hist] = db
     ? [await rowsOf(db, reads[0], [v.orgId, ids]), await rowsOf(db, reads[1], [v.orgId, ids]), await rowsOf(db, reads[2], [v.orgId, ids])]
     : await Promise.all(reads.map((sql) => rowsOf(null, sql, [v.orgId, ids])));
+  // Fetch auto-created reminders linked by source_report_id; silently skip if
+  // the column was not yet added (migration pending on this branch).
+  let reminders: any[] = [];
+  try {
+    reminders = await rowsOf(db, `SELECT * FROM lead_reminders WHERE organization_id = $1 AND source_report_id = ANY($2::int[]) AND status = 'pending'`, [v.orgId, ids]);
+  } catch { /* source_report_id column not yet migrated */ }
   return reports.map((r: any) => reportDto(
     r,
     flats.filter((f: any) => f.report_id === r.id),
     fins.find((f: any) => f.report_id === r.id),
     hist.filter((h: any) => h.report_id === r.id),
     v, lead,
+    reminders.find((rem: any) => rem.source_report_id === r.id),
   ));
 }
 
@@ -424,6 +439,9 @@ export async function saveReport(args: {
   let input = args.input;
   // The CP Feedback message created by this save, pushed only after commit.
   let reportMessageId: string | null = null;
+  // The reminder auto-created on submit, broadcast after commit.
+  let autoReminderRow: any = null;
+  let autoReminderLead: any = null;
   const saved = await transaction(async (c) => {
     // Lead row lock: the same lock the Closing / Lost transitions take, so a
     // report cannot land on a lead that is being closed at the same moment.
@@ -763,6 +781,55 @@ export async function saveReport(args: {
       }
     }
 
+    // ── Auto-create a lead reminder for scheduled next actions ──────────────
+    // On every submit (first or update), delete the previous auto-created
+    // reminder for this report and replace it with a fresh one that reflects
+    // the current next_action + time fields. Only future times get a reminder;
+    // past times are silently skipped. The source_report_id column may not
+    // exist yet if the migration has not run; both queries are wrapped so they
+    // fail gracefully in that case.
+    if (nowSubmitted && v.userId != null) {
+      let reminderTime: Date | null = null;
+      let reminderType: string | null = null;
+      let reminderNote: string | null = null;
+      if (input.nextAction === "scheduled_callback" && input.callbackAt) {
+        const d = new Date(input.callbackAt);
+        if (d.getTime() > Date.now()) {
+          reminderTime = d; reminderType = "callback";
+          reminderNote = "Scheduled call back (from site visit report)";
+        }
+      } else if (input.nextAction === "scheduled_next_visit" && input.nextVisitAt) {
+        const d = new Date(input.nextVisitAt);
+        if (d.getTime() > Date.now()) {
+          reminderTime = d; reminderType = "site_visit";
+          reminderNote = "Scheduled next visit (from site visit report)";
+        }
+      } else if (input.nextAction === "followup" && input.notifyFollowup && input.callbackAt) {
+        const d = new Date(input.callbackAt);
+        if (d.getTime() > Date.now()) {
+          reminderTime = d; reminderType = "follow_up";
+          reminderNote = "Follow-up reminder (from site visit report)";
+        }
+      }
+      try {
+        await c.query(
+          `DELETE FROM lead_reminders WHERE source_report_id = $1 AND organization_id = $2 AND status = 'pending'`,
+          [reportId, v.orgId]);
+      } catch { /* source_report_id column not yet migrated */ }
+      if (reminderTime && reminderType) {
+        try {
+          const rm = await c.query(
+            `INSERT INTO lead_reminders
+               (lead_id, organization_id, assigned_user_id, created_by_id, created_by_name, reminder_type, note, remind_at, source_report_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+            [leadId, v.orgId, v.userId, v.userId, v.name || "Unknown", reminderType, reminderNote, reminderTime.toISOString(), reportId]);
+          if (rm.rows[0]) { autoReminderRow = rm.rows[0]; autoReminderLead = lead; }
+        } catch (err) {
+          console.error("[site-visit-insights] Reminder auto-create failed (non-fatal):", err);
+        }
+      }
+    }
+
     // ── CP Feedback: tell the Sourcing Manager, in the lead's existing thread ──
     // Same transaction as the report. Only the first submit posts; a later
     // update refreshes the same card. Only roles that may write CP Feedback.
@@ -781,6 +848,26 @@ export async function saveReport(args: {
     return dto;
   });
   if (reportMessageId) await announceReport(v, reportMessageId);
+  if (autoReminderRow && autoReminderLead) {
+    try {
+      await broadcastReminderCreated(v.orgId, {
+        id: autoReminderRow.id,
+        leadId: Number(autoReminderRow.lead_id),
+        leadName: autoReminderLead.name ?? undefined,
+        leadPhone: undefined,
+        assignedUserId: Number(autoReminderRow.assigned_user_id),
+        createdByName: autoReminderRow.created_by_name ?? v.name,
+        reminderType: autoReminderRow.reminder_type,
+        note: autoReminderRow.note ?? null,
+        remindAt: new Date(autoReminderRow.remind_at).toISOString(),
+        status: autoReminderRow.status ?? "pending",
+        notifiedAt: null, completedAt: null, cancelledAt: null,
+        createdAt: autoReminderRow.created_at ? new Date(autoReminderRow.created_at).toISOString() : new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error("[site-visit-insights] Reminder broadcast failed (non-fatal):", err);
+    }
+  }
   return saved;
 }
 
