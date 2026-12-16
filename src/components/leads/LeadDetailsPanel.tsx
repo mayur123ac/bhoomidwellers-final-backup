@@ -718,6 +718,14 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
                           window.location.href = url.toString();
                         }}
                       />
+                    ) : activityTab === "updates" ? (
+                      <FollowUpSiteVisitReports
+                        leadId={Number(lead.id)}
+                        refreshKey={followUps.length}
+                        theme={theme}
+                        formatDate={formatDate}
+                        noBubble
+                      />
                     ) : (
                       <div className="flex items-center justify-center py-5 min-h-[80px]">
                         <p className={`text-xs ${isDark ? "text-gray-500" : "text-gray-400"}`}>
