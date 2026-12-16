@@ -405,7 +405,7 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
       {isReturningLead && showPrevLead && renderRevisitPanel && renderRevisitPanel()}
 
       {/* ── Two-column layout ───────────────────────────────────── */}
-      <div className="flex flex-col lg:flex-row gap-2 lg:h-[calc(100vh-130px)]">
+      <div className="flex flex-col lg:flex-row gap-2 lg:h-[calc(100vh-180px)]">
 
         {/* ── LEFT COLUMN ──────────────────────────────────────── */}
         <div className="lp-left w-full lg:w-[44%] xl:w-[42%] flex flex-col gap-2 lg:h-full lg:min-h-0">
@@ -717,14 +717,6 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
                           url.searchParams.set("lead", String(id));
                           window.location.href = url.toString();
                         }}
-                      />
-                    ) : activityTab === "updates" ? (
-                      <FollowUpSiteVisitReports
-                        leadId={Number(lead.id)}
-                        refreshKey={followUps.length}
-                        theme={theme}
-                        formatDate={formatDate}
-                        noBubble
                       />
                     ) : (
                       <div className="flex items-center justify-center py-5 min-h-[80px]">
