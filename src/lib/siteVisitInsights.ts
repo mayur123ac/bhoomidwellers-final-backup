@@ -8,7 +8,7 @@
 export type Opt = { value: string; label: string };
 const o = (value: string, label: string): Opt => ({ value, label });
 
-export const MODULE_NAME = "Site Visit & Customer Insights";
+export const MODULE_NAME = "Sales Manager Feedback";
 
 export const DURATION_UNITS = [o("minutes", "Minutes"), o("hours", "Hours")];
 export const CONFIGURATIONS = [

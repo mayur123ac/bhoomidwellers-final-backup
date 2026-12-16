@@ -3136,7 +3136,7 @@ function SalesManagerView({
                 }}
                 isDark={isDark}
                 theme={t}
-                onBack={() => { setSubView(detailOrigin.current); setShowSalesForm(false); setShowLoanForm(false); }}
+                onBack={() => { setSelectedLead(null); setSubView(detailOrigin.current); setShowSalesForm(false); setShowLoanForm(false); }}
                 followUps={currentLeadFollowUps}
                 bookingData={bookingData}
                 loanDealBooking={loanDealBooking}

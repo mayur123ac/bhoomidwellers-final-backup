@@ -543,10 +543,10 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
 
   return (
     <Shell s={s} theme={theme} isDark={isDark} onClose={requestClose} title={SV.MODULE_NAME} subtitle={data.lead.name}>
-      <div ref={topRef} />
+      {/* <div ref={topRef} /> */}
 
       {/* History: "New Visit" pill + submitted report pills */}
-      {(data.permissions.canCreate || submittedReports.length > 0) && (
+      {/* {(data.permissions.canCreate || submittedReports.length > 0) && (
         <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-0.5 px-0.5 custom-scrollbar">
           {data.permissions.canCreate && (
             <button type="button" onClick={() => switchTo("new")} className={`${s.pill(selected === "new")} cursor-pointer shrink-0`}>
@@ -560,7 +560,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             </button>
           ))}
         </div>
-      )}
+      )} */}
 
       {/* Status banners */}
       <div className="flex flex-col gap-1.5">
@@ -890,7 +890,25 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
         </Group>
       )}
 
-      {/* ── More / less details toggle (new-entry mode only) ─────────────── */}
+      {/* ── Internal notes (internalVisible only, always shown) ─────────── */}
+      {internalVisible && (
+        <Group title="Internal notes" s={s} isDark={isDark}>
+          <Field label="Supervisor / senior present" s={s} error={errors.supervisorUserId}>
+            <Select s={s} disabled={ro} value={df.supervisorUserId ?? ""} onChange={(e) => set("supervisorUserId", e.target.value ? Number(e.target.value) : null)} aria-label="Supervisor present">
+              <option value="">None</option>
+              {options.employees.map((u) => <option key={u.id} value={u.id}>{u.name} · {u.role}</option>)}
+            </Select>
+          </Field>
+          <Field label="Project code name" hint="optional" s={s}>
+            <input type="text" disabled={ro} placeholder="Marketing / code name"
+              value={df.projectCodeName} onChange={(e) => set("projectCodeName", e.target.value)} className={s.input} aria-label="Project code name" />
+          </Field>
+          <Field label="Internal comments" hint="optional" s={s}>
+            <textarea rows={2} disabled={ro} value={df.smComments} onChange={(e) => set("smComments", e.target.value)}
+              className={s.textarea} aria-label="Internal comments" />
+          </Field>
+        </Group>
+      )}
       {!readOnly && (
         <button type="button" onClick={() => setShowOptional(!showOptional)}
           className={`w-full py-2.5 rounded-xl border text-[12px] font-semibold cursor-pointer transition-colors flex items-center justify-center gap-2 ${isDark
@@ -980,25 +998,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             {!financialsVisible && loanPlannedField}
           </Group>
 
-          {/* Group 9: Internal notes (internalVisible only) */}
-          {internalVisible && (
-            <Group title="Internal notes" s={s} isDark={isDark}>
-              <Field label="Supervisor / senior present" s={s} error={errors.supervisorUserId}>
-                <Select s={s} disabled={ro} value={df.supervisorUserId ?? ""} onChange={(e) => set("supervisorUserId", e.target.value ? Number(e.target.value) : null)} aria-label="Supervisor present">
-                  <option value="">None</option>
-                  {options.employees.map((u) => <option key={u.id} value={u.id}>{u.name} · {u.role}</option>)}
-                </Select>
-              </Field>
-              <Field label="Project code name" hint="optional" s={s}>
-                <input type="text" disabled={ro} placeholder="Marketing / code name"
-                  value={df.projectCodeName} onChange={(e) => set("projectCodeName", e.target.value)} className={s.input} aria-label="Project code name" />
-              </Field>
-              <Field label="Internal comments" hint="optional" s={s}>
-                <textarea rows={2} disabled={ro} value={df.smComments} onChange={(e) => set("smComments", e.target.value)}
-                  className={s.textarea} aria-label="Internal comments" />
-              </Field>
-            </Group>
-          )}
+
         </>
       )}
 
@@ -1081,43 +1081,30 @@ function FlatCard({ i, flat, s, isDark, ro, wings, units, canRemove, onChange, o
           <button type="button" onClick={onRemove} aria-label={`Remove flat ${i + 1}`} className="p-1 rounded-md text-red-500 hover:bg-red-500/10 cursor-pointer"><FaTrash className="text-[10px]" /></button>
         )}
       </div>
+
       <div className="grid grid-cols-1 @xs:grid-cols-2 gap-2">
         <Field label="Wing" s={s}>
-          {wings.length ? (
-            <Select s={s} disabled={ro} value={flat.wing} onChange={(e) => onChange({ wing: e.target.value, inventoryUnitId: null, flatNo: "" })} aria-label={`Flat ${i + 1} wing`}>
-              <option value="">Wing</option>
-              {wings.map((w) => <option key={w} value={w}>{w}</option>)}
-            </Select>
-          ) : (
-            <Select s={s} disabled={ro} value={flat.wing} onChange={(e) => onChange({ wing: e.target.value })} aria-label={`Flat ${i + 1} wing`}>
-              <option value="">Wing</option>
-              {["A", "B", "C", "D"].map((w) => <option key={w} value={w}>{w}</option>)}
-            </Select>
-          )}
+          <input type="text" disabled={ro} value={flat.wing ?? ""} onChange={(e) => onChange({ wing: e.target.value, inventoryUnitId: null })} placeholder="Enter wing" className={s.input} aria-label={`Flat ${i + 1} wing`} />
         </Field>
         <Field label="Flat Number" s={s} error={err("flatNo")}>
-          {hasInventory ? (
-            <Select s={s} disabled={ro} value={flat.inventoryUnitId ?? ""} onChange={(e) => pickUnit(e.target.value, "shown")} aria-label={`Flat ${i + 1} number`}>
-              <option value="">{flat.flatNo && !flat.inventoryUnitId ? flat.flatNo : "Flat"}</option>
-              {flatsIn(flat.wing).map((u) => <option key={u.id} value={u.id}>{u.flat_no} · {u.unit_type}{u.status !== "available" ? ` (${u.status})` : ""}</option>)}
-            </Select>
-          ) : (
-            <input type="text" inputMode="numeric" disabled={ro} value={flat.flatNo} onChange={(e) => onChange({ flatNo: e.target.value })} placeholder="e.g. 704" className={s.input} aria-label={`Flat ${i + 1} number`} />
-          )}
+          <input type="text" disabled={ro} value={flat.flatNo ?? ""} onChange={(e) => onChange({ flatNo: e.target.value, inventoryUnitId: null })} placeholder="Enter flat number" className={s.input} aria-label={`Flat ${i + 1} number`} />
         </Field>
       </div>
+
       <Field label="Configuration Shown" s={s} error={err("configuration")}>
         <Radio name={`Flat ${i + 1} configuration`} disabled={ro} value={flat.configuration} options={SV.CONFIGURATIONS} onChange={(v) => onChange({ configuration: v })} s={s} />
         {flat.configuration === "other" && (
           <input disabled={ro} value={flat.configurationOther} onChange={(e) => onChange({ configurationOther: e.target.value })} placeholder="Describe configuration" className={`${s.input} mt-2`} aria-label={`Flat ${i + 1} other configuration`} />
         )}
       </Field>
+
       <Field label="Flat Preferences" s={s}>
         <Checks name={`Flat ${i + 1} preferences`} disabled={ro} value={flat.flatPreferences} options={SV.FLAT_PREFERENCES} s={s} onToggle={(v) => onChange({ flatPreferences: toggle(flat.flatPreferences, v) })} />
         {flat.flatPreferences.includes("other") && (
           <input disabled={ro} value={flat.flatPreferencesOther} onChange={(e) => onChange({ flatPreferencesOther: e.target.value })} placeholder="Other preference" className={`${s.input} mt-2`} aria-label={`Flat ${i + 1} other preference`} />
         )}
       </Field>
+
       <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
         <Field label="Final Price Quoted" s={s} error={err("quotedPrice")}>
           <MoneyInput label={`Flat ${i + 1} quoted price`} disabled={ro} value={flat.quotedPrice} units={SV.MONEY_UNITS} s={s} onChange={(m) => onChange({ quotedPrice: m })} />
@@ -1126,19 +1113,19 @@ function FlatCard({ i, flat, s, isDark, ro, wings, units, canRemove, onChange, o
           <MoneyInput label={`Flat ${i + 1} customer offer`} disabled={ro} value={flat.customerOffer} units={SV.MONEY_UNITS} s={s} onChange={(m) => onChange({ customerOffer: m })} />
         </Field>
       </div>
+
       <Field label="Unit Offered" hint="if different from the flat shown" s={s}>
-        {hasInventory ? (
-          <Select s={s} disabled={ro} value={flat.offeredUnitId ?? ""} onChange={(e) => pickUnit(e.target.value, "offered")} aria-label={`Flat ${i + 1} unit offered`}>
-            <option value="">{flat.offeredFlatNo && !flat.offeredUnitId ? `${flat.offeredWing}-${flat.offeredFlatNo}` : "Same as shown / not offered"}</option>
-            {units.map((u) => <option key={u.id} value={u.id}>{unitWing(u)}-{u.flat_no} · {u.unit_type}</option>)}
-          </Select>
-        ) : (
-          <div className="grid grid-cols-2 gap-2">
-            <input disabled={ro} value={flat.offeredWing} onChange={(e) => onChange({ offeredWing: e.target.value })} placeholder="Wing" className={s.input} aria-label={`Flat ${i + 1} offered wing`} />
-            <input disabled={ro} value={flat.offeredFlatNo} onChange={(e) => onChange({ offeredFlatNo: e.target.value })} placeholder="Flat no." className={s.input} aria-label={`Flat ${i + 1} offered flat number`} />
-          </div>
-        )}
+        <input
+          type="text"
+          disabled={ro}
+          value={[flat.offeredWing, flat.offeredFlatNo].filter(Boolean).join("-")}
+          onChange={(e) => onChange({ offeredWing: "", offeredFlatNo: e.target.value, offeredUnitId: null })}
+          placeholder="Enter unit offered"
+          className={s.input}
+          aria-label={`Flat ${i + 1} unit offered`}
+        />
       </Field>
+
       <Field label="Customer Comments on Flat" hint="optional" s={s}>
         <textarea rows={2} disabled={ro} value={flat.customerComments} onChange={(e) => onChange({ customerComments: e.target.value })} className={s.textarea} aria-label={`Flat ${i + 1} customer comments`} />
       </Field>
