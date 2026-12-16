@@ -436,7 +436,7 @@ export default function LeadDetailsHeader({
             ) : (
               <>
                 {permissions.canFillSalesform && (
-                  <ActionBtn icon={<FaFileAlt />} label="SM Feedback" onClick={onFillSalesform} className={theme.btnPrimary} />
+                  <ActionBtn icon={<FaFileAlt />} label="Sales Manager Feedback" onClick={onFillSalesform} className={theme.btnPrimary} />
                 )}
                 {/* == Revisit toggle (desktop) ===================================== */}
                 {isReturningLead && onTogglePrevLead && (
