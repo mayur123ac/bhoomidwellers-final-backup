@@ -1,8 +1,7 @@
 "use client";
 // SiteVisitInsightsForm — single-scroll data-entry experience.
-// No stages, no accordion, no Save Draft. One Submit button with a confirmation
-// step. Submitted reports are permanently immutable; they appear read-only via
-// the history pills. Existing drafts are auto-resumed on form open.
+// Closing with unsaved changes shows a 3-option guard: Save as Draft / Submit / Discard.
+// Submitted reports are permanently immutable. Existing drafts are auto-resumed on open.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FaChevronDown, FaChevronUp, FaPlus, FaTrash, FaTimes, FaHistory, FaBuilding } from "react-icons/fa";
@@ -496,6 +495,34 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
     const autoProject = id === "new" && options.projects.length === 1 ? options.projects[0] : undefined;
     openReport(data, id, autoProject);
     setShowOptional(false);
+  };
+
+  const saveDraft = async (thenClose = false) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/leads/${leadId}/site-visit-reports`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ report: form, action: "draft" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setBanner({ tone: "error", text: json.message || "Could not save draft." });
+        setConfirmClose(false);
+        return;
+      }
+      setBaseline(JSON.stringify(form));
+      setHasDraft(true);
+      if (thenClose) { onClose(); return; }
+      await load(json.data.id);
+      setBanner({ tone: "ok", text: "Draft saved." });
+      setConfirmClose(false);
+    } catch (e: any) {
+      setBanner({ tone: "error", text: e?.message || "Network error." });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const requestClose = () => (dirty ? setConfirmClose(true) : onClose());
@@ -1013,13 +1040,34 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
           busy={busy} onCancel={() => setShowConfirm(false)} onConfirm={submit} />
       )}
 
-      {/* Unsaved-changes guard on close */}
+      {/* Unsaved-changes guard on close — 3-action modal */}
       {confirmClose && (
         <div role="alertdialog" aria-label="Unsaved changes"
-          className={`sticky bottom-0 rounded-xl p-3 border flex flex-wrap items-center gap-2 ${isDark ? "bg-[#2C2C2E] border-white/10" : "bg-white border-black/10 shadow-lg"}`}>
-          <span className={`text-[12px] flex-1 ${s.text}`}>You have unsaved changes.</span>
-          <button type="button" onClick={() => setConfirmClose(false)} className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${s.text}`}>Keep Editing</button>
-          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-red-500 cursor-pointer">Discard &amp; Close</button>
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-6 bg-black/50 backdrop-blur-sm">
+          <div className={`w-full max-w-sm rounded-2xl border p-5 flex flex-col gap-4 ${isDark ? "bg-[#1C1C1E] border-white/15 shadow-2xl" : "bg-white border-black/10 shadow-2xl"}`}>
+            <div>
+              <h3 className={`text-[14px] font-bold mb-1 ${s.text}`}>You have unsaved changes</h3>
+              <p className={`text-[11px] ${s.muted}`}>What would you like to do before leaving?</p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button type="button" disabled={busy} onClick={() => saveDraft(true)}
+                className={`w-full px-4 py-2.5 rounded-xl text-[12px] font-bold cursor-pointer disabled:opacity-50 transition-colors ${theme.btnPrimary}`}>
+                {busy ? "Saving…" : "Save as Draft"}
+              </button>
+              <button type="button" disabled={busy} onClick={() => { setConfirmClose(false); setShowConfirm(false); handleSubmitClick(); }}
+                className={`w-full px-4 py-2.5 rounded-xl text-[12px] font-semibold cursor-pointer disabled:opacity-50 border transition-colors ${isDark ? "border-white/15 text-white hover:bg-white/5" : "border-black/10 text-gray-800 hover:bg-black/[0.03]"}`}>
+                Submit Report
+              </button>
+              <button type="button" disabled={busy} onClick={onClose}
+                className="w-full px-4 py-2.5 rounded-xl text-[12px] font-semibold text-red-500 cursor-pointer disabled:opacity-50 hover:bg-red-500/5 transition-colors">
+                Discard &amp; Close
+              </button>
+            </div>
+            <button type="button" onClick={() => setConfirmClose(false)}
+              className={`text-[11px] text-center cursor-pointer ${s.muted} hover:underline`}>
+              Keep editing
+            </button>
+          </div>
         </div>
       )}
     </Shell>
