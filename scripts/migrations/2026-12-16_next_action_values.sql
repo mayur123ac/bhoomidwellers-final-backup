@@ -1,15 +1,17 @@
 -- Update next_action on site_visit_reports to new option set.
--- Null out legacy values that don't map to the new set.
-UPDATE site_visit_reports
-  SET next_action = CASE next_action
-    WHEN 'follow_up'   THEN 'followup'
-    WHEN 'not_interested' THEN 'not_interested'
-    ELSE NULL
-  END
-  WHERE next_action NOT IN ('followup','scheduled_callback','scheduled_next_visit','not_sure','not_interested');
+-- Drop old constraint first, then migrate values, then add new constraint.
 
 ALTER TABLE site_visit_reports
   DROP CONSTRAINT IF EXISTS site_visit_reports_next_action_check;
+
+UPDATE site_visit_reports
+  SET next_action = CASE next_action
+    WHEN 'follow_up'      THEN 'followup'
+    WHEN 'not_interested' THEN 'not_interested'
+    ELSE NULL
+  END
+  WHERE next_action IS NOT NULL
+    AND next_action NOT IN ('followup','scheduled_callback','scheduled_next_visit','not_sure','not_interested');
 
 ALTER TABLE site_visit_reports
   ADD CONSTRAINT site_visit_reports_next_action_check
