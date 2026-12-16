@@ -1467,7 +1467,17 @@ function SalesManagerView({
     initialView === "overview" ? "overview" : initialView === "detail" ? "detail" : initialView === "closed-leads" ? "closed-leads" : "cards"
   );
   const detailOrigin = useRef<"overview" | "cards" | "closed-leads">("cards");
+  const savedLeadIdRef = useRef<number | null>(null);
+  const restoredFromSession = useRef(false);
+  const pendingFormRestoreRef = useRef<boolean | null>(null);
   const [selectedLead, setSelectedLead] = useState<any>(null);
+  // On mount: read persisted lead id from sessionStorage
+  useEffect(() => {
+    try {
+      const id = sessionStorage.getItem('sm_selectedLeadId');
+      if (id) savedLeadIdRef.current = Number(id);
+    } catch {}
+  }, []);
   useLeadFollowUpPolling(selectedLead?.id, mergeLeadFollowUps);
   const [searchTerm, setSearchTerm] = useState("");
   const [searchClosed, setSearchClosed] = useState("");
@@ -1604,10 +1614,30 @@ function SalesManagerView({
   const [loadingVisitDetail, setLoadingVisitDetail] = useState<Record<number, boolean>>({});
 
   useEffect(() => { setSubView(initialView === "overview" ? "overview" : initialView === "detail" && selectedLead ? "detail" : initialView === "closed-leads" ? "closed-leads" : "cards"); }, [initialView]);
+  // Persist selected lead id and form state to sessionStorage
+  useEffect(() => {
+    try {
+      if (selectedLead?.id) {
+        sessionStorage.setItem('sm_selectedLeadId', String(selectedLead.id));
+      } else {
+        sessionStorage.removeItem('sm_selectedLeadId');
+        sessionStorage.removeItem('sm_showSalesForm');
+      }
+    } catch {}
+  }, [selectedLead?.id]);
+  useEffect(() => {
+    try { sessionStorage.setItem('sm_showSalesForm', String(showSalesForm)); } catch {}
+  }, [showSalesForm]);
+
   // Collapse the AI Assistant panel whenever a different lead is opened
   useEffect(() => {
     setAiPanelOpen(false);
-    setShowSalesForm(false);
+    if (pendingFormRestoreRef.current !== null) {
+      setShowSalesForm(pendingFormRestoreRef.current);
+      pendingFormRestoreRef.current = null;
+    } else {
+      setShowSalesForm(false);
+    }
     setShowLoanForm(false);
     // Reset the tab too. Without this, clicking through leads while parked on
     // "Loan Tracking" keeps that tab mounted, and LoanDealView's lazy children
@@ -1731,6 +1761,25 @@ function SalesManagerView({
       } else {
         setSelectedLead(null);
         setSubView("cards");
+      }
+    } else if (!restoredFromSession.current && savedLeadIdRef.current && allLeads.length > 0) {
+      // Restore lead detail view from sessionStorage after navigation
+      restoredFromSession.current = true;
+      const savedId = savedLeadIdRef.current;
+      const lead = allLeads.find((l: any) => Number(l.id) === savedId);
+      if (lead) {
+        const leadBelongsToAdmin = adminUser.role === "admin" ||
+          (lead.assigned_to_user_id != null
+            ? Number(lead.assigned_to_user_id) === Number(adminUser._id)
+            : lead.assigned_to?.trim() === adminUser.name?.trim());
+        if (leadBelongsToAdmin) {
+          try {
+            const savedForm = sessionStorage.getItem('sm_showSalesForm');
+            if (savedForm === 'true') pendingFormRestoreRef.current = true;
+          } catch {}
+          setSelectedLead(lead);
+          setSubView("detail");
+        }
       }
     }
   }, [allLeads, adminUser]);
