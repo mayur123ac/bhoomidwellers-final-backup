@@ -25,6 +25,7 @@ import { useFollowUpAttachments } from "@/lib/hooks/useFollowUpAttachments";
 import FollowUpComposer from "@/components/FollowUpComposer";
 import { BhoomiAiGlyph } from "@/components/bhoomi-ai/BhoomiAiIcon";
 import { getAdminNavItems, getAdminNavGroups, filterNavByRole, type AdminNavEntry } from "@/lib/adminNavConfig";
+import { interceptNav } from "@/lib/navGuard";
 import { downloadCSV } from "@/lib/downloadCsv";
 import { formatBudget } from "@/lib/formatBudget";
 import AdminSidebar from "@/components/admin/AdminSidebar";
@@ -1138,13 +1139,15 @@ function AdminAtlasDashboardContent() {
 
   const handleMenuClick = (item: AdminNavEntry) => {
     if (item.owner === "employees") {
-      router.push(`/dashboard/employees?tab=${item.section || item.id}`);
+      const go = () => router.push(`/dashboard/employees?tab=${item.section || item.id}`);
+      if (!interceptNav(go)) go();
     } else if (item.owner === "settings") {
-      router.push(item.href || "/dashboard/settings");
+      const go = () => router.push(item.href || "/dashboard/settings");
+      if (!interceptNav(go)) go();
     } else {
       // "dashboard" and "local" items render in-place on this page
-      setActiveView(item.id);
-      setIsSidebarHovered(false);
+      const go = () => { setActiveView(item.id); setIsSidebarHovered(false); };
+      if (!interceptNav(go)) go();
     }
   };
 

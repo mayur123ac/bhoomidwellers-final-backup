@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { FaChevronDown, FaChevronUp, FaPlus, FaTrash, FaTimes, FaHistory, FaBuilding } from "react-icons/fa";
 import * as SV from "@/lib/siteVisitInsights";
 import type { FlatEntry, Money, Opt, ReportInput } from "@/lib/siteVisitInsights";
+import { registerNavGuard, unregisterNavGuard } from "@/lib/navGuard";
 
 const ThemeCtx = React.createContext(false);
 
@@ -323,6 +324,8 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   const [showOptional, setShowOptional] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
+  const dirtyRef = useRef(false);
+  const pendingNavRef = useRef<(() => void) | null>(null);
   // Auto-tracks elapsed time from when the form was mounted so duration fills itself in.
   const mountedAtRef = useRef(Date.now());
   const [autoTrack, setAutoTrack] = useState(true);
@@ -335,6 +338,16 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   // In read-only mode, always show all detail groups so the reviewer sees the full report.
   const showDetails = showOptional || readOnly;
   const dirty = !readOnly && selected === "new" && baseline !== "" && JSON.stringify(form) !== baseline;
+
+  // Keep dirtyRef in sync and register/unregister the sidebar nav guard.
+  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+  useEffect(() => {
+    registerNavGuard({
+      isDirty: () => dirtyRef.current,
+      triggerModal: (onProceed) => { pendingNavRef.current = onProceed; setConfirmClose(true); },
+    });
+    return () => unregisterNavGuard();
+  }, []);
 
   // Auto-fill duration from elapsed time (mount → now), updating every minute.
   // Stops updating once the user manually edits the field.
@@ -467,8 +480,10 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
       setErrors({});
       setBaseline(JSON.stringify(form));
       onSubmitted?.("Visit report submitted.");
+      const nav = pendingNavRef.current; pendingNavRef.current = null;
       await load(json.data.id);
       setBanner({ tone: "ok", text: "Visit report submitted." });
+      nav?.();
     } catch (e: any) {
       setBanner({ tone: "error", text: e?.message || "Network error. Your data is still here — please try again." });
     } finally {
@@ -514,7 +529,10 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
       }
       setBaseline(JSON.stringify(form));
       setHasDraft(true);
-      if (thenClose) { onClose(); return; }
+      if (thenClose) {
+        const nav = pendingNavRef.current; pendingNavRef.current = null;
+        onClose(); nav?.(); return;
+      }
       await load(json.data.id);
       setBanner({ tone: "ok", text: "Draft saved." });
       setConfirmClose(false);
@@ -1058,7 +1076,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
                 className={`w-full px-4 py-2.5 rounded-xl text-[12px] font-semibold cursor-pointer disabled:opacity-50 border transition-colors ${isDark ? "border-white/15 text-white hover:bg-white/5" : "border-black/10 text-gray-800 hover:bg-black/[0.03]"}`}>
                 Submit Report
               </button>
-              <button type="button" disabled={busy} onClick={onClose}
+              <button type="button" disabled={busy} onClick={() => { const nav = pendingNavRef.current; pendingNavRef.current = null; onClose(); nav?.(); }}
                 className="w-full px-4 py-2.5 rounded-xl text-[12px] font-semibold text-red-500 cursor-pointer disabled:opacity-50 hover:bg-red-500/5 transition-colors">
                 Discard &amp; Close
               </button>
