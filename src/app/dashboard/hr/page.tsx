@@ -27,6 +27,7 @@ import {
   IoCashOutline, IoCash,
   IoCubeOutline, IoCube,
   IoLinkOutline, IoLink,
+  IoTimeOutline, IoTime,
 } from "react-icons/io5";
 import { FaCircle, FaFilter, FaSortAlphaDown, FaSortAlphaUp } from "react-icons/fa";
 import SharedColumnFilterDropdown, { useColumnFilters, type FilterableColumn } from "@/components/ColumnFilterDropdown";
@@ -50,6 +51,7 @@ const HRBrokerageConfig = dynamic(() => import("./HRBrokerageConfig"), { ssr: fa
 const HRBrokerageCenter = dynamic(() => import("./HRBrokerageCenter"), { ssr: false });
 const HRResourceExpenses = dynamic(() => import("./HRResourceExpenses"), { ssr: false });
 const HRAttendanceLinkView = dynamic(() => import("./HRAttendanceLinkView"), { ssr: false });
+const HRAttendanceTracker = dynamic(() => import("./HRAttendanceTracker"), { ssr: false });
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 interface DashboardData {
@@ -96,6 +98,7 @@ const NAV_ITEMS = [
   { id: "resources", icon: IoCubeOutline, activeIcon: IoCube, title: "Resources" },
   { id: "my-salary", icon: IoWalletOutline, activeIcon: IoWallet, title: "My Salary" },
   { id: "attendance-links", icon: IoLinkOutline, activeIcon: IoLink, title: "Link Attendance" },
+  { id: "attendance", icon: IoTimeOutline, activeIcon: IoTime, title: "Attendance" },
 ];
 
 // ─── Status badge ──────────────────────────────────────────────────────────
@@ -677,6 +680,11 @@ export default function HRDashboard() {
             {/* ── LINK ATTENDANCE ──────────────────────────── */}
             {activeTab === "attendance-links" && (
               <HRAttendanceLinkView isDark={isDark} />
+            )}
+
+            {/* ── ATTENDANCE TRACKER ───────────────────────── */}
+            {activeTab === "attendance" && (
+              <HRAttendanceTracker isDark={isDark} />
             )}
 
             {/* ── MY SALARY (Phase 3.5) ──────────────────────── */}
