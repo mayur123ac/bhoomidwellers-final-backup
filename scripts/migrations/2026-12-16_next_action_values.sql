@@ -1,6 +1,12 @@
--- Update next_action CHECK constraint on site_visit_reports to reflect new option set.
--- Old: follow_up, negotiation, second_visit, booking, not_interested
--- New: followup, scheduled_callback, scheduled_next_visit, not_sure, not_interested
+-- Update next_action on site_visit_reports to new option set.
+-- Null out legacy values that don't map to the new set.
+UPDATE site_visit_reports
+  SET next_action = CASE next_action
+    WHEN 'follow_up'   THEN 'followup'
+    WHEN 'not_interested' THEN 'not_interested'
+    ELSE NULL
+  END
+  WHERE next_action NOT IN ('followup','scheduled_callback','scheduled_next_visit','not_sure','not_interested');
 
 ALTER TABLE site_visit_reports
   DROP CONSTRAINT IF EXISTS site_visit_reports_next_action_check;
