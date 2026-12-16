@@ -507,6 +507,11 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
   const setNext = (date: string, time: string) =>
     set("nextVisitAt", date ? new Date(`${date}T${time || "11:00"}`).toISOString() : null);
 
+  const callbackLocal = df.callbackAt ? toLocalInput(df.callbackAt) : "";
+  const [callbackDate, callbackTime] = callbackLocal ? callbackLocal.split("T") : ["", ""];
+  const setCallback = (date: string, time: string) =>
+    set("callbackAt", date ? new Date(`${date}T${time || "10:00"}`).toISOString() : null);
+
   const loanPlannedField = (
     <Field label="Loan planned" s={s} error={errors.loanPlanned}>
       <Radio name="Loan planned" disabled={ro} value={df.loanPlanned} options={SV.LOAN_PLANNED} onChange={(v) => set("loanPlanned", v)} s={s} />
@@ -735,8 +740,52 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
       {/* ── Group 5: Next step (all roles) ──────────────────────────────── */}
       <Group title="Next step" s={s} isDark={isDark}>
         <Field label="What happens next?" s={s} error={errors.nextAction}>
-          <Radio name="Next action" disabled={ro} value={df.nextAction} options={SV.NEXT_ACTIONS} onChange={(v) => set("nextAction", v)} s={s} />
+          <Radio name="Next action" disabled={ro} value={df.nextAction}
+            options={SV.NEXT_ACTIONS}
+            onChange={(v) => {
+              set("nextAction", v);
+              if (v !== "followup") set("notifyFollowup", false);
+              if (v !== "scheduled_callback") set("callbackAt", null);
+              if (v !== "scheduled_next_visit") { set("nextVisitPlanned", null); set("nextVisitAt", null); }
+            }} s={s} />
         </Field>
+
+        {/* Followup sub-options */}
+        {df.nextAction === "followup" && (
+          <label className={`flex items-center gap-2 text-[12px] cursor-pointer ${s.text}`}>
+            <input type="checkbox" disabled={ro} checked={df.notifyFollowup}
+              onChange={(e) => set("notifyFollowup", e.target.checked)} />
+            Notify employee for follow-up
+          </label>
+        )}
+
+        {/* Scheduled Call Back — date + time */}
+        {df.nextAction === "scheduled_callback" && (
+          <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+            <Field label="Call back date *" s={s}>
+              <input type="date" disabled={ro} aria-label="Call back date" min={SV.todayIso()}
+                value={callbackDate} onChange={(e) => setCallback(e.target.value, callbackTime)} className={s.input} />
+            </Field>
+            <Field label="Call back time" s={s}>
+              <input type="time" disabled={ro || !callbackDate} aria-label="Call back time"
+                value={callbackTime} onChange={(e) => setCallback(callbackDate, e.target.value)} className={s.input} />
+            </Field>
+          </div>
+        )}
+
+        {/* Scheduled Next Visit — date + time */}
+        {df.nextAction === "scheduled_next_visit" && (
+          <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+            <Field label="Visit date *" s={s} error={errors.nextVisitAt}>
+              <input type="date" disabled={ro} aria-label="Planned visit date" min={SV.todayIso()}
+                value={nextDate} onChange={(e) => setNext(e.target.value, nextTime)} className={s.input} />
+            </Field>
+            <Field label="Visit time" s={s}>
+              <input type="time" disabled={ro || !nextDate} aria-label="Planned visit time"
+                value={nextTime} onChange={(e) => setNext(nextDate, e.target.value)} className={s.input} />
+            </Field>
+          </div>
+        )}
       </Group>
 
       {/* ── Group 6: Follow-up ───────────────────────────────────────────── */}

@@ -63,8 +63,11 @@ export const OBJECTIONS = [
   o("other", "Other"),
 ];
 export const NEXT_ACTIONS = [
-  o("followup", "Followup"), o("interested", "Interested"),
-  o("not_interested", "Not Interested"), o("not_sure_followup", "Not Sure Followup"),
+  o("followup", "Followup"),
+  o("scheduled_callback", "Scheduled Call Back"),
+  o("scheduled_next_visit", "Scheduled Next Visit"),
+  o("not_sure", "Not Sure"),
+  o("not_interested", "Not Interested"),
 ];
 
 // Legacy-backed fields. Each label is the EXACT string the retired Sales Form
@@ -153,6 +156,8 @@ export type ReportInput = {
   objections: string[];
   objectionOther: string;
   nextAction: string | null;
+  notifyFollowup: boolean;            // send notification when nextAction=followup
+  callbackAt: string | null;          // ISO datetime for scheduled_callback
   smComments: string;
   nextVisitPlanned: boolean | null;
   nextVisitAt: string | null;         // ISO / datetime-local
@@ -188,7 +193,7 @@ export const emptyReport = (): ReportInput => ({
   useType: null, planningPurchase: null, loanPlanned: null,
   bankerConnected: "", jobDesignation: "",
   supervisorUserId: null,
-  smAssessment: null, objections: [], objectionOther: "", nextAction: null, smComments: "",
+  smAssessment: null, objections: [], objectionOther: "", nextAction: null, notifyFollowup: false, callbackAt: null, smComments: "",
   nextVisitPlanned: null, nextVisitAt: null, followupRemarks: "",
 });
 
@@ -332,6 +337,12 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
     objections: many(r.objections, OBJECTIONS, "objections"),
     objectionOther: str(r.objectionOther, "objectionOther"),
     nextAction: one(r.nextAction, NEXT_ACTIONS, "nextAction"),
+    notifyFollowup: r.notifyFollowup === true,
+    callbackAt: (() => {
+      if (!r.callbackAt) return null;
+      const d = new Date(r.callbackAt as string);
+      return Number.isNaN(d.getTime()) ? null : d.toISOString();
+    })(),
     smComments: str(r.smComments, "smComments", TEXT_MAX),
     nextVisitPlanned,
     nextVisitAt,

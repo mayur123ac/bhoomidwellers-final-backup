@@ -8,4 +8,9 @@ ALTER TABLE site_visit_insights
 ALTER TABLE site_visit_insights
   ADD CONSTRAINT site_visit_insights_next_action_check
     CHECK (next_action IS NULL OR next_action IN
-      ('followup','interested','not_interested','not_sure_followup'));
+      ('followup','scheduled_callback','scheduled_next_visit','not_sure','not_interested'));
+
+-- Add columns for new next-step sub-fields
+ALTER TABLE site_visit_insights
+  ADD COLUMN IF NOT EXISTS notify_followup BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS callback_at TIMESTAMPTZ;
