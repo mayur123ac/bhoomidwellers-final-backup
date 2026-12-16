@@ -63,8 +63,8 @@ export const OBJECTIONS = [
   o("other", "Other"),
 ];
 export const NEXT_ACTIONS = [
-  o("follow_up", "Follow-up"), o("negotiation", "Negotiation"), o("second_visit", "Second Visit"),
-  o("booking", "Booking"), o("not_interested", "Not Interested"),
+  o("followup", "Followup"), o("interested", "Interested"),
+  o("not_interested", "Not Interested"), o("not_sure_followup", "Not Sure Followup"),
 ];
 
 // Legacy-backed fields. Each label is the EXACT string the retired Sales Form

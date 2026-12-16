@@ -598,7 +598,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             <button type="button" onClick={() => void reloadOptions()} className="px-2.5 py-1 rounded-lg font-semibold border border-current cursor-pointer">Retry</button>
           </div>
         )}
-        <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+        {/* <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
           <Field label="Project" s={s} error={errors.projectId}>
             <Select s={s} disabled={ro} value={df.projectId ?? ""} aria-label="Project"
               onChange={(e) => {
@@ -621,8 +621,8 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             <input type="date" disabled={ro} value={df.visitDate || SV.todayIso()}
               onChange={(e) => set("visitDate", e.target.value)} className={s.input} aria-label="Visit date" />
           </Field>
-        </div>
-        <Field
+        </div> */}
+        {/* <Field
           label="Duration at site"
           hint={!ro && autoTrack ? "auto · tracking time" : !ro ? "manual" : undefined}
           s={s}
@@ -644,7 +644,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               Reset to auto
             </button>
           )}
-        </Field>
+        </Field> */}
         <Field label="Did they also visit another project?" s={s}>
           <Radio name="Other project visited" disabled={ro}
             value={df.otherProjectVisited === true ? "yes" : df.otherProjectVisited === false ? "no" : null}
@@ -767,6 +767,47 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
         </Field>
       </Group>
 
+      {/* ── Group 6b: Financial profile (financialsVisible, always shown) ── */}
+      {financialsVisible && (
+        <Group title="Financial profile" s={s} isDark={isDark}>
+          <label className={`flex items-center gap-2 text-[12px] cursor-pointer ${s.text}`}>
+            <input type="checkbox" disabled={ro} checked={df.financials.notDisclosed}
+              onChange={(e) => setFin(e.target.checked ? { ...SV.emptyFinancials(), notDisclosed: true } : { notDisclosed: false })} />
+            Customer did not disclose financial details
+          </label>
+          {!df.financials.notDisclosed && (
+            <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
+              <Field label="Work profile" s={s} error={errors["financials.workProfile"]}>
+                <Select s={s} disabled={ro} value={df.financials.workProfile ?? ""} onChange={(e) => setFin({ workProfile: e.target.value || null })} aria-label="Work profile">
+                  <option value="">Not captured</option>
+                  {SV.WORK_PROFILES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Job location" hint="optional" s={s}>
+                <input disabled={ro} value={df.financials.jobLocation} onChange={(e) => setFin({ jobLocation: e.target.value })} className={s.input} aria-label="Job location" />
+              </Field>
+              <Field label="Monthly income" s={s} error={errors["financials.monthlyIncome"]}>
+                <MoneyInput label="Monthly income" disabled={ro} value={df.financials.monthlyIncome} units={SV.INCOME_UNITS} s={s} onChange={(m) => setFin({ monthlyIncome: m })} />
+              </Field>
+              <Field label="CIBIL score" hint="300–900" s={s} error={errors["financials.cibilScore"]}>
+                <input type="number" inputMode="numeric" min={300} max={900} disabled={ro} value={df.financials.cibilScore ?? ""}
+                  onChange={(e) => setFin({ cibilScore: numOrNull(e.target.value) })} className={s.input} aria-label="CIBIL score" />
+              </Field>
+              <Field label="Preferred bank" s={s}>
+                <Select s={s} disabled={ro} value={df.financials.preferredBank ?? ""} onChange={(e) => setFin({ preferredBank: e.target.value || null })} aria-label="Preferred bank">
+                  <option value="">Not captured</option>
+                  {SV.BANKS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </Select>
+              </Field>
+            </div>
+          )}
+          <Field label="Loan eligibility" s={s}>
+            <Radio name="Loan eligibility" disabled={ro} value={df.financials.loanEligibility} options={SV.LOAN_ELIGIBILITY} onChange={(v) => setFin({ loanEligibility: v })} s={s} />
+          </Field>
+          {loanPlannedField}
+        </Group>
+      )}
+
       {/* ── More / less details toggle (new-entry mode only) ─────────────── */}
       {!readOnly && (
         <button type="button" onClick={() => setShowOptional(!showOptional)}
@@ -856,49 +897,6 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
             </Field>
             {!financialsVisible && loanPlannedField}
           </Group>
-
-          {/* Group 8: Financial profile (financialsVisible only) */}
-          {financialsVisible && (
-            <Group title="Financial profile" s={s} isDark={isDark}>
-              <label className={`flex items-center gap-2 text-[12px] cursor-pointer ${s.text}`}>
-                <input type="checkbox" disabled={ro} checked={df.financials.notDisclosed}
-                  onChange={(e) => setFin(e.target.checked ? { ...SV.emptyFinancials(), notDisclosed: true } : { notDisclosed: false })} />
-                Customer did not disclose financial details
-              </label>
-              {!df.financials.notDisclosed && (
-                <div className="grid grid-cols-1 @md:grid-cols-2 gap-3">
-                  <Field label="Work profile" s={s} error={errors["financials.workProfile"]}>
-                    <Select s={s} disabled={ro} value={df.financials.workProfile ?? ""} onChange={(e) => setFin({ workProfile: e.target.value || null })} aria-label="Work profile">
-                      <option value="">Not captured</option>
-                      {SV.WORK_PROFILES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </Select>
-                  </Field>
-                  <Field label="Job location" hint="optional" s={s}>
-                    <input disabled={ro} value={df.financials.jobLocation} onChange={(e) => setFin({ jobLocation: e.target.value })} className={s.input} aria-label="Job location" />
-                  </Field>
-                  <Field label="Monthly income" s={s} error={errors["financials.monthlyIncome"]}>
-                    <MoneyInput label="Monthly income" disabled={ro} value={df.financials.monthlyIncome} units={SV.INCOME_UNITS} s={s} onChange={(m) => setFin({ monthlyIncome: m })} />
-                  </Field>
-                  <Field label="CIBIL score" hint="300–900" s={s} error={errors["financials.cibilScore"]}>
-                    <input type="number" inputMode="numeric" min={300} max={900} disabled={ro} value={df.financials.cibilScore ?? ""}
-                      onChange={(e) => setFin({ cibilScore: numOrNull(e.target.value) })} className={s.input} aria-label="CIBIL score" />
-                  </Field>
-                  <Field label="Preferred bank" s={s}>
-                    <Select s={s} disabled={ro} value={df.financials.preferredBank ?? ""} onChange={(e) => setFin({ preferredBank: e.target.value || null })} aria-label="Preferred bank">
-                      <option value="">Not captured</option>
-                      {SV.BANKS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </Select>
-                  </Field>
-                </div>
-              )}
-              {!df.financials.notDisclosed && (
-                <Field label="Loan eligibility" s={s}>
-                  <Radio name="Loan eligibility" disabled={ro} value={df.financials.loanEligibility} options={SV.LOAN_ELIGIBILITY} onChange={(v) => setFin({ loanEligibility: v })} s={s} />
-                </Field>
-              )}
-              {loanPlannedField}
-            </Group>
-          )}
 
           {/* Group 9: Internal notes (internalVisible only) */}
           {internalVisible && (
