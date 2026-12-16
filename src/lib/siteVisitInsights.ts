@@ -44,10 +44,6 @@ export const LOAN_ELIGIBILITY = [
   o("eligible", "Eligible"), o("not_eligible", "Not Eligible"), o("not_checked", "Not Checked"),
   o("not_required", "Not Required"), o("not_disclosed", "Not Disclosed"),
 ];
-export const BANKS = [
-  o("hdfc", "HDFC"), o("icici", "ICICI"), o("sbi", "SBI"), o("axis", "Axis"), o("kotak", "Kotak"),
-  o("other", "Other"), o("not_decided", "Not Decided"),
-];
 export const RESIDENCE = [
   o("rented", "Rented"), o("owned", "Owned"), o("with_family", "Living with Family"), o("other", "Other"),
   o("not_disclosed", "Not Disclosed"),
@@ -122,7 +118,6 @@ export type Financials = {
 export type ReportInput = {
   projectId: number | null;
   projectName: string;
-  projectCodeName: string;            // marketing / internal code name for the project
   visitDate: string;                  // YYYY-MM-DD
   duration: { value: number | null; unit: string | null };
   otherProjectVisited: boolean | null; // did the customer visit another project?
@@ -183,7 +178,7 @@ export const emptyFinancials = (): Financials => ({
 });
 
 export const emptyReport = (): ReportInput => ({
-  projectId: null, projectName: "", projectCodeName: "", visitDate: todayIso(), duration: { value: null, unit: "minutes" },
+  projectId: null, projectName: "", visitDate: todayIso(), duration: { value: null, unit: "minutes" },
   otherProjectVisited: null, otherProjectName: "", flats: [emptyFlat()],
   directionVastu: [], buildingPreferences: [], buildingPreferencesOther: "", preferredView: "",
   futurePreferredLocation: "", previousSiteVisits: "", developerConnection: null, competitorPlans: [],
@@ -286,7 +281,7 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
     monthlyIncome: money(fin.monthlyIncome, "financials.monthlyIncome", INCOME_UNITS),
     loanEligibility: one(fin.loanEligibility, LOAN_ELIGIBILITY, "financials.loanEligibility"),
     cibilScore: num(fin.cibilScore, "financials.cibilScore", { min: 300, max: 900, int: true }),
-    preferredBank: one(fin.preferredBank, BANKS, "financials.preferredBank"),
+    preferredBank: str(fin.preferredBank, "financials.preferredBank"),
   };
 
   const nextVisitPlanned = r.nextVisitPlanned === true ? true : r.nextVisitPlanned === false ? false : null;
@@ -303,7 +298,6 @@ export function normalizeReport(raw: any, mode: "draft" | "submit"): Normalized 
   const value: ReportInput = {
     projectId: id(r.projectId, "projectId"),
     projectName: str(r.projectName, "projectName"),
-    projectCodeName: str(r.projectCodeName, "projectCodeName"),
     visitDate,
     duration: { value: durationValue, unit: durationValue == null ? null : one(r.duration?.unit ?? "minutes", DURATION_UNITS, "durationUnit") },
     otherProjectVisited,

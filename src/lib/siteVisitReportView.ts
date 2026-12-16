@@ -6,7 +6,7 @@
 // (work profile, income, loan eligibility, CIBIL, bank) are never included.
 
 import {
-  labelOf, ASSESSMENTS, BANKS, BUILDING_PREFERENCES, COMPETITOR_PLANS, CONFIGURATIONS, DEVELOPER_CONNECTION,
+  labelOf, ASSESSMENTS, BUILDING_PREFERENCES, COMPETITOR_PLANS, CONFIGURATIONS, DEVELOPER_CONNECTION,
   DIRECTIONS, FLAT_PREFERENCES, LOAN_ELIGIBILITY, LOAN_PLANNED, NEXT_ACTIONS, OBJECTIONS,
   PURCHASE_TIMELINES, REGISTRATION_PLANS, RESIDENCE, USE_TYPES, WORK_PROFILES,
   type FlatEntry, type Money, type Opt, type ReportInput,
@@ -99,7 +99,6 @@ export function buildReportSections(
       ["Project", r.projectName],
       ["Visit date", formatReportDate(r.visitDate)],
       ["Visit duration", formatReportDuration(r.duration)],
-      ["Project code name", r.projectCodeName || null],
     ]),
     section("Customer Preferences", [
       ["Configuration preferences", many(CONFIGURATIONS, r.desiredConfigurations)],
@@ -122,7 +121,7 @@ export function buildReportSections(
       ["Job location", fin?.jobLocation],
       ["Monthly income", formatReportMoney(fin?.monthlyIncome)],
       ["CIBIL score", fin?.cibilScore],
-      ["Preferred bank", labelOf(BANKS, fin?.preferredBank)],
+      ["Preferred bank", fin?.preferredBank ?? null],
     ]),
     ...(r.flats ?? []).map(flatSection),
     section("Customer and Sales Feedback", [

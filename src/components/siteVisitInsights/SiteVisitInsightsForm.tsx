@@ -876,10 +876,8 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
                   onChange={(e) => setFin({ cibilScore: numOrNull(e.target.value) })} className={s.input} aria-label="CIBIL score" />
               </Field>
               <Field label="Preferred bank" s={s}>
-                <Select s={s} disabled={ro} value={df.financials.preferredBank ?? ""} onChange={(e) => setFin({ preferredBank: e.target.value || null })} aria-label="Preferred bank">
-                  <option value="">Not captured</option>
-                  {SV.BANKS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </Select>
+                <input type="text" disabled={ro} placeholder="e.g. HDFC, SBI, ICICI…" value={df.financials.preferredBank ?? ""}
+                  onChange={(e) => setFin({ preferredBank: e.target.value || null })} className={s.input} aria-label="Preferred bank" />
               </Field>
             </div>
           )}
@@ -898,10 +896,6 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               <option value="">None</option>
               {options.employees.map((u) => <option key={u.id} value={u.id}>{u.name} · {u.role}</option>)}
             </Select>
-          </Field>
-          <Field label="Project code name" hint="optional" s={s}>
-            <input type="text" disabled={ro} placeholder="Marketing / code name"
-              value={df.projectCodeName} onChange={(e) => set("projectCodeName", e.target.value)} className={s.input} aria-label="Project code name" />
           </Field>
           <Field label="Internal comments" hint="optional" s={s}>
             <textarea rows={2} disabled={ro} value={df.smComments} onChange={(e) => set("smComments", e.target.value)}

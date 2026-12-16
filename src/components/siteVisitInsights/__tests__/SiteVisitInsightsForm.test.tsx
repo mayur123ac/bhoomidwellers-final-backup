@@ -308,7 +308,7 @@ describe("SiteVisitInsightsForm", () => {
       canEdit: false, financialsVisible: true, internalVisible: true,
       report: {
         visitDate: "2026-12-10", projectId: null, projectName: "", duration: { value: 30, unit: "minutes" },
-        otherProjectVisited: null, projectCodeName: "",
+        otherProjectVisited: null,
         flats: [{ id: null, inventoryUnitId: null, wing: "", flatNo: "101", configuration: "2bhk", configurationOther: "",
           flatPreferences: [], flatPreferencesOther: "", quotedPrice: { amount: null, unit: "lakh" }, customerOffer: { amount: null, unit: "lakh" },
           offeredUnitId: null, offeredWing: "", offeredFlatNo: "", customerComments: "" }],
