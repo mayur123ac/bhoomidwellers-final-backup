@@ -28,6 +28,7 @@ const BolnaCallWidget = dynamic(() => import("@/components/BolnaCallWidget"), { 
 const ManualCallBubble = dynamic(() => import("@/components/ManualCallBubble"), { ssr: false });
 const EmailTabContent = dynamic(() => import("@/components/leads/EmailTabContent"), { ssr: false });
 const AiAgentTabContent = dynamic(() => import("@/components/leads/AiAgentTabContent"), { ssr: false });
+const UpdatesFeed = dynamic(() => import("@/components/leads/UpdatesFeed"), { ssr: false });
 
 // ---------------------------------------------------------------------------
 // Props
@@ -717,6 +718,15 @@ export default function LeadDetailsPanel(props: LeadDetailsPanelProps) {
                           url.searchParams.set("lead", String(id));
                           window.location.href = url.toString();
                         }}
+                      />
+                    ) : activityTab === "updates" ? (
+                      <UpdatesFeed
+                        leadId={Number(lead.id)}
+                        followUps={followUps}
+                        isDark={isDark}
+                        theme={theme}
+                        formatDate={formatDate}
+                        refreshKey={followUps.length}
                       />
                     ) : (
                       <div className="flex items-center justify-center py-5 min-h-[80px]">
