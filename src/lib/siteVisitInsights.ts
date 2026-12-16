@@ -66,7 +66,7 @@ export const NEXT_ACTIONS = [
   o("followup", "Followup"),
   o("scheduled_callback", "Scheduled Call Back"),
   o("scheduled_next_visit", "Scheduled Next Visit"),
-  o("not_sure", "Not Sure"),
+  o("not_sure_followup", "Not Sure Followup"),
   o("not_interested", "Not Interested"),
 ];
 

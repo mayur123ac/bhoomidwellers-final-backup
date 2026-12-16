@@ -747,6 +747,7 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               if (v !== "followup") set("notifyFollowup", false);
               if (v !== "scheduled_callback") set("callbackAt", null);
               if (v !== "scheduled_next_visit") { set("nextVisitPlanned", null); set("nextVisitAt", null); }
+
             }} s={s} />
         </Field>
 
