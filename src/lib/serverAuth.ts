@@ -292,12 +292,14 @@ export async function requireHR(): Promise<HRGate> {
 
   const normalize = (r: unknown) =>
     (r ?? "").toString().trim().toLowerCase().replace(/_/g, " ");
-  const isHR = normalize(gate.session.role) === "hr";
+  const role = normalize(gate.session.role);
+  const isHR = role === "hr";
+  const isAdmin = role === "admin" || role === "super admin";
 
   try {
     const { query } = await import("./db");
 
-    if (isHR) {
+    if (isHR || isAdmin) {
       const userId = getSessionUserId(gate.session);
       const rows = await query<{ organization_id: string }>(
         "SELECT organization_id FROM hr_org_access WHERE hr_user_id = $1",
@@ -312,10 +314,10 @@ export async function requireHR(): Promise<HRGate> {
           authorizedOrgIds: rows.map((r) => r.organization_id),
         };
       }
-      // No explicit grants → fall back to session org (single-org HR account)
+      // No explicit grants → fall back to session org
     }
 
-    // Admin users, or HR with no grants → session org only
+    // No grants found → session org only
     const sessionOrg = gate.session.org;
     const authorizedOrgIds = sessionOrg ? [sessionOrg] : [];
     return { ok: true, session: gate.session, userId: gate.userId, authorizedOrgIds };
