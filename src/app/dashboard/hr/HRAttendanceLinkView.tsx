@@ -61,12 +61,12 @@ function LinkModal({
   isDark: boolean;
   source: Employee;
   employees: Employee[];
-  onConfirm: (targetId: number) => void;
+  onConfirm: (targetIds: number[]) => void;
   onClose: () => void;
   saving: boolean;
 }) {
   const [q, setQ] = useState("");
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const surface = isDark ? "bg-[#1C1C1E] border-[#38383A]" : "bg-white border-[#E5E5EA]";
   const textPri = isDark ? "text-white" : "text-[#1D1D1F]";
@@ -93,6 +93,14 @@ function LinkModal({
     );
   }, [employees, source, q]);
 
+  const toggle = (id: number) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
   return (
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center p-4"
@@ -103,7 +111,7 @@ function LinkModal({
         <div>
           <h3 className={`text-[15px] font-semibold tracking-tight ${textPri}`}>Link Attendance</h3>
           <p className={`text-xs mt-1 ${textSec}`}>
-            Select an employee from another org who represents the same real person as{" "}
+            Select one or more employees from other orgs who represent the same real person as{" "}
             <strong className={textPri}>{source.username}</strong> ({source.orgName}).
           </p>
         </div>
@@ -121,42 +129,52 @@ function LinkModal({
               <p className={`text-xs ${textSec}`}>No candidates found</p>
             </div>
           ) : (
-            candidates.map((emp, i) => (
-              <button
-                key={emp.id}
-                onClick={() => setSelected(emp.id === selected ? null : emp.id)}
-                className={`w-full text-left px-4 py-3 flex items-center gap-3 transition-colors ${
-                  selected === emp.id
-                    ? isDark ? "bg-blue-500/10" : "bg-blue-50"
-                    : isDark ? "hover:bg-[#2C2C2E]" : "hover:bg-[#F5F5F7]"
-                } ${i > 0 ? isDark ? "border-t border-[#38383A]" : "border-t border-[#E5E5EA]" : ""}`}
-              >
-                <span
-                  className={`w-4 h-4 rounded-full border-2 flex-shrink-0 flex items-center justify-center transition-colors ${
-                    selected === emp.id ? "border-blue-500 bg-blue-500" : isDark ? "border-[#38383A]" : "border-[#D1D1D6]"
-                  }`}
+            candidates.map((emp, i) => {
+              const isChecked = selected.has(emp.id);
+              return (
+                <button
+                  key={emp.id}
+                  onClick={() => toggle(emp.id)}
+                  className={`w-full text-left px-4 py-3 flex items-center gap-3 transition-colors ${
+                    isChecked
+                      ? isDark ? "bg-blue-500/10" : "bg-blue-50"
+                      : isDark ? "hover:bg-[#2C2C2E]" : "hover:bg-[#F5F5F7]"
+                  } ${i > 0 ? isDark ? "border-t border-[#38383A]" : "border-t border-[#E5E5EA]" : ""}`}
                 >
-                  {selected === emp.id && (
-                    <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
-                      <path d="M1.5 4L3 5.5L6.5 2" stroke="white" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className={`text-[13px] font-medium truncate ${textPri}`}>{emp.username}</p>
-                  <p className={`text-[11px] truncate ${textSec}`}>{emp.orgName} · {emp.role}</p>
-                </div>
-                {emp.canonicalEmployeeId && (
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap flex-shrink-0 ${
-                    isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-600"
-                  }`}>
-                    Has link
+                  {/* Checkbox */}
+                  <span
+                    className={`w-4 h-4 rounded border-2 flex-shrink-0 flex items-center justify-center transition-colors ${
+                      isChecked ? "border-blue-500 bg-blue-500" : isDark ? "border-[#48484A]" : "border-[#D1D1D6]"
+                    }`}
+                  >
+                    {isChecked && (
+                      <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
+                        <path d="M1.5 4L3 5.5L6.5 2" stroke="white" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
                   </span>
-                )}
-              </button>
-            ))
+                  <div className="min-w-0 flex-1">
+                    <p className={`text-[13px] font-medium truncate ${textPri}`}>{emp.username}</p>
+                    <p className={`text-[11px] truncate ${textSec}`}>{emp.orgName} · {emp.role}</p>
+                  </div>
+                  {emp.canonicalEmployeeId && (
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap flex-shrink-0 ${
+                      isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-600"
+                    }`}>
+                      Has link
+                    </span>
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
+
+        {selected.size > 0 && (
+          <p className={`text-[11px] ${isDark ? "text-blue-400" : "text-blue-600"}`}>
+            {selected.size} employee{selected.size > 1 ? "s" : ""} selected
+          </p>
+        )}
 
         <div className="flex gap-2 justify-end pt-1">
           <button
@@ -168,11 +186,11 @@ function LinkModal({
             Cancel
           </button>
           <button
-            disabled={!selected || saving}
-            onClick={() => selected && onConfirm(selected)}
+            disabled={selected.size === 0 || saving}
+            onClick={() => onConfirm(Array.from(selected))}
             className="px-4 py-2 rounded-xl text-[13px] font-medium bg-blue-500 text-white transition-opacity disabled:opacity-50"
           >
-            {saving ? "Linking…" : "Confirm Link"}
+            {saving ? "Linking…" : `Link ${selected.size > 1 ? `${selected.size} employees` : "employee"}`}
           </button>
         </div>
       </div>
@@ -339,12 +357,19 @@ export default function HRAttendanceLinkView({ isDark }: { isDark: boolean }) {
     return data;
   };
 
-  const handleLink = async (targetId: number) => {
-    if (!linkTarget) return;
+  const handleLink = async (targetIds: number[]) => {
+    if (!linkTarget || targetIds.length === 0) return;
     setSaving(true);
     try {
-      await post({ action: "link", userIdA: linkTarget.id, userIdB: targetId });
-      showToast("Employees linked successfully", true);
+      // Link sequentially so the merge logic can chain canonical IDs correctly
+      for (const targetId of targetIds) {
+        await post({ action: "link", userIdA: linkTarget.id, userIdB: targetId });
+      }
+      const count = targetIds.length;
+      showToast(
+        count === 1 ? "Employee linked successfully" : `${count} employees linked successfully`,
+        true
+      );
       setLinkTarget(null);
       await load();
     } catch (err) {
