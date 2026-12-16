@@ -274,7 +274,7 @@ function ConfirmModal({ form, internalVisible, s, isDark, theme, busy, onCancel,
           {form.projectName && <ConfirmRow label="Project" value={form.projectName} s={s} />}
           <ConfirmRow label="Flats shown" value={flatsSummary} s={s} />
           {internalVisible && form.smAssessment && <ConfirmRow label="Assessment" value={SV.labelOf(SV.ASSESSMENTS, form.smAssessment)} s={s} />}
-          {internalVisible && form.nextAction && <ConfirmRow label="Next action" value={SV.labelOf(SV.NEXT_ACTIONS, form.nextAction)} s={s} />}
+          {form.nextAction && <ConfirmRow label="Next action" value={SV.labelOf(SV.NEXT_ACTIONS, form.nextAction)} s={s} />}
           {form.nextVisitPlanned && form.nextVisitAt && (
             <ConfirmRow label="Next visit"
               value={new Date(form.nextVisitAt).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} s={s} />
@@ -732,14 +732,12 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
         </Group>
       )}
 
-      {/* ── Group 5: Next step (internalVisible only) ────────────────────── */}
-      {internalVisible && (
-        <Group title="Next step" s={s} isDark={isDark}>
-          <Field label="What happens next?" s={s} error={errors.nextAction}>
-            <Radio name="Next action" disabled={ro} value={df.nextAction} options={SV.NEXT_ACTIONS} onChange={(v) => set("nextAction", v)} s={s} />
-          </Field>
-        </Group>
-      )}
+      {/* ── Group 5: Next step (all roles) ──────────────────────────────── */}
+      <Group title="Next step" s={s} isDark={isDark}>
+        <Field label="What happens next?" s={s} error={errors.nextAction}>
+          <Radio name="Next action" disabled={ro} value={df.nextAction} options={SV.NEXT_ACTIONS} onChange={(v) => set("nextAction", v)} s={s} />
+        </Field>
+      </Group>
 
       {/* ── Group 6: Follow-up ───────────────────────────────────────────── */}
       <Group title="Follow-up" s={s} isDark={isDark}>
