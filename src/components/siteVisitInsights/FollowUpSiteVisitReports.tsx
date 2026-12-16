@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import ReportSections from "./ReportSections";
 import { buildReportSections, formatReportDate } from "@/lib/siteVisitReportView";
 import type { ReportDto } from "@/lib/siteVisitInsightsDb";
+import * as SV from "@/lib/siteVisitInsights";
 
 interface Props {
   leadId: number;
@@ -131,26 +132,52 @@ export default function FollowUpSiteVisitReports({ leadId, refreshKey, theme, fo
           {expanded ? "Collapse" : "Expand"}
         </button>
       </div>
-      {reports.length > 1 && (
-        <label className={`flex items-center gap-2 mb-2 text-[11px] ${theme.textMuted}`}>
-          Report
-          <select
-            value={current.id}
-            onChange={(e) => { setSelectedId(Number(e.target.value)); setExpanded(true); }}
-            className={`flex-1 rounded-md border border-current/20 bg-transparent px-2 py-1 text-[11px] ${theme.text}`}
-          >
-            {reports.map((r, i) => {
-              const pName = resolveProjectName(r.report);
-              return (
-                <option key={r.id} value={r.id} className="text-black">
-                  {formatReportDate(r.report.visitDate)}{pName ? ` · ${pName}` : ""}
-                  {` · ${r.createdBy.name}`}{i === 0 ? " (latest)" : ""}
-                </option>
-              );
-            })}
-          </select>
-        </label>
+      {reports.length > 0 && (
+        <div role="tablist" aria-label="Visit reports" className="flex gap-2 overflow-x-auto pb-2 mb-2 custom-scrollbar">
+          {reports.map((r, i) => {
+            const active = r.id === current.id;
+            const pName = resolveProjectName(r.report);
+            return (
+              <button
+                key={r.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                title={[pName, r.createdBy.name].filter(Boolean).join(" · ")}
+                onClick={() => { setSelectedId(r.id); setExpanded(true); }}
+                className={`shrink-0 rounded-xl border px-3 py-1.5 text-left cursor-pointer transition-colors ${active
+                  ? "border-[#9E217B] bg-[#9E217B]/10"
+                  : "border-current/15 hover:bg-current/5"}`}
+              >
+                <span className={`block text-[11px] font-semibold ${theme.text ?? ""}`}>
+                  {formatReportDate(r.report.visitDate)}
+                  {i === 0 && <span className="ml-1.5 rounded-full bg-[#9E217B] px-1.5 py-px text-[9px] text-white">Latest</span>}
+                </span>
+                <span className={`block text-[10px] ${theme.textMuted ?? ""}`}>{r.createdBy.name.split(" ")[0]}</span>
+              </button>
+            );
+          })}
+        </div>
       )}
+
+      {expanded && current.internalVisible !== false && (
+        <div className="mb-2 rounded-xl border border-[#9E217B]/30 bg-[#9E217B]/5 p-3">
+          <h5 className={`text-[11px] font-semibold uppercase tracking-wide mb-2 ${theme.textMuted ?? ""}`}>SM Feedback</h5>
+          <dl className="flex flex-col gap-1.5 text-[12px]">
+            {[
+              ["How did it go?", current.report.smAssessment ? SV.labelOf(SV.ASSESSMENTS, current.report.smAssessment) : ""],
+              ["Objections", (current.report.objections ?? []).map((o) => o === "other" && current.report.objectionOther ? current.report.objectionOther : SV.labelOf(SV.OBJECTIONS, o)).join(", ")],
+              ["Comments", current.report.smComments],
+            ].map(([label, value]) => (
+              <div key={label} className="flex gap-2">
+                <dt className={`w-24 shrink-0 ${theme.textMuted ?? ""}`}>{label}</dt>
+                <dd className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${theme.text ?? ""}`}>{value || "—"}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
       {expanded && <ReportSections sections={sections} labelClass={theme.textFaint ?? ""} valueClass={theme.text ?? ""} />}
     </>
   );
