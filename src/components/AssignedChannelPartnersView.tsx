@@ -33,6 +33,7 @@ import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/use
 import { AdjustColumnsPopover, AdjustColumnsButton } from "@/components/AdjustColumnsPanel";
 import LeadInteractionTimeline from "@/components/interactions/LeadInteractionTimeline";
 import { useInteractionsEnabled } from "@/components/interactions/useLeadInteractions";
+import { useCpFeedbackUnread } from "@/components/cpFeedback/useCpFeedback";
 
 interface Props {
   isDark: boolean;
@@ -127,6 +128,7 @@ function AssignedChannelPartnersView({
   const [detailTab, setDetailTab] = useState<"profile" | "enquiries" | "visits" | "followups" | "bookings">("profile");
   const timelineOn = useInteractionsEnabled(!!detailFor);
   const [followUpLeadId, setFollowUpLeadId] = useState<number | null>(null);
+  const feedbackUnread = useCpFeedbackUnread(!!detailFor);
 
   // Fetch the full history whenever a partner is opened. Kept keyed on the id so
   // reopening the same partner after an edit elsewhere re-reads rather than
@@ -721,8 +723,26 @@ function AssignedChannelPartnersView({
                       ? emptyActivity("No walk-in visits yet", "Client enquiries this partner brings in will be listed here.")
                       : (
                         <div className="space-y-3">
-                          {detail.enquiries.map((e: any) => (
-                            <div key={e.id} className={`rounded-xl p-4 border ${t.modalBlock}`} style={t.modalBlockGl}>
+                          {[...detail.enquiries].sort((a: any, b: any) => {
+                            const ua = feedbackUnread.byLead[a.id] ?? 0;
+                            const ub = feedbackUnread.byLead[b.id] ?? 0;
+                            if (ua > 0 && ub === 0) return -1;
+                            if (ub > 0 && ua === 0) return 1;
+                            return 0;
+                          }).map((e: any) => {
+                            const unreadCount = feedbackUnread.byLead[e.id] ?? 0;
+                            return (
+                            <div key={e.id}
+                              onClick={() => { setFollowUpLeadId(e.id); setDetailTab("followups"); }}
+                              className={`relative rounded-xl p-4 border cursor-pointer transition-colors ${t.modalBlock} ${isDark ? "hover:border-[#d946a8]/40" : "hover:border-[#9E217B]/40"} ${unreadCount > 0 ? (isDark ? "border-red-500/40" : "border-red-400/50") : ""}`}
+                              style={t.modalBlockGl}
+                            >
+                              {unreadCount > 0 && (
+                                <span className="absolute top-3 right-3 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-bold">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                  {unreadCount} new
+                                </span>
+                              )}
                               <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
                                 <div>
                                   <p className={`text-sm font-bold ${t.text}`}>
@@ -730,8 +750,6 @@ function AssignedChannelPartnersView({
                                   </p>
                                   <p className={`text-[11px] ${t.textMuted}`}>
                                     <FaPhone className="inline text-[8px] mr-1" />
-                                    {/* The overview already masks this for a Sourcing Manager (0a-1B); the
-                                        browser no longer masks it a second time. */}
                                     {e.client_phone ? String(e.client_phone) : "No phone"}
                                     {real(e.email) ? ` · ${e.email}` : ""}
                                   </p>
@@ -762,8 +780,12 @@ function AssignedChannelPartnersView({
                                   </div>
                                 ))}
                               </div>
+                              <p className={`text-[10px] font-medium mt-2 text-right ${isDark ? "text-[#d946a8]/70" : "text-[#9E217B]/70"}`}>
+                                View activity →
+                              </p>
                             </div>
-                          ))}
+                            );
+                          })}
                           {detail.truncated.enquiries && (
                             <p className={`text-[10px] text-center ${t.textFaint}`}>Showing the 100 most recent.</p>
                           )}
