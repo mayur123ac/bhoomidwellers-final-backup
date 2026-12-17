@@ -73,6 +73,6 @@ export async function resolveEmployeeOrg(rawId: string): Promise<Result> {
     orgId,
     employeeId,
     session: gate.session,
-    userId: gate.userId,
+    userId: gate.userId!,
   };
 }
