@@ -7,8 +7,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
-import { requireRoles, getSessionUserId } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
+import { getSessionUserId } from "@/lib/serverAuth";
+import { resolveEmployeeOrg } from "@/lib/hr/resolveEmployeeOrg";
 
 export const dynamic = "force-dynamic";
 
@@ -17,16 +17,11 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
+  const { orgId, employeeId: userId } = gate;
 
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
-
     // Active patterns (effective_to IS NULL)
     const active = await query<any>(
       `SELECT id, day_of_week, effective_from, created_at
@@ -66,16 +61,11 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
+  const { orgId, employeeId: userId } = gate;
 
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
-
     const body = await req.json();
     const { days, effectiveFrom } = body;
 

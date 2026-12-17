@@ -7,8 +7,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { requireRoles } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
+import { resolveEmployeeOrg } from "@/lib/hr/resolveEmployeeOrg";
 import { generatePresignedUrl } from "@/lib/r2";
 
 export const dynamic = "force-dynamic";
@@ -18,16 +17,16 @@ export async function GET(
   { params }: { params: Promise<{ id: string; docId: string }> }
 ) {
   const { id, docId } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
 
+  const { orgId, employeeId: userId } = gate;
+
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
     const documentId = Number(docId);
 
-    if (!Number.isInteger(userId) || !Number.isInteger(documentId)) {
-      return NextResponse.json({ success: false, message: "Invalid ids." }, { status: 400 });
+    if (!Number.isInteger(documentId)) {
+      return NextResponse.json({ success: false, message: "Invalid document id." }, { status: 400 });
     }
 
     const rows = await query<{ r2_key: string; file_name: string }>(
@@ -60,16 +59,16 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; docId: string }> }
 ) {
   const { id, docId } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
 
+  const { orgId, employeeId: userId } = gate;
+
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
     const documentId = Number(docId);
 
-    if (!Number.isInteger(userId) || !Number.isInteger(documentId)) {
-      return NextResponse.json({ success: false, message: "Invalid ids." }, { status: 400 });
+    if (!Number.isInteger(documentId)) {
+      return NextResponse.json({ success: false, message: "Invalid document id." }, { status: 400 });
     }
 
     // Soft-delete: set superseded_by to itself (marks it as retired).

@@ -13,8 +13,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { requireRoles } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
+import { resolveEmployeeOrg } from "@/lib/hr/resolveEmployeeOrg";
 
 export const dynamic = "force-dynamic";
 
@@ -27,22 +26,17 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
 
-  try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
+  const { orgId, employeeId: userId } = gate;
 
+  try {
     const sp = req.nextUrl.searchParams;
     const today = todayIst();
     const from = sp.get("from") || today;
     const to = sp.get("to") || today;
 
-    // Verify employee
     const emp = await query<any>(
       "SELECT id, name, role FROM users WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL",
       [userId, orgId]

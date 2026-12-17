@@ -7,8 +7,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { requireRoles, getSessionUserId } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
+import { getSessionUserId } from "@/lib/serverAuth";
+import { resolveEmployeeOrg } from "@/lib/hr/resolveEmployeeOrg";
 import { INCENTIVE_STATUSES } from "@/lib/hr/constants";
 
 export const dynamic = "force-dynamic";
@@ -18,16 +18,11 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
+  const { orgId, employeeId: userId } = gate;
 
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
-
     const sp = req.nextUrl.searchParams;
     const status = sp.get("status") || "";
 
@@ -87,16 +82,11 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
+  const { orgId, employeeId: userId } = gate;
 
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
-
     const body = await req.json();
     const { amount, category, description, bookingId, earningDate, earningPeriod } = body;
 

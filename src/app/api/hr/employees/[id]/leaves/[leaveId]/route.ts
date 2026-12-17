@@ -6,8 +6,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
-import { requireRoles, getSessionUserId } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
+import { getSessionUserId } from "@/lib/serverAuth";
+import { resolveEmployeeOrg } from "@/lib/hr/resolveEmployeeOrg";
 import { LEAVE_TYPES, LEAVE_STATUSES } from "@/lib/hr/constants";
 
 export const dynamic = "force-dynamic";
@@ -17,16 +17,15 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string; leaveId: string }> }
 ) {
   const { id, leaveId } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
+  const { orgId, employeeId: userId } = gate;
 
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
     const recordId = Number(leaveId);
 
-    if (!Number.isInteger(userId) || !Number.isInteger(recordId)) {
-      return NextResponse.json({ success: false, message: "Invalid IDs." }, { status: 400 });
+    if (!Number.isInteger(recordId) || recordId <= 0) {
+      return NextResponse.json({ success: false, message: "Invalid leave record ID." }, { status: 400 });
     }
 
     const body = await req.json();

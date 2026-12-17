@@ -7,8 +7,9 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { requireRoles, requireSession, getSessionUserId } from "@/lib/serverAuth";
+import { requireSession, getSessionUserId } from "@/lib/serverAuth";
 import { getOrganizationId } from "@/lib/tenantContext";
+import { resolveEmployeeOrg } from "@/lib/hr/resolveEmployeeOrg";
 import { uploadBufferToR2 } from "@/lib/r2";
 import { resolveComplianceTask } from "@/lib/hr/profileCompleteness";
 import { MAX_DOC_SIZE_BYTES, ALLOWED_DOC_MIMES } from "@/lib/hr/constants";
@@ -20,16 +21,11 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
+  const { orgId, employeeId: userId } = gate;
 
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
-
     const rows = await query<any>(
       `SELECT d.id, d.document_type, d.file_name, d.mime_type, d.file_size,
               d.verification_status, d.verified_by, v.name AS verified_by_name,
@@ -163,12 +159,12 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { id: _userId } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const { id } = await params;
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
+  const { orgId } = gate;
 
   try {
-    const orgId = await getOrganizationId();
     const body = await req.json();
     const { documentId, action, rejectionReason } = body;
 

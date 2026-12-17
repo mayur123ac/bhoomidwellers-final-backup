@@ -8,8 +8,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
-import { requireRoles, getSessionUserId } from "@/lib/serverAuth";
-import { getOrganizationId } from "@/lib/tenantContext";
+import { getSessionUserId } from "@/lib/serverAuth";
+import { resolveEmployeeOrg } from "@/lib/hr/resolveEmployeeOrg";
 
 export const dynamic = "force-dynamic";
 
@@ -18,16 +18,12 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
 
-  try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
+  const { orgId, employeeId: userId } = gate;
 
+  try {
     const rows = await query<any>(
       `SELECT a.id AS assignment_id, ca.id AS asset_id,
               ca.asset_name, ca.asset_type, ca.serial_number, ca.make_model,
@@ -57,15 +53,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
 
+  const { orgId, employeeId: userId } = gate;
+
   try {
-    const orgId = await getOrganizationId();
-    const userId = Number(id);
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return NextResponse.json({ success: false, message: "Invalid id." }, { status: 400 });
-    }
 
     const body = await req.json();
     const { assetId, assignedDate, expectedReturn, remarks } = body;
@@ -140,12 +133,13 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { id: _userId } = await params;
-  const gate = await requireRoles(["hr", "admin"]);
+  const { id } = await params;
+  const gate = await resolveEmployeeOrg(id);
   if (!gate.ok) return gate.response;
 
+  const { orgId } = gate;
+
   try {
-    const orgId = await getOrganizationId();
     const body = await req.json();
     const { assignmentId, conditionOnReturn, remarks } = body;
 

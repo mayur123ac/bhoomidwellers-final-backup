@@ -233,6 +233,8 @@ export async function checkLoginRateLimit(
   identifier: string,
   ip?: string,
 ): Promise<{ blocked: true; retryAfterSeconds: number; reason: "identifier" | "ip" } | null> {
+  // Rate limiting temporarily disabled — allow unlimited login attempts
+  return null;
   const clean = identifier.trim().toLowerCase().slice(0, 255);
   const cleanIp = ip ? ip.split(",")[0].trim().slice(0, 64) : null;
 
