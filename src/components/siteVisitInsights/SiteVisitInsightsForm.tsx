@@ -772,13 +772,18 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
           <Field label="How did it go?" s={s} error={errors.smAssessment}>
             <Radio name="SM assessment" disabled={ro} value={df.smAssessment} options={SV.ASSESSMENTS} onChange={(v) => set("smAssessment", v)} s={s} />
           </Field>
-          <Field label="Main objections" hint="optional" s={s}>
-            <Checks name="Objections" disabled={ro} value={df.objections} options={SV.OBJECTIONS} s={s}
-              onToggle={(v) => set("objections", toggle(df.objections, v))} />
-            {df.objections.includes("other") && (
-              <input disabled={ro} value={df.objectionOther} onChange={(e) => set("objectionOther", e.target.value)}
-                placeholder="Describe the objection" className={`${s.input} mt-2`} aria-label="Other objection" />
-            )}
+          {df.smAssessment === "not_interested" && (
+            <Field label="Main objections" hint="optional" s={s}>
+              <Checks name="Objections" disabled={ro} value={df.objections} options={SV.OBJECTIONS} s={s}
+                onToggle={(v) => set("objections", toggle(df.objections, v))} />
+              {df.objections.includes("other") && (
+                <input disabled={ro} value={df.objectionOther} onChange={(e) => set("objectionOther", e.target.value)}
+                  placeholder="Describe the objection" className={`${s.input} mt-2`} aria-label="Other objection" />
+              )}
+            </Field>
+          )}
+          <Field label="Decision maker name" hint="optional" s={s}>
+            <input disabled={ro} value={df.decisionMakerName} onChange={(e) => set("decisionMakerName", e.target.value)} className={s.input} aria-label="Decision maker name" />
           </Field>
         </Group>
       )}
@@ -1012,9 +1017,6 @@ export default function SiteVisitInsightsForm({ leadId, currentUserId, isDark, t
               <Field label="Job designation" hint="optional" s={s}>
                 <input disabled={ro} value={df.jobDesignation} onChange={(e) => set("jobDesignation", e.target.value)}
                   placeholder="e.g. Software Engineer, Doctor…" className={s.input} aria-label="Job designation" />
-              </Field>
-              <Field label="Decision maker name" hint="optional" s={s}>
-                <input disabled={ro} value={df.decisionMakerName} onChange={(e) => set("decisionMakerName", e.target.value)} className={s.input} aria-label="Decision maker name" />
               </Field>
               <Field label="Family members" hint="optional" s={s} error={errors.familyMembers}>
                 <input type="number" inputMode="numeric" min={0} disabled={ro} value={df.familyMembers ?? ""}
