@@ -51,6 +51,48 @@ function timeAgoLabel(iso: string) {
   return `${days}d overdue`;
 }
 
+// ── Design tokens ───────────────────────────────────────────────────────────
+// iOS semantic colours; 44pt minimum targets; SF Pro type scale.
+function useTokens(isDark: boolean) {
+  return {
+    tint: isDark ? "#D946A8" : "#9E217B",
+    label: isDark ? "text-white" : "text-black",
+    labelSecondary: isDark ? "text-[#EBEBF5]/60" : "text-[#3C3C43]/60",
+    labelTertiary: isDark ? "text-[#EBEBF5]/30" : "text-[#3C3C43]/30",
+    sheet: isDark ? "bg-[#1C1C1E] border-white/10" : "bg-white border-black/[0.08]",
+    groupedBg: isDark ? "bg-black" : "bg-[#F2F2F7]",
+    tile: isDark ? "bg-[#2C2C2E] border-white/[0.06]" : "bg-white border-black/[0.05]",
+    fill: isDark ? "bg-[#767680]/24" : "bg-[#767680]/12",
+    fillStrong: isDark ? "bg-[#767680]/36" : "bg-[#767680]/20",
+    separator: isDark ? "border-white/10" : "border-black/[0.08]",
+  };
+}
+
+/** One labelled fact about the lead. Stacks to a single column on narrow phones. */
+function DetailTile({
+  icon, label, value, iconColor, k,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  iconColor: string;
+  k: ReturnType<typeof useTokens>;
+}) {
+  return (
+    <div className={`flex items-center gap-3 rounded-[14px] border px-3.5 py-3 ${k.tile}`}>
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center" style={{ color: iconColor }}>
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className={`text-[12px] leading-tight ${k.labelTertiary}`}>{label}</p>
+        <p className={`mt-0.5 truncate text-[15px] font-semibold tracking-[-0.01em] ${k.label}`}>
+          {value}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function ReminderDuePopup({ reminders, isDark, onMarkComplete, onDismiss, onOpenLead }: Props) {
   const [currentIdx, setCurrentIdx] = useState(0);
 
@@ -80,200 +122,230 @@ export default function ReminderDuePopup({ reminders, isDark, onMarkComplete, on
     if (currentIdx > 0) setCurrentIdx(prev => prev - 1);
   };
 
+  const k = useTokens(isDark);
+  const isOverdue = overdue.includes("overdue");
+
   return (
-    <div
-      className="fixed inset-0 z-[999] flex items-center justify-center animate-fadeIn"
-      style={{
-        background: isDark
-          ? "radial-gradient(ellipse at center, rgba(158,33,123,0.15) 0%, rgba(0,0,0,0.92) 100%)"
-          : "radial-gradient(ellipse at center, rgba(158,33,123,0.08) 0%, rgba(0,0,0,0.75) 100%)",
-        backdropFilter: "blur(12px)",
-      }}
-    >
-      <div className="w-full max-w-lg mx-4 flex flex-col items-center">
-        {/* Pulsing bell icon */}
-        <div className="relative mb-6">
-          <div className={`w-20 h-20 rounded-full flex items-center justify-center shadow-2xl ${isDark ? "bg-gradient-to-br from-purple-600 to-pink-600" : "bg-gradient-to-br from-[#9E217B] to-[#E91E97]"
-            }`}>
-            <FaClock className="w-9 h-9 text-white animate-pulse" />
-          </div>
-          {/* Ping ring */}
-          <div className="absolute inset-0 rounded-full border-2 border-pink-400/50 animate-ping" />
+    <div className="fixed inset-0 z-[999] flex items-end justify-center sm:items-center sm:p-6">
+      {/* Scrim */}
+      <div
+        className="absolute inset-0 animate-fadeIn"
+        style={{
+          background: isDark ? "rgba(0,0,0,0.58)" : "rgba(0,0,0,0.32)",
+          backdropFilter: "blur(20px) saturate(140%)",
+          WebkitBackdropFilter: "blur(20px) saturate(140%)",
+        }}
+      />
+
+      {/* Sheet: bottom sheet on phones, centred dialog from sm up.
+          The whole thing scrolls so nothing is unreachable on short screens. */}
+      <div
+        className={`
+          relative flex w-full flex-col overflow-hidden border
+          max-h-[92dvh] rounded-t-[22px]
+          sm:max-h-[88vh] sm:w-[520px] sm:rounded-[20px]
+          ${k.sheet}
+        `}
+        style={{
+          boxShadow: isDark
+            ? "0 -8px 48px rgba(0,0,0,0.65)"
+            : "0 12px 56px rgba(0,0,0,0.2), 0 2px 8px rgba(0,0,0,0.06)",
+        }}
+      >
+        {/* Grabber — phones only */}
+        <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+          <div className={`h-[5px] w-9 rounded-full ${k.fillStrong}`} />
         </div>
 
-        {/* Title */}
-        <h1 className="text-white text-2xl sm:text-3xl font-black tracking-tight mb-1">
-          Follow-up Reminder
-        </h1>
-        <p className={`text-sm font-semibold mb-6 ${overdue.includes("overdue")
-          ? "text-red-400"
-          : "text-yellow-400"
-          }`}>
-          {overdue}
-        </p>
-
-        {/* Card */}
-        <div className={`w-full rounded-3xl overflow-hidden shadow-2xl border ${isDark ? "bg-[#1a1a1a] border-purple-500/30" : "bg-white border-purple-200"
-          }`}
-          style={isDark ? {} : { boxShadow: "0 8px 40px rgba(158,33,123,0.2)" }}
+        {/* Scrollable body */}
+        <div
+          className="flex-1 overflow-y-auto overscroll-contain"
+          style={{ WebkitOverflowScrolling: "touch" }}
         >
-          {/* Lead header */}
-          <div className={`px-6 py-5 border-b ${isDark ? "bg-purple-950/30 border-purple-500/20" : "bg-gradient-to-r from-purple-50 to-pink-50 border-purple-100"
-            }`}>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className={`text-xs font-bold uppercase tracking-wider mb-1 ${isDark ? "text-purple-400" : "text-purple-600"}`}>
-                  Lead #{r.leadSrNo || r.leadId}
-                </p>
-                <h2 className={`text-xl sm:text-2xl font-black ${isDark ? "text-white" : "text-[#1A1A1A]"}`}>
-                  {r.leadName || "Unknown Lead"}
-                </h2>
-              </div>
-              <button
-                onClick={onDismiss}
-                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${isDark ? "text-gray-500 hover:text-white hover:bg-white/10" : "text-gray-400 hover:text-gray-700 hover:bg-gray-100"
-                  }`}
+          {/* ── Alert header ───────────────────────────────────────── */}
+          <div className="flex flex-col items-center px-6 pt-5 pb-6 text-center sm:pt-8">
+            {/* Icon: one calm ring, not a strobing ping */}
+            <div className="relative mb-4">
+              <div
+                className="flex h-16 w-16 items-center justify-center rounded-full"
+                style={{
+                  background: k.tint,
+                  boxShadow: `0 8px 28px ${k.tint}59`,
+                }}
               >
-                <FaTimes className="w-4 h-4" />
-              </button>
+                <FaClock className="h-7 w-7 text-white" />
+              </div>
+              <div
+                className="absolute inset-0 animate-ping rounded-full border-2 opacity-40"
+                style={{ borderColor: k.tint, animationDuration: "2.5s" }}
+              />
             </div>
+
+            <h1
+              className={`text-[24px] font-bold leading-tight tracking-[-0.02em] sm:text-[26px] ${k.label}`}
+            >
+              Follow-up Reminder
+            </h1>
+
+            {/* Status capsule — colour carries the urgency, weight stays calm */}
+            <span
+              className={`
+                mt-2.5 rounded-full px-3 py-1 text-[13px] font-semibold tracking-[-0.01em]
+                ${isOverdue ? "bg-[#FF453A]/12 text-[#FF453A]" : "bg-[#FF9F0A]/12 text-[#FF9F0A]"}
+              `}
+            >
+              {overdue}
+            </span>
+
+            {/* Close — 44pt target, pinned top-right of the sheet */}
+            <button
+              onClick={onDismiss}
+              aria-label="Dismiss"
+              className={`
+                absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full
+                transition-all active:scale-90 cursor-pointer hover:opacity-70
+                ${k.fill} ${k.labelSecondary} sm:right-5 sm:top-5
+              `}
+            >
+              <FaTimes className="h-3 w-3" />
+            </button>
           </div>
 
-          {/* Lead details grid */}
-          <div className={`px-6 py-5 space-y-4 ${isDark ? "bg-[#141414]" : "bg-[#FAFBFC]"}`}>
-            <div className="grid grid-cols-2 gap-4">
-              {/* Phone */}
-              <div className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${isDark ? "bg-[#1a1a1a] border-[#2a2a2a]" : "bg-white border-gray-100 shadow-sm"
-                }`}>
-                <FaPhoneAlt className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? "text-green-400" : "text-green-600"}`} />
-                <div className="min-w-0">
-                  <p className={`text-[10px] uppercase font-bold tracking-wider ${isDark ? "text-gray-500" : "text-gray-400"}`}>Phone</p>
-                  <p className={`text-sm font-bold truncate ${isDark ? "text-white" : "text-[#1A1A1A]"}`}>
-                    {/* Realtime events carry no phone (0a-1A); the number comes from the policy-masked list read, or from the lead. */}
-                    {r.leadPhone || "Open the lead"}
-                  </p>
-                </div>
-              </div>
-
-              {/* Budget */}
-              <div className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${isDark ? "bg-[#1a1a1a] border-[#2a2a2a]" : "bg-white border-gray-100 shadow-sm"
-                }`}>
-                <FaRupeeSign className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? "text-yellow-400" : "text-yellow-600"}`} />
-                <div className="min-w-0">
-                  <p className={`text-[10px] uppercase font-bold tracking-wider ${isDark ? "text-gray-500" : "text-gray-400"}`}>Budget</p>
-                  <p className={`text-sm font-bold truncate ${isDark ? "text-white" : "text-[#1A1A1A]"}`}>
-                    {r.leadBudget || "N/A"}
-                  </p>
-                </div>
-              </div>
-
-              {/* Configuration */}
-              <div className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${isDark ? "bg-[#1a1a1a] border-[#2a2a2a]" : "bg-white border-gray-100 shadow-sm"
-                }`}>
-                <FaBuilding className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? "text-blue-400" : "text-blue-600"}`} />
-                <div className="min-w-0">
-                  <p className={`text-[10px] uppercase font-bold tracking-wider ${isDark ? "text-gray-500" : "text-gray-400"}`}>Configuration</p>
-                  <p className={`text-sm font-bold truncate ${isDark ? "text-white" : "text-[#1A1A1A]"}`}>
-                    {r.leadConfiguration || r.leadPropertyType || "N/A"}
-                  </p>
-                </div>
-              </div>
-
-              {/* Set by */}
-              <div className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${isDark ? "bg-[#1a1a1a] border-[#2a2a2a]" : "bg-white border-gray-100 shadow-sm"
-                }`}>
-                <FaUser className={`w-3.5 h-3.5 flex-shrink-0 ${isDark ? "text-purple-400" : "text-purple-600"}`} />
-                <div className="min-w-0">
-                  <p className={`text-[10px] uppercase font-bold tracking-wider ${isDark ? "text-gray-500" : "text-gray-400"}`}>Set By</p>
-                  <p className={`text-sm font-bold truncate ${isDark ? "text-white" : "text-[#1A1A1A]"}`}>
-                    {r.createdByName}
-                  </p>
-                </div>
-              </div>
+          {/* ── Lead card ──────────────────────────────────────────── */}
+          <div className={`border-t px-5 py-5 ${k.separator} ${k.groupedBg}`}>
+            {/* Identity */}
+            <div className="mb-4">
+              <p className={`text-[12px] font-semibold tracking-[0.02em] ${k.labelTertiary}`}>
+                LEAD #{r.leadSrNo || r.leadId}
+              </p>
+              <h2
+                className={`mt-1 text-[22px] font-bold leading-tight tracking-[-0.02em] ${k.label}`}
+              >
+                {r.leadName || "Unknown Lead"}
+              </h2>
             </div>
 
-            {/* Reason / Note */}
+            {/* Facts: 1 column on small phones so nothing truncates to nonsense */}
+            <div className="grid grid-cols-1 gap-2.5 min-[380px]:grid-cols-2">
+              <DetailTile
+                k={k}
+                iconColor="#30D158"
+                icon={<FaPhoneAlt className="h-3.5 w-3.5" />}
+                label="Phone"
+                /* Realtime events carry no phone (0a-1A); the number comes from the policy-masked list read, or from the lead. */
+                value={r.leadPhone || "Open the lead"}
+              />
+              <DetailTile
+                k={k}
+                iconColor="#FF9F0A"
+                icon={<FaRupeeSign className="h-3.5 w-3.5" />}
+                label="Budget"
+                value={r.leadBudget || "N/A"}
+              />
+              <DetailTile
+                k={k}
+                iconColor="#0A84FF"
+                icon={<FaBuilding className="h-3.5 w-3.5" />}
+                label="Configuration"
+                value={r.leadConfiguration || r.leadPropertyType || "N/A"}
+              />
+              <DetailTile
+                k={k}
+                iconColor={k.tint}
+                icon={<FaUser className="h-3.5 w-3.5" />}
+                label="Set by"
+                value={r.createdByName}
+              />
+            </div>
+
+            {/* Note */}
             {r.note && (
-              <div className={`px-4 py-3 rounded-xl border ${isDark ? "bg-[#1a1a1a] border-[#2a2a2a]" : "bg-white border-gray-100 shadow-sm"
-                }`}>
-                <p className={`text-[10px] uppercase font-bold tracking-wider mb-1 ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-                  Reason / Note
-                </p>
-                <p className={`text-sm font-semibold leading-relaxed ${isDark ? "text-gray-200" : "text-[#1A1A1A]"}`}>
-                  {r.note}
-                </p>
+              <div className={`mt-2.5 rounded-[14px] border px-3.5 py-3 ${k.tile}`}>
+                <p className={`text-[12px] leading-tight ${k.labelTertiary}`}>Reason / Note</p>
+                <p className={`mt-1 text-[15px] leading-relaxed ${k.label}`}>{r.note}</p>
               </div>
             )}
 
             {/* Scheduled time */}
-            <div className={`flex items-center gap-2 px-4 py-3 rounded-xl ${isDark ? "bg-purple-900/20 border border-purple-500/20" : "bg-purple-50 border border-purple-100"
-              }`}>
-              <FaClock className={`w-3.5 h-3.5 ${isDark ? "text-purple-400" : "text-purple-500"}`} />
-              <p className={`text-xs font-bold ${isDark ? "text-purple-300" : "text-purple-700"}`}>
-                Scheduled: {formatDateTime(r.remindAt)}
+            <div
+              className="mt-2.5 flex items-center gap-2.5 rounded-[14px] px-3.5 py-3"
+              style={{ background: `${k.tint}14` }}
+            >
+              <FaClock className="h-3.5 w-3.5 shrink-0" style={{ color: k.tint }} />
+              <p className="text-[14px] font-medium tracking-[-0.01em]" style={{ color: k.tint }}>
+                Scheduled {formatDateTime(r.remindAt)}
               </p>
             </div>
           </div>
 
-          {/* Actions */}
-          <div className={`px-6 py-5 border-t flex gap-3 ${isDark ? "bg-[#111] border-[#2a2a2a]" : "bg-[#F8FAFC] border-gray-100"
-            }`}>
-            <button
-              onClick={handleComplete}
-              className="flex-1 py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer transition-all bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-500 hover:to-emerald-500 text-white shadow-lg shadow-green-600/20"
-            >
-              <FaCheckCircle className="w-4 h-4" />
-              Mark Complete
-            </button>
-            {onOpenLead && (
-              <button
-                onClick={() => onOpenLead(r.leadId)}
-                className={`flex-1 py-3.5 rounded-xl font-bold text-sm cursor-pointer transition-all border-2 ${isDark
-                  ? "border-purple-500/40 text-purple-300 hover:bg-purple-500/10"
-                  : "border-purple-300 text-purple-700 hover:bg-purple-50"
-                  }`}
-              >
-                Open Lead
-              </button>
-            )}
-            <button
-              onClick={onDismiss}
-              className={`px-5 py-3.5 rounded-xl font-bold text-sm cursor-pointer transition-all ${isDark ? "text-gray-500 hover:text-gray-300" : "text-gray-400 hover:text-gray-600"
-                }`}
-            >
-              Later
-            </button>
-          </div>
-
-          {/* Pagination if multiple */}
+          {/* ── Pagination ─────────────────────────────────────────── */}
           {total > 1 && (
-            <div className={`px-6 py-3 border-t flex items-center justify-between ${isDark ? "bg-[#0d0d0d] border-[#2a2a2a]" : "bg-gray-50 border-gray-100"
-              }`}>
+            <div
+              className={`flex items-center justify-between border-t px-5 py-3 ${k.separator} ${k.groupedBg}`}
+            >
               <button
                 onClick={handlePrev}
                 disabled={currentIdx === 0}
-                className={`text-xs font-bold cursor-pointer transition-colors ${currentIdx === 0
-                  ? "text-gray-600 cursor-not-allowed"
-                  : isDark ? "text-purple-400 hover:text-purple-300" : "text-purple-600 hover:text-purple-700"
-                  }`}
+                className={`
+                  min-h-[44px] px-2 text-[15px] font-medium tracking-[-0.01em] transition-opacity
+                  ${currentIdx === 0 ? `cursor-not-allowed ${k.labelTertiary}` : "cursor-pointer active:opacity-60"}
+                `}
+                style={currentIdx === 0 ? undefined : { color: k.tint }}
               >
                 &larr; Previous
               </button>
-              <p className={`text-xs font-bold ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-                {currentIdx + 1} of {total} reminders
+              <p className={`text-[13px] font-medium tabular-nums ${k.labelSecondary}`}>
+                {currentIdx + 1} of {total}
               </p>
               <button
                 onClick={handleNext}
                 disabled={currentIdx >= total - 1}
-                className={`text-xs font-bold cursor-pointer transition-colors ${currentIdx >= total - 1
-                  ? "text-gray-600 cursor-not-allowed"
-                  : isDark ? "text-purple-400 hover:text-purple-300" : "text-purple-600 hover:text-purple-700"
-                  }`}
+                className={`
+                  min-h-[44px] px-2 text-[15px] font-medium tracking-[-0.01em] transition-opacity
+                  ${currentIdx >= total - 1 ? `cursor-not-allowed ${k.labelTertiary}` : "cursor-pointer active:opacity-60"}
+                `}
+                style={currentIdx >= total - 1 ? undefined : { color: k.tint }}
               >
                 Next &rarr;
               </button>
             </div>
           )}
+        </div>
+
+        {/* ── Actions — pinned, never scrolls out of reach ─────────── */}
+        <div
+          className={`flex flex-col gap-2.5 border-t px-5 pt-4 sm:flex-row sm:items-center ${k.separator} ${k.sheet}`}
+          style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        >
+          <button
+            onClick={handleComplete}
+            className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-[14px] bg-[#30D158] text-[16px] font-semibold tracking-[-0.01em] text-white transition-all active:scale-[0.98] cursor-pointer"
+            style={{ boxShadow: "0 4px 16px rgba(48,209,88,0.3)" }}
+          >
+            <FaCheckCircle className="h-4 w-4" />
+            Mark Complete
+          </button>
+
+          {onOpenLead && (
+            <button
+              onClick={() => onOpenLead(r.leadId)}
+              className={`min-h-[50px] flex-1 rounded-[14px] text-[16px] font-semibold tracking-[-0.01em] transition-all active:scale-[0.98] cursor-pointer ${k.fill}`}
+              style={{ color: k.tint }}
+            >
+              Open Lead
+            </button>
+          )}
+
+          <button
+            onClick={onDismiss}
+            className={`
+              min-h-[50px] rounded-[14px] px-5 text-[16px] font-medium tracking-[-0.01em]
+              transition-all active:scale-[0.98] cursor-pointer sm:min-h-[50px]
+              ${k.labelSecondary} hover:opacity-70
+            `}
+          >
+            Later
+          </button>
         </div>
       </div>
     </div>

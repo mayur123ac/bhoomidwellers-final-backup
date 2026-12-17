@@ -58,6 +58,32 @@ const QUICK_OPTIONS: QuickOption[] = [
 
 const PAGE_SIZE = 10;
 
+// ── Design tokens ───────────────────────────────────────────────────────────
+// iOS semantic colours. Type scale follows SF Pro: 17 body, 15 callout,
+// 13 footnote, 11 caption — never smaller. Controls are 44pt minimum.
+
+function useTokens(isDark: boolean) {
+  return {
+    tint: isDark ? "#D946A8" : "#9E217B",
+    label: isDark ? "text-white" : "text-black",
+    labelSecondary: isDark ? "text-[#EBEBF5]/60" : "text-[#3C3C43]/60",
+    labelTertiary: isDark ? "text-[#EBEBF5]/30" : "text-[#3C3C43]/30",
+    sheet: isDark
+      ? "bg-[#1C1C1E] border-white/10"
+      : "bg-white border-black/[0.08]",
+    groupedBg: isDark ? "bg-[#000000]" : "bg-[#F2F2F7]",
+    card: isDark
+      ? "bg-[#1C1C1E] border-white/[0.07]"
+      : "bg-white border-black/[0.05]",
+    fill: isDark ? "bg-[#767680]/24" : "bg-[#767680]/12",
+    fillStrong: isDark ? "bg-[#767680]/36" : "bg-[#767680]/20",
+    separator: isDark ? "border-white/10" : "border-black/[0.08]",
+    field: isDark
+      ? "bg-[#2C2C2E] border-white/[0.06] text-white placeholder:text-[#EBEBF5]/30"
+      : "bg-white border-black/[0.08] text-black placeholder:text-[#3C3C43]/30",
+  };
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 function getQuickDate(days: number): Date {
@@ -102,22 +128,23 @@ function getStatusInfo(status: string, remindAt: string): { label: string; color
   const now = Date.now();
   const due = new Date(remindAt).getTime();
   if (status === "notified" || (status === "pending" && due <= now)) {
-    return { label: "Overdue", color: "text-red-400 bg-red-500/10 border-red-500/20" };
+    return { label: "Overdue", color: "text-[#FF453A] bg-[#FF453A]/12" };
   }
   if (status === "pending" && due <= now + 60 * 60 * 1000) {
-    return { label: "Due Soon", color: "text-amber-400 bg-amber-500/10 border-amber-500/20" };
+    return { label: "Due Soon", color: "text-[#FF9F0A] bg-[#FF9F0A]/12" };
   }
-  return { label: "Pending", color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" };
+  return { label: "Scheduled", color: "text-[#30D158] bg-[#30D158]/12" };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Main Component
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** `theme` stays in the props contract for callers; the sheet now uses iOS
+ *  semantic colours directly so it reads the same against any host surface. */
 export default function ReminderModal({
   lead,
   isDark,
-  theme,
   onClose,
   onSubmit,
 }: ReminderModalProps) {
@@ -126,68 +153,93 @@ export default function ReminderModal({
 
   const triggerRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
-  const bg = isDark ? "bg-[#121212]" : "bg-[#F8FAFC]";
-  const borderSoft = isDark ? "border-[#2a2a2a]" : "border-gray-200";
+  const k = useTokens(isDark);
 
   return (
-    <div
-      className="fixed inset-0 bg-black/75 z-[200] flex items-center justify-center p-4 animate-fadeIn"
-      style={{ backdropFilter: "blur(8px)" }}
-    >
+    <div className="fixed inset-0 z-[200] flex items-end justify-center sm:items-center sm:p-6">
+      {/* Scrim — translucent material, not a flat black wash */}
       <div
-        className={`rounded-2xl w-full max-w-md shadow-2xl border overflow-hidden flex flex-col ${theme.modalCard}`}
-        style={{ ...theme.modalGlass, maxHeight: "90vh" }}
+        className="absolute inset-0 animate-fadeIn"
+        style={{
+          background: isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.28)",
+          backdropFilter: "blur(20px) saturate(140%)",
+          WebkitBackdropFilter: "blur(20px) saturate(140%)",
+        }}
+      />
+
+      {/* Sheet: edge-to-edge bottom sheet on phones, centred dialog from sm up */}
+      <div
+        className={`
+          relative flex w-full flex-col overflow-hidden border
+          max-h-[92dvh] rounded-t-[22px]
+          sm:max-h-[84vh] sm:w-[440px] sm:rounded-[20px]
+          ${k.sheet}
+        `}
+        style={{
+          boxShadow: isDark
+            ? "0 -8px 48px rgba(0,0,0,0.6)"
+            : "0 12px 48px rgba(0,0,0,0.16), 0 2px 8px rgba(0,0,0,0.06)",
+        }}
       >
+        {/* Grabber — phones only, the iOS affordance for a draggable sheet */}
+        <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+          <div className={`h-[5px] w-9 rounded-full ${k.fillStrong}`} />
+        </div>
+
         {/* ── Header ───────────────────────────────────────────────────── */}
-        <div
-          className={`p-5 border-b flex items-start justify-between ${
-            isDark
-              ? "bg-purple-950/25 border-purple-500/20"
-              : "bg-purple-50 border-purple-200"
-          }`}
-        >
-          <div>
+        <div className="flex items-start justify-between gap-3 px-5 pt-3 pb-4 sm:pt-5">
+          <div className="min-w-0 flex-1">
             <h2
-              className={`font-bold flex items-center gap-2 ${
-                isDark ? "text-purple-300" : "text-purple-700"
-              }`}
+              className={`text-[20px] font-semibold leading-tight tracking-[-0.02em] sm:text-[17px] ${k.label}`}
             >
-              <FaClock className="w-4 h-4" /> Follow-up Reminders
+              Follow-up Reminders
             </h2>
-            <p className={`text-xs mt-1 ${theme.textMuted}`}>
-              #{lead.sr_no || lead.id} &mdash; {lead.name || "Lead"}
+            <p className={`mt-1 truncate text-[13px] leading-snug ${k.labelSecondary}`}>
+              #{lead.sr_no || lead.id} &middot; {lead.name || "Lead"}
             </p>
           </div>
+
+          {/* 44pt tap target, iOS circular glyph button */}
           <button
             type="button"
             onClick={onClose}
-            className={`p-2 ${theme.textMuted} hover:text-purple-500`}
+            aria-label="Close"
+            className={`
+              -mr-1 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full
+              transition-all active:scale-90 cursor-pointer ${k.fill} ${k.labelSecondary}
+              hover:opacity-70
+            `}
           >
-            <FaTimes />
+            <FaTimes className="h-3 w-3" />
           </button>
         </div>
 
-        {/* ── Tab Bar (iOS segmented control style) ────────────────────── */}
-        <div className={`px-5 pt-4 pb-2 ${bg}`}>
-          <div
-            className={`flex rounded-xl p-1 border ${
-              isDark ? "bg-[#1a1a1a] border-[#333]" : "bg-gray-100 border-gray-200"
-            }`}
-          >
+        {/* ── Segmented control (iOS, with sliding pill) ───────────────── */}
+        <div className="px-5 pb-4">
+          <div className={`relative grid grid-cols-2 rounded-[9px] p-[2px] ${k.fill}`}>
+            {/* Sliding selection pill */}
+            <div
+              className={`
+                absolute inset-y-[2px] left-[2px] w-[calc(50%-2px)] rounded-[7px]
+                transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]
+                ${isDark ? "bg-[#636366]" : "bg-white"}
+              `}
+              style={{
+                transform: activeTab === "upcoming" ? "translateX(100%)" : "translateX(0)",
+                boxShadow: isDark
+                  ? "0 1px 3px rgba(0,0,0,0.4)"
+                  : "0 1px 3px rgba(0,0,0,0.12), 0 0 1px rgba(0,0,0,0.08)",
+              }}
+            />
             {(["new", "upcoming"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setActiveTab(tab)}
-                className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  activeTab === tab
-                    ? isDark
-                      ? "bg-purple-600 text-white shadow-md"
-                      : "bg-white text-purple-700 shadow-md"
-                    : isDark
-                    ? "text-gray-400 hover:text-gray-200"
-                    : "text-gray-500 hover:text-gray-700"
-                }`}
+                className={`
+                  relative z-10 min-h-[34px] rounded-[7px] text-[13px] transition-colors cursor-pointer
+                  ${activeTab === tab ? `font-semibold ${k.label}` : `font-medium ${k.labelSecondary}`}
+                `}
               >
                 {tab === "new" ? "New Reminder" : "Upcoming"}
               </button>
@@ -196,12 +248,14 @@ export default function ReminderModal({
         </div>
 
         {/* ── Tab Content ──────────────────────────────────────────────── */}
-        <div className="flex-1 overflow-y-auto">
+        <div
+          className={`flex-1 overflow-y-auto overscroll-contain ${k.groupedBg}`}
+          style={{ WebkitOverflowScrolling: "touch" }}
+        >
           {activeTab === "new" ? (
             <CreateTab
               lead={lead}
               isDark={isDark}
-              theme={theme}
               onClose={onClose}
               onSubmit={onSubmit}
               onCreated={triggerRefresh}
@@ -210,7 +264,6 @@ export default function ReminderModal({
             <UpcomingTab
               lead={lead}
               isDark={isDark}
-              theme={theme}
               refreshKey={refreshKey}
             />
           )}
@@ -227,14 +280,12 @@ export default function ReminderModal({
 function CreateTab({
   lead,
   isDark,
-  theme,
   onClose,
   onSubmit,
   onCreated,
 }: {
   lead: ReminderLead;
   isDark: boolean;
-  theme: ReminderTheme;
   onClose: () => void;
   onSubmit: (remindAt: string, note: string) => Promise<void>;
   onCreated: () => void;
@@ -299,24 +350,22 @@ function CreateTab({
     ((mode === "quick" && selectedQuick !== null) ||
       (mode === "custom" && customDatetime));
 
-  const accentBg = "bg-[#9E217B]";
-  const accentHover = isDark ? "hover:bg-[#b8268f]" : "hover:bg-[#8a1d6b]";
+  const k = useTokens(isDark);
 
   return (
     <form
       onSubmit={handleSubmit}
-      className={`p-5 space-y-4 ${isDark ? "bg-[#121212]" : "bg-[#F8FAFC]"}`}
+      className="flex flex-col gap-6 px-5 pt-5"
+      style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
     >
-      {/* Quick options */}
-      <div className="space-y-2">
-        <p
-          className={`text-xs font-bold ${
-            isDark ? "text-purple-300" : "text-purple-700"
-          }`}
+      {/* ── Quick options ───────────────────────────────────────────── */}
+      <section className="flex flex-col gap-2.5">
+        <h3
+          className={`px-0.5 text-[13px] font-semibold tracking-[-0.01em] ${k.labelSecondary}`}
         >
-          Quick options
-        </p>
-        <div className="grid grid-cols-2 gap-2">
+          Remind me
+        </h3>
+        <div className="grid grid-cols-2 gap-2.5">
           {QUICK_OPTIONS.map((opt) => {
             const isSelected = mode === "quick" && selectedQuick === opt.days;
             return (
@@ -324,25 +373,34 @@ function CreateTab({
                 key={opt.days}
                 type="button"
                 onClick={() => handleQuickSelect(opt.days)}
-                className={`px-3 py-2.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                aria-pressed={isSelected}
+                className={`
+                  flex min-h-[56px] items-center justify-center rounded-[14px] border px-3
+                  text-[15px] font-medium leading-tight tracking-[-0.01em]
+                  transition-all duration-200 active:scale-[0.97] cursor-pointer
+                  ${isSelected
+                    ? "border-transparent text-white"
+                    : `${k.card} ${k.label} hover:opacity-80`
+                  }
+                `}
+                style={
                   isSelected
-                    ? isDark
-                      ? "bg-purple-600 border-purple-400 text-white shadow-lg shadow-purple-600/20"
-                      : "bg-purple-600 border-purple-500 text-white shadow-lg shadow-purple-600/20"
-                    : isDark
-                    ? "bg-[#1a1a1a] border-[#333] text-gray-300 hover:border-purple-500/50"
-                    : "bg-white border-gray-200 text-gray-700 hover:border-purple-300"
-                }`}
+                    ? {
+                        background: k.tint,
+                        boxShadow: `0 2px 12px ${k.tint}40`,
+                      }
+                    : undefined
+                }
               >
                 {opt.label}
               </button>
             );
           })}
         </div>
-      </div>
+      </section>
 
-      {/* Custom date/time */}
-      <div className="space-y-2">
+      {/* ── Custom date & time ──────────────────────────────────────── */}
+      <section className="flex flex-col gap-2.5">
         <button
           type="button"
           onClick={() => {
@@ -350,16 +408,17 @@ function CreateTab({
             setSelectedQuick(null);
             setError("");
           }}
-          className={`text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-            mode === "custom"
-              ? isDark
-                ? "text-purple-300"
-                : "text-purple-700"
-              : theme.textMuted
-          }`}
+          className={`
+            flex min-h-[32px] items-center gap-2 self-start px-0.5
+            text-[13px] font-semibold tracking-[-0.01em] transition-colors cursor-pointer
+            ${mode === "custom" ? "" : k.labelSecondary}
+          `}
+          style={mode === "custom" ? { color: k.tint } : undefined}
         >
-          <FaCalendarAlt className="text-[10px]" /> Custom date &amp; time
+          <FaCalendarAlt className="h-3 w-3" />
+          Custom date &amp; time
         </button>
+
         {mode === "custom" && (
           <input
             type="datetime-local"
@@ -370,61 +429,88 @@ function CreateTab({
               setSelectedQuick(null);
               setError("");
             }}
-            className={`w-full rounded-xl px-4 py-3 text-sm outline-none border-2 transition-colors ${
-              isDark
-                ? "bg-[#1a1a1a] border-purple-500/30 text-white focus:border-purple-500"
-                : "bg-white border-purple-200 text-[#1A1A1A] focus:border-purple-500"
-            }`}
+            /* 16px on phones keeps iOS Safari from zooming the viewport on focus */
+            className={`
+              w-full min-h-[48px] rounded-[14px] border px-4
+              text-[16px] sm:text-[15px] tracking-[-0.01em] outline-none
+              transition-[border-color,box-shadow] focus:ring-[3px] cursor-pointer
+              ${k.field}
+            `}
+            style={
+              {
+                borderColor: k.tint,
+                ["--tw-ring-color" as string]: `${k.tint}26`,
+              } as React.CSSProperties
+            }
           />
         )}
-      </div>
+      </section>
 
-      {/* Note */}
-      <div>
-        <label className={`block text-xs font-bold mb-1.5 ${theme.textMuted}`}>
-          Note (optional)
+      {/* ── Note ────────────────────────────────────────────────────── */}
+      <section className="flex flex-col gap-2.5">
+        <label
+          htmlFor="reminder-note"
+          className={`px-0.5 text-[13px] font-semibold tracking-[-0.01em] ${k.labelSecondary}`}
+        >
+          Note <span className="font-normal">(optional)</span>
         </label>
         <input
+          id="reminder-note"
           type="text"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="e.g. Call about site visit confirmation"
           maxLength={500}
-          className={`w-full rounded-xl px-4 py-3 text-sm outline-none border-2 transition-colors ${
-            isDark
-              ? "bg-[#1a1a1a] border-[#333] text-white focus:border-purple-500"
-              : "bg-white border-gray-200 text-[#1A1A1A] focus:border-purple-500"
-          }`}
+          className={`
+            w-full min-h-[48px] rounded-[14px] border px-4
+            text-[16px] sm:text-[15px] tracking-[-0.01em] outline-none
+            transition-[border-color,box-shadow] focus:ring-[3px]
+            ${k.field}
+          `}
+          style={{ ["--tw-ring-color" as string]: `${k.tint}26` } as React.CSSProperties}
+          onFocus={(e) => (e.currentTarget.style.borderColor = k.tint)}
+          onBlur={(e) => (e.currentTarget.style.borderColor = "")}
         />
-      </div>
+      </section>
 
-      {/* Error */}
+      {/* ── Error ───────────────────────────────────────────────────── */}
       {error && (
-        <p className="text-xs text-red-400 font-semibold">{error}</p>
+        <p
+          role="alert"
+          className="flex items-start gap-2 rounded-[12px] bg-[#FF453A]/10 px-3.5 py-2.5 text-[13px] font-medium leading-snug text-[#FF453A]"
+        >
+          {error}
+        </p>
       )}
 
-      {/* Buttons */}
-      <div className="flex gap-3 pt-2">
+      {/* ── Actions ─────────────────────────────────────────────────── */}
+      <div className="flex flex-col-reverse gap-2.5 pt-1 sm:flex-row sm:gap-3">
         <button
           type="button"
           onClick={onClose}
-          className={`flex-1 py-2.5 rounded-lg font-bold cursor-pointer transition-colors ${theme.textMuted} hover:text-purple-500 border ${
-            isDark ? "border-[#333]" : "border-gray-200"
-          }`}
+          className={`
+            min-h-[50px] flex-1 rounded-[14px] text-[16px] font-medium tracking-[-0.01em]
+            transition-all active:scale-[0.98] cursor-pointer ${k.fill} ${k.label}
+            hover:opacity-80
+          `}
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={!canSubmit}
-          className={`flex-1 py-2.5 rounded-lg font-bold transition-colors flex items-center justify-center gap-2 ${
-            !canSubmit
-              ? "opacity-50 cursor-not-allowed bg-purple-500/40 text-white"
-              : `cursor-pointer ${accentBg} ${accentHover} text-white shadow-lg shadow-purple-600/20`
-          }`}
+          className={`
+            flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-[14px]
+            text-[16px] font-semibold tracking-[-0.01em] text-white transition-all
+            ${canSubmit ? "active:scale-[0.98] cursor-pointer" : "cursor-not-allowed opacity-40"}
+          `}
+          style={{
+            background: k.tint,
+            boxShadow: canSubmit ? `0 4px 16px ${k.tint}40` : "none",
+          }}
         >
-          <FaClock className="w-3.5 h-3.5" />{" "}
-          {isSaving ? "Setting..." : "Set Reminder"}
+          <FaClock className="h-3.5 w-3.5" />
+          {isSaving ? "Setting…" : "Set Reminder"}
         </button>
       </div>
     </form>
@@ -438,12 +524,10 @@ function CreateTab({
 function UpcomingTab({
   lead,
   isDark,
-  theme,
   refreshKey,
 }: {
   lead: ReminderLead;
   isDark: boolean;
-  theme: ReminderTheme;
   refreshKey: number;
 }) {
   const [reminders, setReminders] = useState<UpcomingReminder[]>([]);
@@ -535,16 +619,19 @@ function UpcomingTab({
     }
   };
 
-  const cardBg = isDark ? "bg-[#1a1a1a] border-[#2a2a2a]" : "bg-white border-gray-200";
-  const bg = isDark ? "bg-[#121212]" : "bg-[#F8FAFC]";
+  const k = useTokens(isDark);
+  const padBottom = { paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" };
 
   // ── Loading state ───────────────────────────────────────────────────
   if (loading) {
     return (
-      <div className={`p-8 flex items-center justify-center ${bg}`}>
+      <div className="flex items-center justify-center px-5 py-16" style={padBottom}>
         <div className="flex flex-col items-center gap-3">
-          <div className="w-6 h-6 border-2 border-purple-500 border-t-transparent rounded-full animate-spin" />
-          <p className={`text-xs ${theme.textMuted}`}>Loading reminders...</p>
+          <div
+            className="h-7 w-7 animate-spin rounded-full border-[2.5px] border-t-transparent"
+            style={{ borderColor: `${k.tint}33`, borderTopColor: "transparent" }}
+          />
+          <p className={`text-[13px] ${k.labelSecondary}`}>Loading reminders…</p>
         </div>
       </div>
     );
@@ -553,14 +640,15 @@ function UpcomingTab({
   // ── Error state ─────────────────────────────────────────────────────
   if (error && reminders.length === 0) {
     return (
-      <div className={`p-8 text-center ${bg}`}>
-        <p className="text-xs text-red-400 font-semibold">{error}</p>
+      <div className="flex flex-col items-center px-5 py-14 text-center" style={padBottom}>
+        <p className="text-[15px] font-medium leading-snug text-[#FF453A]">{error}</p>
         <button
           type="button"
           onClick={() => fetchReminders(1)}
-          className="mt-3 text-xs text-purple-400 hover:text-purple-300 font-semibold cursor-pointer"
+          className="mt-4 min-h-[44px] px-5 text-[15px] font-semibold tracking-[-0.01em] transition-opacity active:opacity-60 cursor-pointer"
+          style={{ color: k.tint }}
         >
-          Retry
+          Try Again
         </button>
       </div>
     );
@@ -569,15 +657,17 @@ function UpcomingTab({
   // ── Empty state ─────────────────────────────────────────────────────
   if (reminders.length === 0) {
     return (
-      <div className={`p-8 text-center ${bg}`}>
-        <div className={`text-3xl mb-3 ${theme.textFaint}`}>
-          <FaClock className="mx-auto opacity-30" />
+      <div className="flex flex-col items-center px-8 py-16 text-center" style={padBottom}>
+        <div
+          className={`mb-4 flex h-14 w-14 items-center justify-center rounded-full ${k.fill}`}
+        >
+          <FaClock className={`h-6 w-6 ${k.labelTertiary}`} />
         </div>
-        <p className={`text-sm font-semibold ${theme.textMuted}`}>
+        <p className={`text-[17px] font-semibold tracking-[-0.01em] ${k.label}`}>
           No upcoming reminders
         </p>
-        <p className={`text-xs mt-1 ${theme.textFaint}`}>
-          Create one from the &ldquo;New Reminder&rdquo; tab
+        <p className={`mt-1.5 text-[14px] leading-snug ${k.labelSecondary}`}>
+          Create one from the New Reminder tab.
         </p>
       </div>
     );
@@ -585,10 +675,18 @@ function UpcomingTab({
 
   // ── Reminder list ───────────────────────────────────────────────────
   return (
-    <div className={`p-4 space-y-3 ${bg}`}>
-      {/* Toast */}
+    <div className="flex flex-col gap-3 px-4 pt-4" style={padBottom}>
+      {/* Toast — iOS capsule, floats above the sheet */}
       {toast && (
-        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[300] px-4 py-2 rounded-xl bg-purple-600 text-white text-xs font-bold shadow-xl animate-fadeIn">
+        <div
+          className="fixed left-1/2 top-[max(1.5rem,env(safe-area-inset-top))] z-[300] -translate-x-1/2 animate-fadeIn rounded-full px-4 py-2.5 text-[14px] font-medium tracking-[-0.01em] text-white"
+          style={{
+            background: isDark ? "rgba(44,44,46,0.92)" : "rgba(28,28,30,0.92)",
+            backdropFilter: "blur(20px) saturate(140%)",
+            WebkitBackdropFilter: "blur(20px) saturate(140%)",
+            boxShadow: "0 8px 28px rgba(0,0,0,0.28)",
+          }}
+        >
           {toast}
         </div>
       )}
@@ -599,68 +697,70 @@ function UpcomingTab({
         const isActing = actionLoading === r.id;
 
         return (
-          <div
+          <article
             key={r.id}
-            className={`rounded-xl border p-4 transition-all ${cardBg} ${
-              isActing ? "opacity-60 pointer-events-none" : ""
-            }`}
+            className={`
+              rounded-[16px] border p-4 transition-opacity ${k.card}
+              ${isActing ? "pointer-events-none opacity-50" : ""}
+            `}
           >
-            {/* Top row: lead info + status badge */}
-            <div className="flex items-start justify-between gap-2">
+            {/* Lead identity + status */}
+            <header className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <p className={`text-sm font-bold truncate ${isDark ? "text-white" : "text-gray-900"}`}>
+                <h4
+                  className={`truncate text-[16px] font-semibold leading-snug tracking-[-0.01em] ${k.label}`}
+                >
                   {r.leadName || "Lead"}
-                </p>
-                <p className={`text-[11px] mt-0.5 ${theme.textFaint}`}>
+                </h4>
+                <p className={`mt-0.5 text-[13px] ${k.labelTertiary}`}>
                   #{r.leadSrNo || r.leadId}
                 </p>
               </div>
               <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${statusInfo.color}`}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-[0.01em] ${statusInfo.color}`}
               >
                 {statusInfo.label}
               </span>
-            </div>
+            </header>
 
-            {/* Date/time */}
-            <div className={`mt-2 flex items-center gap-1.5 text-xs ${theme.textMuted}`}>
-              <FaCalendarAlt className="text-[10px] shrink-0" />
-              <span>{formatIST(r.remindAt)}</span>
+            {/* When */}
+            <div className={`mt-3 flex items-center gap-2 text-[14px] ${k.labelSecondary}`}>
+              <FaCalendarAlt className="h-3 w-3 shrink-0" />
+              <span className="tracking-[-0.01em]">{formatIST(r.remindAt)}</span>
             </div>
 
             {/* Note */}
             {r.note && (
-              <p className={`mt-1.5 text-xs leading-relaxed ${theme.textFaint}`}>
+              <p className={`mt-2 text-[14px] leading-relaxed ${k.labelSecondary}`}>
                 {r.note}
               </p>
             )}
 
-            {/* Type + created */}
-            <div className={`mt-2 flex items-center gap-3 text-[10px] ${theme.textFaint}`}>
+            {/* Meta */}
+            <div
+              className={`mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] ${k.labelTertiary}`}
+            >
               <span className="capitalize">{r.reminderType?.replace(/_/g, " ")}</span>
+              <span aria-hidden>&middot;</span>
               <span>Created {formatIST(r.createdAt)}</span>
             </div>
 
-            {/* Actions */}
-            <div className="mt-3 flex gap-2">
+            {/* Actions — 44pt targets */}
+            <div className="mt-4 flex gap-2.5">
               {isDeleting ? (
                 <>
                   <button
                     type="button"
                     onClick={() => handleDelete(r.id)}
                     disabled={isActing}
-                    className="flex-1 py-1.5 rounded-lg text-[11px] font-bold bg-red-600 text-white hover:bg-red-700 transition-colors cursor-pointer flex items-center justify-center gap-1"
+                    className="min-h-[44px] flex-1 rounded-[12px] bg-[#FF453A] text-[14px] font-semibold tracking-[-0.01em] text-white transition-all active:scale-[0.97] cursor-pointer"
                   >
-                    {isActing ? "Deleting..." : "Confirm Delete"}
+                    {isActing ? "Deleting…" : "Confirm Delete"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(null)}
-                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                      isDark
-                        ? "border-[#333] text-gray-400 hover:text-white"
-                        : "border-gray-200 text-gray-500 hover:text-gray-700"
-                    }`}
+                    className={`min-h-[44px] flex-1 rounded-[12px] text-[14px] font-medium tracking-[-0.01em] transition-all active:scale-[0.97] cursor-pointer ${k.fill} ${k.label}`}
                   >
                     Cancel
                   </button>
@@ -671,31 +771,23 @@ function UpcomingTab({
                     type="button"
                     onClick={() => handleComplete(r.id)}
                     disabled={isActing}
-                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-                      isDark
-                        ? "bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 border border-emerald-500/20"
-                        : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
-                    }`}
+                    className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[12px] bg-[#30D158]/12 text-[14px] font-semibold tracking-[-0.01em] text-[#30D158] transition-all active:scale-[0.97] cursor-pointer"
                   >
-                    <FaCheck className="text-[9px]" />
-                    {isActing ? "..." : "Complete"}
+                    <FaCheck className="h-2.5 w-2.5" />
+                    {isActing ? "…" : "Complete"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(r.id)}
-                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-                      isDark
-                        ? "bg-red-600/10 text-red-400 hover:bg-red-600/20 border border-red-500/20"
-                        : "bg-red-50 text-red-600 hover:bg-red-100 border border-red-200"
-                    }`}
+                    className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[12px] bg-[#FF453A]/10 text-[14px] font-semibold tracking-[-0.01em] text-[#FF453A] transition-all active:scale-[0.97] cursor-pointer"
                   >
-                    <FaTrash className="text-[9px]" />
+                    <FaTrash className="h-2.5 w-2.5" />
                     Delete
                   </button>
                 </>
               )}
             </div>
-          </div>
+          </article>
         );
       })}
 
@@ -705,14 +797,15 @@ function UpcomingTab({
           type="button"
           onClick={() => fetchReminders(page + 1, true)}
           disabled={loadingMore}
-          className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 border ${
-            isDark
-              ? "border-[#333] text-purple-400 hover:bg-purple-600/10"
-              : "border-gray-200 text-purple-600 hover:bg-purple-50"
-          }`}
+          className={`
+            flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[14px]
+            text-[15px] font-semibold tracking-[-0.01em] transition-all
+            active:scale-[0.98] cursor-pointer ${k.fill}
+          `}
+          style={{ color: k.tint }}
         >
-          <FaChevronDown className="text-[9px]" />
-          {loadingMore ? "Loading..." : "Load more"}
+          <FaChevronDown className="h-2.5 w-2.5" />
+          {loadingMore ? "Loading…" : "Load more"}
         </button>
       )}
     </div>
