@@ -113,7 +113,7 @@ async function loadPersisted(orgId: string, cpId: number, since: string | null) 
       `SELECT id, capture_latitude, capture_longitude, capture_accuracy,
               capture_timestamp, watermarked_key
          FROM cp_chat_messages
-        WHERE organization_id = $1 AND id = ANY($2::int[])
+        WHERE organization_id = $1 AND id = ANY($2::uuid[])
           AND (capture_latitude IS NOT NULL OR watermarked_key IS NOT NULL)`,
       [orgId, rows.map((r: any) => r.id)]
     );
@@ -765,27 +765,61 @@ export async function POST(
         );
       }
 
-      const rows = await query(
-        `INSERT INTO cp_chat_messages
-           (organization_id, channel_partner_id, sender_user_id, message_type, message_text)
-         VALUES ($1, $2, $3, 'text', $4)
-         RETURNING id, sent_at`,
-        [orgId, partner.id, senderUserId, text]
-      );
+      const rawLat = body?.latitude != null ? parseFloat(body.latitude) : null;
+      const rawLng = body?.longitude != null ? parseFloat(body.longitude) : null;
+      const rawAcc = body?.accuracy != null ? parseFloat(body.accuracy) : null;
+      const latitude = rawLat !== null && !isNaN(rawLat) && rawLat >= -90 && rawLat <= 90 ? rawLat : null;
+      const longitude = rawLng !== null && !isNaN(rawLng) && rawLng >= -180 && rawLng <= 180 ? rawLng : null;
+      const accuracy = rawAcc !== null && !isNaN(rawAcc) ? rawAcc : null;
+
+      let hasLocationCols = false;
+      if (latitude !== null && longitude !== null) {
+        try {
+          const colCheck = await query(
+            `SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'cp_chat_messages'
+                AND column_name = 'capture_latitude'
+              LIMIT 1`
+          );
+          hasLocationCols = colCheck.length > 0;
+        } catch { /* safe fallback */ }
+      }
+
+      let rows;
+      if (hasLocationCols && latitude !== null && longitude !== null) {
+        rows = await query(
+          `INSERT INTO cp_chat_messages
+             (organization_id, channel_partner_id, sender_user_id, message_type, message_text,
+              capture_latitude, capture_longitude, capture_accuracy)
+           VALUES ($1, $2, $3, 'text', $4, $5, $6, $7)
+           RETURNING id, sent_at`,
+          [orgId, partner.id, senderUserId, text, latitude, longitude, accuracy]
+        );
+      } else {
+        rows = await query(
+          `INSERT INTO cp_chat_messages
+             (organization_id, channel_partner_id, sender_user_id, message_type, message_text)
+           VALUES ($1, $2, $3, 'text', $4)
+           RETURNING id, sent_at`,
+          [orgId, partner.id, senderUserId, text]
+        );
+      }
+
+      const responseItem: any = {
+        id: `m${rows[0].id}`,
+        ts: at(rows[0].sent_at),
+        kind: "text",
+        text,
+        sender: resolveSender(session.role, session.name),
+        mine: true,
+        source: "cp_chat_messages",
+      };
+      if (latitude !== null && longitude !== null) {
+        responseItem.captureLocation = { latitude, longitude, accuracy, captureTimestamp: null };
+      }
 
       return NextResponse.json(
-        {
-          success: true,
-          data: [{
-            id: `m${rows[0].id}`,
-            ts: at(rows[0].sent_at),
-            kind: "text",
-            text,
-            sender: resolveSender(session.role, session.name),
-            mine: true,
-            source: "cp_chat_messages",
-          }],
-        },
+        { success: true, data: [responseItem] },
         { status: 201 }
       );
     }
@@ -800,6 +834,17 @@ export async function POST(
       );
     }
 
+    // Extract geolocation from multipart form
+    const mpRawLat = formData.get("latitude") as string | null;
+    const mpRawLng = formData.get("longitude") as string | null;
+    const mpRawAcc = formData.get("accuracy") as string | null;
+    const mpLat = mpRawLat ? parseFloat(mpRawLat) : null;
+    const mpLng = mpRawLng ? parseFloat(mpRawLng) : null;
+    const mpAcc = mpRawAcc ? parseFloat(mpRawAcc) : null;
+    const mpLatitude = mpLat !== null && !isNaN(mpLat) && mpLat >= -90 && mpLat <= 90 ? mpLat : null;
+    const mpLongitude = mpLng !== null && !isNaN(mpLng) && mpLng >= -180 && mpLng <= 180 ? mpLng : null;
+    const mpAccuracy = mpAcc !== null && !isNaN(mpAcc) ? mpAcc : null;
+
     const files = formData.getAll("files") as File[];
     if (files.length === 0 && !text) {
       return NextResponse.json({ success: false, message: "No content to send." }, { status: 400 });
@@ -813,26 +858,54 @@ export async function POST(
 
     // If only text, no files — same as JSON path
     if (files.length === 0 && text) {
-      const rows = await query(
-        `INSERT INTO cp_chat_messages
-           (organization_id, channel_partner_id, sender_user_id, message_type, message_text)
-         VALUES ($1, $2, $3, 'text', $4)
-         RETURNING id, sent_at`,
-        [orgId, partner.id, senderUserId, text]
-      );
+      let mpHasLocCols = false;
+      if (mpLatitude !== null && mpLongitude !== null) {
+        try {
+          const colCheck = await query(
+            `SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'cp_chat_messages'
+                AND column_name = 'capture_latitude'
+              LIMIT 1`
+          );
+          mpHasLocCols = colCheck.length > 0;
+        } catch { /* safe fallback */ }
+      }
+
+      let rows;
+      if (mpHasLocCols && mpLatitude !== null && mpLongitude !== null) {
+        rows = await query(
+          `INSERT INTO cp_chat_messages
+             (organization_id, channel_partner_id, sender_user_id, message_type, message_text,
+              capture_latitude, capture_longitude, capture_accuracy)
+           VALUES ($1, $2, $3, 'text', $4, $5, $6, $7)
+           RETURNING id, sent_at`,
+          [orgId, partner.id, senderUserId, text, mpLatitude, mpLongitude, mpAccuracy]
+        );
+      } else {
+        rows = await query(
+          `INSERT INTO cp_chat_messages
+             (organization_id, channel_partner_id, sender_user_id, message_type, message_text)
+           VALUES ($1, $2, $3, 'text', $4)
+           RETURNING id, sent_at`,
+          [orgId, partner.id, senderUserId, text]
+        );
+      }
+
+      const mpTextItem: any = {
+        id: `m${rows[0].id}`,
+        ts: at(rows[0].sent_at),
+        kind: "text",
+        text,
+        sender: resolveSender(session.role, session.name),
+        mine: true,
+        source: "cp_chat_messages",
+      };
+      if (mpLatitude !== null && mpLongitude !== null) {
+        mpTextItem.captureLocation = { latitude: mpLatitude, longitude: mpLongitude, accuracy: mpAccuracy, captureTimestamp: null };
+      }
+
       return NextResponse.json(
-        {
-          success: true,
-          data: [{
-            id: `m${rows[0].id}`,
-            ts: at(rows[0].sent_at),
-            kind: "text",
-            text,
-            sender: resolveSender(session.role, session.name),
-            mine: true,
-            source: "cp_chat_messages",
-          }],
-        },
+        { success: true, data: [mpTextItem] },
         { status: 201 }
       );
     }
@@ -889,19 +962,48 @@ export async function POST(
     const createdMessages: any[] = [];
     const sender = resolveSender(session.role, session.name);
 
+    // Check for location columns (for file attachments with GPS)
+    let mpFileHasLocCols = false;
+    if (mpLatitude !== null && mpLongitude !== null) {
+      try {
+        const colCheck = await query(
+          `SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'cp_chat_messages'
+              AND column_name = 'capture_latitude'
+            LIMIT 1`
+        );
+        mpFileHasLocCols = colCheck.length > 0;
+      } catch { /* safe fallback */ }
+    }
+
     for (let i = 0; i < uploadedKeys.length; i++) {
       const att = uploadedKeys[i];
       const msgText = i === 0 && text ? text : null;
-      const rows = await query(
-        `INSERT INTO cp_chat_messages
-           (organization_id, channel_partner_id, sender_user_id,
-            message_type, message_text,
-            attachment_key, attachment_name, attachment_type, attachment_size)
-         VALUES ($1, $2, $3, 'attachment', $4, $5, $6, $7, $8)
-         RETURNING id, sent_at`,
-        [orgId, partner.id, senderUserId, msgText, att.key, att.name, att.type, att.size]
-      );
-      createdMessages.push({
+      let rows;
+      if (mpFileHasLocCols && mpLatitude !== null && mpLongitude !== null) {
+        rows = await query(
+          `INSERT INTO cp_chat_messages
+             (organization_id, channel_partner_id, sender_user_id,
+              message_type, message_text,
+              attachment_key, attachment_name, attachment_type, attachment_size,
+              capture_latitude, capture_longitude, capture_accuracy)
+           VALUES ($1, $2, $3, 'attachment', $4, $5, $6, $7, $8, $9, $10, $11)
+           RETURNING id, sent_at`,
+          [orgId, partner.id, senderUserId, msgText, att.key, att.name, att.type, att.size,
+           mpLatitude, mpLongitude, mpAccuracy]
+        );
+      } else {
+        rows = await query(
+          `INSERT INTO cp_chat_messages
+             (organization_id, channel_partner_id, sender_user_id,
+              message_type, message_text,
+              attachment_key, attachment_name, attachment_type, attachment_size)
+           VALUES ($1, $2, $3, 'attachment', $4, $5, $6, $7, $8)
+           RETURNING id, sent_at`,
+          [orgId, partner.id, senderUserId, msgText, att.key, att.name, att.type, att.size]
+        );
+      }
+      const msgItem: any = {
         id: `m${rows[0].id}`,
         ts: at(rows[0].sent_at),
         kind: "attachment",
@@ -916,7 +1018,11 @@ export async function POST(
           url: att.url,
         },
         source: "cp_chat_messages",
-      });
+      };
+      if (mpLatitude !== null && mpLongitude !== null) {
+        msgItem.captureLocation = { latitude: mpLatitude, longitude: mpLongitude, accuracy: mpAccuracy, captureTimestamp: null };
+      }
+      createdMessages.push(msgItem);
     }
 
     return NextResponse.json({ success: true, data: createdMessages }, { status: 201 });

@@ -271,7 +271,7 @@ export async function POST(
           size: att.size,
           url: att.url,
         },
-        location: latitude !== null && longitude !== null
+        captureLocation: latitude !== null && longitude !== null
           ? { latitude, longitude, accuracy, captureTimestamp: captureTimestamp?.toISOString() ?? null }
           : null,
         source: "cp_chat_messages",

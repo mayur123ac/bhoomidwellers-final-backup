@@ -42,6 +42,7 @@ import LeadInteractionTimeline from "./interactions/LeadInteractionTimeline";
 import { useInteractionsEnabled } from "./interactions/useLeadInteractions";
 import { useCpResource } from "@/lib/hooks/useCpResource";
 import { useDeltaPolling, DeltaHttpError } from "@/lib/hooks/useDeltaPolling";
+import { useGeolocation, type GeoPosition } from "@/lib/hooks/useGeolocation";
 import {
   CpChatRailSkeleton,
   CpChatThreadSkeleton,
@@ -485,12 +486,13 @@ type StagedFile = {
 };
 
 const Composer = React.memo(function Composer({
-  isDark, onSend, onSendWithFiles, onOpenCamera,
+  isDark, onSend, onSendWithFiles, onOpenCamera, geoPosition,
 }: {
   isDark: boolean;
-  onSend: (text: string) => Promise<void>;
-  onSendWithFiles: (text: string, files: File[]) => Promise<void>;
+  onSend: (text: string, geo?: GeoPosition | null) => Promise<void>;
+  onSendWithFiles: (text: string, files: File[], geo?: GeoPosition | null) => Promise<void>;
   onOpenCamera: () => void;
+  geoPosition?: GeoPosition | null;
 }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -565,9 +567,9 @@ const Composer = React.memo(function Composer({
 
     try {
       if (files.length > 0) {
-        await onSendWithFiles(text, files);
+        await onSendWithFiles(text, files, geoPosition);
       } else {
-        await onSend(text);
+        await onSend(text, geoPosition);
       }
     } catch (e: any) {
       setDraft(text);
@@ -663,6 +665,14 @@ const Composer = React.memo(function Composer({
           <IoCameraOutline size={18} />
         </button>
 
+        {/* GPS status indicator */}
+        {geoPosition && (
+          <div className={`flex items-center gap-0.5 self-center text-[9px] font-medium text-green-500 select-none`} title={`GPS: ${geoPosition.latitude.toFixed(5)}, ${geoPosition.longitude.toFixed(5)}`}>
+            <IoLocationOutline size={11} />
+            <span className="hidden sm:inline">GPS</span>
+          </div>
+        )}
+
         <textarea
           rows={1} value={draft}
           disabled={sending}
@@ -732,6 +742,10 @@ function CpChatPanel({
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+
+  // Auto-capture GPS for geolocation tagging on all messages
+  const geo = useGeolocation();
+  useEffect(() => { geo.capture(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
   // --- Style Tokens (Apple-inspired) ---
   const bgApp = isDark ? "bg-[#000000]" : "bg-[#F5F5F7]";
@@ -1018,19 +1032,27 @@ function CpChatPanel({
     }
   }, []);
 
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, geoPos?: GeoPosition | null) => {
     if (cpId == null) return;
+    const loc = geoPos || geo.position;
     const optimistic: ChatItem = {
       id: `p${Date.now()}`, ts: Date.now(), kind: "text",
       sender: { role: "", name: user?.name || "You", label: user?.name || "You", tone: "magenta", system: false },
       mine: true, text, pending: true,
+      captureLocation: loc ? { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, captureTimestamp: null } : null,
     };
     setPending(p => [...p, optimistic]);
     try {
+      const payload: any = { text };
+      if (loc) {
+        payload.latitude = loc.latitude;
+        payload.longitude = loc.longitude;
+        payload.accuracy = loc.accuracy;
+      }
       const res = await fetch(`/api/channel-partners/${cpId}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.message || "Send failed.");
@@ -1039,17 +1061,19 @@ function CpChatPanel({
       setPending(p => p.filter(m => m.id !== optimistic.id));
       throw new Error(e?.message || "Message could not be sent.");
     }
-  }, [cpId, user?.name, confirmSend]);
+  }, [cpId, user?.name, confirmSend, geo.position]);
 
   /** Send a message with file attachments via multipart/form-data. */
-  const sendWithFiles = useCallback(async (text: string, files: File[]) => {
+  const sendWithFiles = useCallback(async (text: string, files: File[], geoPos?: GeoPosition | null) => {
     if (cpId == null) return;
+    const loc = geoPos || geo.position;
     const optimisticId = `p${Date.now()}`;
     const optimistic: ChatItem = {
       id: optimisticId, ts: Date.now(), kind: "attachment",
       sender: { role: "", name: user?.name || "You", label: user?.name || "You", tone: "magenta", system: false },
       mine: true, text: text || `Sending ${files.length} file${files.length > 1 ? "s" : ""}...`,
       pending: true, uploadProgress: 0,
+      captureLocation: loc ? { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, captureTimestamp: null } : null,
     };
     setPending(p => [...p, optimistic]);
 
@@ -1057,6 +1081,11 @@ function CpChatPanel({
       const formData = new FormData();
       if (text) formData.append("text", text);
       for (const file of files) formData.append("files", file);
+      if (loc) {
+        formData.append("latitude", String(loc.latitude));
+        formData.append("longitude", String(loc.longitude));
+        formData.append("accuracy", String(loc.accuracy));
+      }
 
       const res = await fetch(`/api/channel-partners/${cpId}/chat`, {
         method: "POST",
@@ -1069,7 +1098,7 @@ function CpChatPanel({
       setPending(p => p.filter(m => m.id !== optimisticId));
       throw new Error(e?.message || "Files could not be sent.");
     }
-  }, [cpId, user?.name, confirmSend]);
+  }, [cpId, user?.name, confirmSend, geo.position]);
 
   /** Send a camera-captured photo with GPS metadata via the dedicated attachments API. */
   const sendWithCamera = useCallback(async (result: {
@@ -1085,6 +1114,10 @@ function CpChatPanel({
       id: optimisticId, ts: Date.now(), kind: "attachment",
       sender: { role: "", name: user?.name || "You", label: user?.name || "You", tone: "magenta", system: false },
       mine: true, text: "", pending: true, uploadProgress: 0,
+      captureLocation: result.location ? {
+        latitude: result.location.latitude, longitude: result.location.longitude,
+        accuracy: result.location.accuracy, captureTimestamp: result.captureTimestampISO,
+      } : null,
     };
     setPending(p => [...p, optimistic]);
 
@@ -1597,7 +1630,7 @@ function CpChatPanel({
             )}
 
             {/* COMPOSER — owns its own draft; see <Composer> above. */}
-            {activeTab === "chat" && <Composer isDark={isDark} onSend={send} onSendWithFiles={sendWithFiles} onOpenCamera={() => setCameraOpen(true)} />}
+            {activeTab === "chat" && <Composer isDark={isDark} onSend={send} onSendWithFiles={sendWithFiles} onOpenCamera={() => setCameraOpen(true)} geoPosition={geo.position} />}
           </>
         )}
       </div>
