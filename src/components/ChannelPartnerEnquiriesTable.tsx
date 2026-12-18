@@ -64,6 +64,8 @@ const fmtDate = (raw: any, withTime = false) => {
   } catch { return null; }
 };
 
+
+
 /** Partner-master value first, falling back to what reception typed on the enquiry.
  *  A CP enquiry whose cp_name never resolved to a partner row still shows a name. */
 const cpField = (row: any, masterKey: string, enquiryKey?: string) =>
@@ -764,7 +766,12 @@ function ChannelPartnerEnquiriesTable({
     setReassignScope("lead");
     setReassignTarget(r);
   }, []);
+  const [detailTab, setDetailTab] = useState("details");
+  const showActivity = !standalone && Number(detail?.id) > 0;
+  const activeTab = showActivity ? detailTab : "details";
 
+  // Every newly opened enquiry starts on Details
+  useEffect(() => { setDetailTab("details"); }, [detail?.id]);
   return (
     <div className="flex flex-col h-full overflow-hidden p-3 sm:p-4 gap-4 p-0 sm:p-0 font-sans antialiased">
       {/* ── Header ── */}
@@ -1073,7 +1080,28 @@ function ChannelPartnerEnquiriesTable({
                 </button>
               </div>
 
-              {[
+              {showActivity && (
+                <div className={`flex gap-1 p-1 mb-5 rounded-full w-fit ${isDark ? "bg-white/5" : "bg-black/5"}`}>
+                  {[
+                    ["details", "Details"],
+                    ["activity", "Enquiry Activity"],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setDetailTab(key)}
+                      className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${activeTab === key
+                        ? "bg-[#9E217B] text-white"
+                        : `${t.textMuted} ${isDark ? "hover:bg-white/10" : "hover:bg-black/5"}`
+                        }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeTab === "details" && [
                 {
                   heading: "Assignment Details",
                   highlight: true,
@@ -1192,15 +1220,16 @@ function ChannelPartnerEnquiriesTable({
               {/* This enquiry's own history: follow-ups, CP Feedback, reports. Scoped to the one
                   lead; read and reply only (no composer here). Renders nothing while the
                   unified timeline is switched off, so the drawer is unchanged in that case. */}
-              {!standalone && Number(detail.id) > 0 && (
+              {/* Follow-ups, CP Feedback and reports for this lead. Read and reply only. */}
+              {activeTab === "activity" && (
                 <LeadInteractionTimeline
                   key={String(detail.id)}
                   leadId={Number(detail.id)}
                   currentUser={user}
                   isDark={isDark}
                   composer="none"
-                  heightClass="mt-4 h-[440px]"
-                  frame={{ title: "Enquiry activity" }}
+                  heightClass="h-[60vh]"
+                  frame={{ title: "Follow-ups & Feedback" }}
                 />
               )}
             </motion.div>
