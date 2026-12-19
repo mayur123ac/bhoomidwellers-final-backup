@@ -267,9 +267,10 @@ export async function POST(req: NextRequest) {
 
     const username = name.trim().toLowerCase().replace(/\s+/g, ".");
 
-    // Org-scoped email uniqueness
+    // Org-scoped email uniqueness. Deleted employees (tombstones) don't count,
+    // so their email can be given to someone new.
     const emailCheck = await query(
-      `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND organization_id = $2 LIMIT 1`,
+      `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND organization_id = $2 AND deleted_at IS NULL LIMIT 1`,
       [email.trim(), organization_id]
     );
     if (emailCheck.length > 0) {
@@ -278,7 +279,7 @@ export async function POST(req: NextRequest) {
 
     // Org-scoped username uniqueness
     const usernameCheck = await query(
-      `SELECT id FROM users WHERE LOWER(username) = LOWER($1) AND organization_id = $2 LIMIT 1`,
+      `SELECT id FROM users WHERE LOWER(username) = LOWER($1) AND organization_id = $2 AND deleted_at IS NULL LIMIT 1`,
       [username, organization_id]
     );
     if (usernameCheck.length > 0) {
@@ -358,7 +359,7 @@ export async function PUT(req: NextRequest) {
     // ── Status toggle ──
     if (typeof isActive === "boolean") {
       const updated = await query(
-        `UPDATE users SET is_active = $1 WHERE id = $2 AND organization_id = $3 RETURNING id`,
+        `UPDATE users SET is_active = $1 WHERE id = $2 AND organization_id = $3 AND deleted_at IS NULL RETURNING id`,
         [isActive, userId, organization_id]
       );
       if (updated.length === 0) {
@@ -374,7 +375,7 @@ export async function PUT(req: NextRequest) {
 
       if (email) {
         const conflict = await query(
-          `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND id != $2 AND organization_id = $3 LIMIT 1`,
+          `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND id != $2 AND organization_id = $3 AND deleted_at IS NULL LIMIT 1`,
           [email.trim(), userId, organization_id]
         );
         if (conflict.length > 0) {
@@ -404,7 +405,7 @@ export async function PUT(req: NextRequest) {
       values.push(userId);
       values.push(organization_id);
       const updated = await query(
-        `UPDATE users SET ${setClauses.join(", ")} WHERE id = $${p} AND organization_id = $${p + 1} RETURNING id, name, email, role, is_active`,
+        `UPDATE users SET ${setClauses.join(", ")} WHERE id = $${p} AND organization_id = $${p + 1} AND deleted_at IS NULL RETURNING id, name, email, role, is_active`,
         values
       );
 
@@ -430,62 +431,29 @@ export async function PUT(req: NextRequest) {
   }
 }
 
-// ── DELETE: Remove employee from an authorized organization ───────────────────
+// ── DELETE: retired ──────────────────────────────────────────────────────────
+// This used to run DELETE FROM users, which either failed on history (payroll,
+// calls, CP chats…) or silently dropped live work: pending reminders cascaded
+// away and open leads / channel partners lost their owner. Deleting now goes
+// through /api/hr/employees/[id]/removal, which makes HR hand over open work
+// first and keeps history (see lib/employeeRemoval.ts).
 export async function DELETE(req: NextRequest) {
   const gate = await requireHR();
   if (!gate.ok) return gate.response;
 
-  const { authorizedOrgIds } = gate;
-
-  if (authorizedOrgIds.length === 0) {
-    return NextResponse.json(
-      { success: false, message: "No organization access configured for this account." },
-      { status: 403 }
-    );
-  }
-
+  let userId: unknown = null;
   try {
-    const { userId, organization_id } = await req.json();
-
-    if (!userId || !organization_id) {
-      return NextResponse.json(
-        { success: false, message: "userId and organization_id are required." },
-        { status: 400 }
-      );
-    }
-
-    // IDOR prevention: HR can only delete from authorized orgs
-    if (!authorizedOrgIds.includes(organization_id)) {
-      return NextResponse.json(
-        { success: false, message: "Organization not authorized." },
-        { status: 403 }
-      );
-    }
-
-    const deleted = await query(
-      `DELETE FROM users WHERE id = $1 AND organization_id = $2 RETURNING id`,
-      [userId, organization_id]
-    );
-
-    if (deleted.length === 0) {
-      return NextResponse.json(
-        { success: false, message: "Employee not found in this organization." },
-        { status: 404 }
-      );
-    }
-
-    return NextResponse.json({ success: true, message: "Employee deleted successfully." });
-  } catch (error: any) {
-    if (error?.code === "23503") {
-      return NextResponse.json(
-        { success: false, message: "This employee has associated records (payroll, attendance, bookings, etc.) and cannot be deleted. Deactivate the employee instead." },
-        { status: 409 }
-      );
-    }
-    console.error("[DELETE /api/hr/employees]", error?.message ?? error);
-    return NextResponse.json(
-      { success: false, message: "Failed to delete employee." },
-      { status: 500 }
-    );
+    ({ userId } = await req.json());
+  } catch {
+    /* body is optional here */
   }
+  return NextResponse.json(
+    {
+      success: false,
+      code: "USE_REMOVAL_FLOW",
+      message: "Open the employee's Delete page to hand over their open work, then delete them.",
+      removalUrl: userId ? `/api/hr/employees/${encodeURIComponent(String(userId))}/removal` : null,
+    },
+    { status: 409 }
+  );
 }

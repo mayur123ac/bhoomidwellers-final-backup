@@ -60,6 +60,17 @@ type EmployeeType = {
 };
 
 /**
+ * An employee HR removed through the hand-over flow (`users.deleted_at` set).
+ * Read-only: GET /api/employees?view=past. `reason` and `deletedBy` come from
+ * the `employee.removed` audit row and are null for rows removed another way.
+ */
+type PastEmployeeType = {
+    _id: string; name: string; username?: string | null;
+    email: string | null; role: string | null;
+    deletedAt: string; reason: string | null; deletedBy: string | null;
+};
+
+/**
  * The one-time credential handed back by POST /api/employees.
  *
  * Held in component state only, for as long as the confirmation is on screen.
@@ -215,6 +226,9 @@ export default function EmployeesPage() {
     const [role, setRole] = useState("");
     const [dbRoles, setDbRoles] = useState<RoleType[]>([]);
     const [employees, setEmployees] = useState<EmployeeType[]>([]);
+    // null = not loaded / not permitted (the section is then hidden entirely).
+    const [pastEmployees, setPastEmployees] = useState<PastEmployeeType[] | null>(null);
+    const [showPastEmployees, setShowPastEmployees] = useState(false);
     const [newRoleInput, setNewRoleInput] = useState("");
     // In-memory only, and only until the Admin dismisses the confirmation.
     const [justCreated, setJustCreated] = useState<CreatedEmployee | null>(null);
@@ -540,7 +554,18 @@ export default function EmployeesPage() {
             console.error("fetchRoles network error:", err);
         }
     };
+    const fetchPastEmployees = async () => {
+        try {
+            const r = await fetch("/api/employees?view=past");
+            if (!r.ok) return;
+            const data = await r.json();
+            if (Array.isArray(data)) setPastEmployees(data);
+        } catch { }
+    };
     const fetchEmployees = async () => {
+        // The current list and the past list are refreshed together so the
+        // "Past employees" count never lags behind a change to the main table.
+        fetchPastEmployees();
         try { const r = await fetch("/api/employees"); if (r.ok) setEmployees(await r.json()); } catch { }
     };
 
@@ -1498,6 +1523,77 @@ export default function EmployeesPage() {
                                         </tbody>
                                     </table>
                                 </div>
+
+                                {/* ── Past employees (removed by HR, kept only as history) ── */}
+                                {pastEmployees !== null && (
+                                    <div className={`border-t ${isDark ? "border-[#38383A]" : "border-[#E5E5EA]"}`}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPastEmployees(v => !v)}
+                                            aria-expanded={showPastEmployees}
+                                            className={`w-full flex items-center justify-between px-5 py-3.5 cursor-pointer transition-colors ${isDark ? "hover:bg-white/5" : "hover:bg-black/[0.03]"}`}
+                                        >
+                                            <span className={`flex items-center gap-2 text-[13px] font-semibold ${isDark ? "text-[#AEAEB2]" : "text-[#636366]"}`}>
+                                                <FaUserClock className="text-[#8E8E93]" />
+                                                Past employees
+                                                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${isDark ? "bg-[#2C2C2E] text-[#8E8E93]" : "bg-[#F2F2F7] text-[#8E8E93]"}`}>
+                                                    {pastEmployees.length}
+                                                </span>
+                                            </span>
+                                            <FiChevronRight className={`text-[#8E8E93] transition-transform ${showPastEmployees ? "rotate-90" : ""}`} />
+                                        </button>
+
+                                        {showPastEmployees && (
+                                            pastEmployees.length === 0 ? (
+                                                <div className="px-6 py-8 text-center text-[13px] font-medium text-[#8E8E93]">
+                                                    No past employees.
+                                                </div>
+                                            ) : (
+                                                <div className="overflow-x-auto custom-scrollbar">
+                                                    <table className="w-full text-left whitespace-nowrap">
+                                                        <thead className={`text-[11px] font-semibold uppercase tracking-wider border-y ${isDark ? "bg-[#1C1C1E] text-[#636366] border-[#38383A]" : "bg-[#FAFAFA] text-[#AEAEB2] border-[#E5E5EA]"}`}>
+                                                            <tr>
+                                                                <th className="px-5 py-3">Name</th>
+                                                                <th className="px-5 py-3">Email</th>
+                                                                <th className="px-5 py-3">Role</th>
+                                                                <th className="px-5 py-3">Deleted on</th>
+                                                                <th className="px-5 py-3">Reason</th>
+                                                                <th className="px-5 py-3">Deleted by</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className={`divide-y opacity-70 ${isDark ? "divide-[#38383A]" : "divide-[#F2F2F7]"}`}>
+                                                            {pastEmployees.map(p => (
+                                                                <tr key={p._id} className={`text-[13px] ${isDark ? "text-[#8E8E93]" : "text-[#8E8E93]"}`}>
+                                                                    <td className="px-5 py-3">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className="font-medium">{p.name || "—"}</span>
+                                                                            <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${isDark ? "bg-[#2C2C2E] text-[#8E8E93]" : "bg-[#F2F2F7] text-[#8E8E93]"}`}>
+                                                                                Deleted
+                                                                            </span>
+                                                                        </div>
+                                                                    </td>
+                                                                    <td className="px-5 py-3">{p.email || "—"}</td>
+                                                                    <td className="px-5 py-3">{p.role || "—"}</td>
+                                                                    <td className="px-5 py-3">
+                                                                        {p.deletedAt
+                                                                            ? new Date(p.deletedAt).toLocaleString("en-IN", {
+                                                                                day: "2-digit", month: "short", year: "numeric",
+                                                                                hour: "2-digit", minute: "2-digit", hour12: true,
+                                                                                timeZone: "Asia/Kolkata",
+                                                                            })
+                                                                            : "—"}
+                                                                    </td>
+                                                                    <td className="px-5 py-3 whitespace-normal min-w-[200px] max-w-[360px] break-words">{p.reason || "—"}</td>
+                                                                    <td className="px-5 py-3">{p.deletedBy || "—"}</td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            )
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </main>

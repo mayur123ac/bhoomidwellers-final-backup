@@ -249,6 +249,11 @@ export async function recordPartnerReassignmentHistory(
     actorUserId: number | null;
     actorName: string;
     actorRole: string | null;
+    /**
+     * The partners' organization. Defaults to the session's organization; HR
+     * works across organizations, so its callers pass the org explicitly.
+     */
+    orgId?: string;
   }
 ): Promise<number> {
   const changed = args.changes.filter((c) => String(c.previousId ?? "") !== String(args.newId ?? ""));
@@ -278,7 +283,7 @@ export async function recordPartnerReassignmentHistory(
       args.actorUserId,
       args.actorName,
       args.actorRole,
-      await getOrganizationId(client),
+      args.orgId ?? (await getOrganizationId(client)),
       CP_SOURCE_VALUES as unknown as string[],
     ]
   );

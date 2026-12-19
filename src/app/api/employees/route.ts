@@ -7,11 +7,49 @@ import { hashPassword } from "@/lib/passwords";
 import { propagateUserRename } from "@/lib/renameUserReferences";
 
 // ── GET: Fetch all employees ──────────────────────────────────────────────────
-export async function GET() {
+//
+// Default list: current employees only. A row with `deleted_at` set is an
+// employee HR removed through the hand-over flow (lib/employeeRemoval.ts); the
+// row is kept only so history can still name who did what, and it must not
+// show up as a manageable employee here.
+//
+// `?view=past`: those removed employees, newest first, with the reason and the
+// person who removed them, read from the `employee.removed` audit row. Rows
+// removed some other way (e.g. the Settings soft delete) have no such audit row
+// and come back with reason/deletedBy null.
+export async function GET(req: Request) {
   try {
     const auth = await requireRole(["admin"]);
     if (!auth.isAuthorized) {
       return NextResponse.json({ message: auth.error }, { status: auth.status });
+    }
+
+    const view = new URL(req.url).searchParams.get("view");
+    if (view === "past") {
+      const past = await query(
+        `SELECT u.id, u.name, u.username, u.email, u.role,
+                u.deleted_at AS "deletedAt",
+                a.reason, a.actor_name AS "deletedBy"
+         FROM users u
+         LEFT JOIN LATERAL (
+           SELECT CASE WHEN al.new_value ~ '^\\s*\\{' THEN al.new_value::jsonb ->> 'reason' END AS reason,
+                  al.actor_name
+           FROM audit_logs al
+           WHERE al.action = 'employee.removed'
+             AND al.entity_type = 'user'
+             AND al.entity_id = u.id::text
+           ORDER BY al.created_at DESC
+           LIMIT 1
+         ) a ON true
+         WHERE u.organization_id = $1
+           AND u.deleted_at IS NOT NULL
+         ORDER BY u.deleted_at DESC`,
+        [await getOrganizationId()]
+      );
+      return NextResponse.json(
+        past.map(u => ({ ...u, _id: String(u.id) })),
+        { status: 200 }
+      );
     }
 
     // MT-06 (CRITICAL): `password` is NOT selected.
@@ -33,6 +71,7 @@ export async function GET() {
               organization_id, sales_form_exception
        FROM users
        WHERE organization_id = $1
+         AND deleted_at IS NULL
        ORDER BY created_at DESC`,
       [await getOrganizationId()]
     );
@@ -105,6 +144,7 @@ export async function POST(req: Request) {
       const emailCheck = await query(
         `SELECT id FROM users
          WHERE LOWER(email) = LOWER($1) AND organization_id = $2
+           AND deleted_at IS NULL
          LIMIT 1`,
         [email.trim(), orgId]
       );
@@ -118,6 +158,7 @@ export async function POST(req: Request) {
       const usernameCheck = await query(
         `SELECT id FROM users
          WHERE LOWER(username) = LOWER($1) AND organization_id = $2
+           AND deleted_at IS NULL
          LIMIT 1`,
         [username.trim(), orgId]
       );
@@ -209,6 +250,7 @@ export async function PUT(req: Request) {
         const conflict = await query(
           `SELECT id FROM users
            WHERE LOWER(username) = LOWER($1) AND id != $2 AND organization_id = $3
+             AND deleted_at IS NULL
            LIMIT 1`,
           [username.trim(), userId, orgId]
         );
@@ -222,6 +264,7 @@ export async function PUT(req: Request) {
         const conflict = await query(
           `SELECT id FROM users
            WHERE LOWER(email) = LOWER($1) AND id != $2 AND organization_id = $3
+             AND deleted_at IS NULL
            LIMIT 1`,
           [email.trim(), userId, orgId]
         );
@@ -261,7 +304,7 @@ export async function PUT(req: Request) {
       let oldName: string | null = null;
       if (name) {
         const existing = await query<{ name: string }>(
-          `SELECT name FROM users WHERE id = $1 AND organization_id = $2 LIMIT 1`,
+          `SELECT name FROM users WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL LIMIT 1`,
           [userId, orgId]
         );
         oldName = existing[0]?.name ?? null;
@@ -270,7 +313,7 @@ export async function PUT(req: Request) {
       values.push(userId);
       values.push(orgId);
       const updated = await query(
-        `UPDATE users SET ${setClauses.join(", ")} WHERE id = $${p} AND organization_id = $${p + 1} RETURNING *`,
+        `UPDATE users SET ${setClauses.join(", ")} WHERE id = $${p} AND organization_id = $${p + 1} AND deleted_at IS NULL RETURNING *`,
         values
       );
 
@@ -312,7 +355,7 @@ export async function PUT(req: Request) {
     // ── SALES FORM EXCEPTION TOGGLE ──
     if (typeof body.salesFormException === "boolean") {
       const updated = await query(
-        `UPDATE users SET sales_form_exception = $1 WHERE id = $2 AND organization_id = $3 RETURNING id`,
+        `UPDATE users SET sales_form_exception = $1 WHERE id = $2 AND organization_id = $3 AND deleted_at IS NULL RETURNING id`,
         [body.salesFormException, userId, await getOrganizationId()]
       );
       if (updated.length === 0) {
@@ -324,7 +367,7 @@ export async function PUT(req: Request) {
     // ── STATUS TOGGLE ──
     if (typeof body.isActive === "boolean") {
       const updated = await query(
-        `UPDATE users SET is_active = $1 WHERE id = $2 AND organization_id = $3 RETURNING id`,
+        `UPDATE users SET is_active = $1 WHERE id = $2 AND organization_id = $3 AND deleted_at IS NULL RETURNING id`,
         [body.isActive, userId, await getOrganizationId()]
       );
       if (updated.length === 0) {
@@ -360,7 +403,7 @@ export async function DELETE(req: Request) {
 
     const deleted = await query(
       // MT-05: deleting another organization's user must affect 0 rows.
-      `DELETE FROM users WHERE id = $1 AND organization_id = $2 RETURNING id`,
+      `DELETE FROM users WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL RETURNING id`,
       [userId, await getOrganizationId()]
     );
 

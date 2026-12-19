@@ -9,6 +9,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import HREmployeeDetail from "./HREmployeeDetail";
+import HREmployeeRemoval from "./HREmployeeRemoval";
 import AddEmployeeForm from "@/components/hr/AddEmployeeForm";
 
 interface Employee {
@@ -52,8 +53,8 @@ export default function HREmployeeDirectory({ isDark }: { isDark: boolean }) {
   // Drill-down
   const [selectedEmp, setSelectedEmp] = useState<{ id: number; name: string } | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
-  const [deleting, setDeleting] = useState<number | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<Employee | null>(null);
+  // Delete opens a full page (HREmployeeRemoval): hand over open work, then delete.
+  const [removingEmp, setRemovingEmp] = useState<{ id: number; name: string } | null>(null);
   const [editEmp, setEditEmp] = useState<Employee | null>(null);
   const [editForm, setEditForm] = useState({ name: "", email: "", role: "" });
   const [editSaving, setEditSaving] = useState(false);
@@ -155,29 +156,18 @@ export default function HREmployeeDirectory({ isDark }: { isDark: boolean }) {
     }
   }, [fetchEmployees]);
 
-  const handleDelete = useCallback(async (emp: Employee) => {
-    setDeleting(emp.id);
-    try {
-      const res = await fetch("/api/hr/employees", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: emp.id, organization_id: emp.organizationId }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setConfirmDelete(null);
-        fetchEmployees();
-      } else {
-        alert(data.message || "Failed to delete employee.");
-      }
-    } catch (err: any) {
-      alert(err.message || "Network error.");
-    } finally {
-      setDeleting(null);
-    }
-  }, [fetchEmployees]);
-
   const isFiltered = !!(search || statusFilter || orgFilter || roleFilter);
+
+  if (removingEmp) {
+    return (
+      <HREmployeeRemoval
+        employee={removingEmp}
+        isDark={isDark}
+        onBack={() => setRemovingEmp(null)}
+        onRemoved={() => { setRemovingEmp(null); fetchEmployees(); }}
+      />
+    );
+  }
 
   if (selectedEmp) {
     return (
@@ -416,7 +406,7 @@ export default function HREmployeeDirectory({ isDark }: { isDark: boolean }) {
                           {emp.isActive ? "Deactivate" : "Activate"}
                         </button>
                         <button
-                          onClick={(e) => { e.stopPropagation(); setConfirmDelete(emp); }}
+                          onClick={(e) => { e.stopPropagation(); setRemovingEmp({ id: emp.id, name: emp.name }); }}
                           className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
                             isDark
                               ? "text-red-400 hover:bg-red-500/15 border border-transparent hover:border-red-500/30"
@@ -431,51 +421,6 @@ export default function HREmployeeDirectory({ isDark }: { isDark: boolean }) {
                 ))}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {/* Delete confirmation modal */}
-      {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className={`rounded-[20px] p-6 w-full max-w-md mx-4 shadow-2xl ${
-            isDark ? "bg-[#1C1C1E] border border-[#38383A]" : "bg-white border border-[#E5E5EA]"
-          }`}>
-            <h3 className={`text-[16px] font-bold tracking-tight mb-2 ${isDark ? "text-white" : "text-black"}`}>
-              Delete Employee
-            </h3>
-            <p className={`text-[13px] mb-1 ${textSec}`}>
-              Are you sure you want to delete <span className={`font-semibold ${isDark ? "text-white" : "text-black"}`}>{confirmDelete.name}</span>?
-            </p>
-            <p className={`text-[12px] mb-5 ${textSec}`}>
-              {confirmDelete.email} · {confirmDelete.organizationName}
-            </p>
-            <p className={`text-[11px] mb-5 ${isDark ? "text-[#FF453A]/80" : "text-red-500/80"}`}>
-              This action cannot be undone. If the employee has associated records, the deletion will be blocked.
-            </p>
-            <div className="flex items-center justify-end gap-3">
-              <button
-                onClick={() => setConfirmDelete(null)}
-                disabled={deleting !== null}
-                className={`px-4 py-2 rounded-xl text-[13px] font-semibold cursor-pointer transition-colors ${
-                  isDark ? "bg-[#2C2C2E] text-white hover:bg-[#3A3A3C]" : "bg-gray-100 text-black hover:bg-gray-200"
-                }`}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => handleDelete(confirmDelete)}
-                disabled={deleting !== null}
-                className={`px-4 py-2 rounded-xl text-[13px] font-semibold cursor-pointer transition-all flex items-center gap-2 ${
-                  deleting ? "opacity-60 cursor-not-allowed" : ""
-                } bg-red-500 text-white hover:bg-red-600`}
-              >
-                {deleting === confirmDelete.id ? (
-                  <span className="inline-block w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : null}
-                Delete
-              </button>
-            </div>
           </div>
         </div>
       )}
