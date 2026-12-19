@@ -48,6 +48,7 @@ export function svErrorResponse(err: unknown, where: string) {
     return NextResponse.json({ success: false, message: "Some values were rejected. Please review the form.", code: "CONSTRAINT" }, { status: 400 });
   }
   if (isDbError(err)) {
+    console.error(`[${where}] DB_UNAVAILABLE (code=${code}):`, (err as any)?.message, err);
     return NextResponse.json({ success: false, message: "Service temporarily unavailable.", code: "DB_UNAVAILABLE" }, { status: 503 });
   }
   console.error(`[${where}]`, err);

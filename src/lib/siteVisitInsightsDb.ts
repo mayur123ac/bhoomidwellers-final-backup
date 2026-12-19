@@ -205,10 +205,30 @@ async function loadReports(db: Db | null, v: Viewer, lead: any, onlyId?: number)
     : await Promise.all(reads.map((sql) => rowsOf(null, sql, [v.orgId, ids])));
   // Fetch auto-created reminders linked by source_report_id; silently skip if
   // the column was not yet added (migration pending on this branch).
+  //
+  // A plain try/catch is only safe here when `db` is null (a standalone pool
+  // query). When `db` is the shared client of an open transaction (saveReport
+  // passes its `c`), a missing-column error aborts the whole Postgres
+  // transaction — every later statement on that connection then fails with
+  // 25P02, and COMMIT on an aborted transaction is silently downgraded to a
+  // ROLLBACK by Postgres without the pg driver raising anything, so the
+  // caller sees "success" while nothing was actually saved. A SAVEPOINT keeps
+  // a missing column from taking the rest of the transaction down with it.
   let reminders: any[] = [];
-  try {
-    reminders = await rowsOf(db, `SELECT * FROM lead_reminders WHERE organization_id = $1 AND source_report_id = ANY($2::int[]) AND status = 'pending'`, [v.orgId, ids]);
-  } catch { /* source_report_id column not yet migrated */ }
+  const remindersSql = `SELECT * FROM lead_reminders WHERE organization_id = $1 AND source_report_id = ANY($2::int[]) AND status = 'pending'`;
+  if (db) {
+    try {
+      await db.query(`SAVEPOINT sp_reminders_read`);
+      reminders = (await db.query(remindersSql, [v.orgId, ids])).rows;
+      await db.query(`RELEASE SAVEPOINT sp_reminders_read`);
+    } catch {
+      await db.query(`ROLLBACK TO SAVEPOINT sp_reminders_read`).catch(() => {});
+    }
+  } else {
+    try {
+      reminders = await query(remindersSql, [v.orgId, ids]);
+    } catch { /* source_report_id column not yet migrated */ }
+  }
   return reports.map((r: any) => reportDto(
     r,
     flats.filter((f: any) => f.report_id === r.id),
@@ -811,20 +831,33 @@ export async function saveReport(args: {
           reminderNote = "Follow-up reminder (from site visit report)";
         }
       }
+      // A savepoint around each statement, not a bare try/catch: once any
+      // statement in a Postgres transaction errors, the whole transaction is
+      // aborted and every later statement on `c` fails with 25P02 until a
+      // ROLLBACK — a bare catch here does not make the error "non-fatal", it
+      // just hides it while poisoning the rest of this report's save.
       try {
+        await c.query(`SAVEPOINT sp_reminder_delete`);
         await c.query(
           `DELETE FROM lead_reminders WHERE source_report_id = $1 AND organization_id = $2 AND status = 'pending'`,
           [reportId, v.orgId]);
-      } catch { /* source_report_id column not yet migrated */ }
+        await c.query(`RELEASE SAVEPOINT sp_reminder_delete`);
+      } catch {
+        await c.query(`ROLLBACK TO SAVEPOINT sp_reminder_delete`).catch(() => {});
+        /* source_report_id column not yet migrated */
+      }
       if (reminderTime && reminderType) {
         try {
+          await c.query(`SAVEPOINT sp_reminder_insert`);
           const rm = await c.query(
             `INSERT INTO lead_reminders
                (lead_id, organization_id, assigned_user_id, created_by_id, created_by_name, reminder_type, note, remind_at, source_report_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
             [leadId, v.orgId, v.userId, v.userId, v.name || "Unknown", reminderType, reminderNote, reminderTime.toISOString(), reportId]);
+          await c.query(`RELEASE SAVEPOINT sp_reminder_insert`);
           if (rm.rows[0]) { autoReminderRow = rm.rows[0]; autoReminderLead = lead; }
         } catch (err) {
+          await c.query(`ROLLBACK TO SAVEPOINT sp_reminder_insert`).catch(() => {});
           console.error("[site-visit-insights] Reminder auto-create failed (non-fatal):", err);
         }
       }
