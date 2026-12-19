@@ -11,9 +11,13 @@
 // If DATABASE_URL is not set, all tests are skipped automatically.
 
 import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
+import { LOGIN_RATE_LIMIT_ENABLED } from "@/lib/loginSecurity";
 
 const DATABASE_URL = process.env.DATABASE_URL;
-const SKIP = !DATABASE_URL;
+// Blocking is switched off (LOGIN_RATE_LIMIT_ENABLED = false), so the
+// advisory-lock serialization these tests prove is no longer on the login path.
+// Gated rather than deleted: flipping the switch back on revives the coverage.
+const SKIP = !DATABASE_URL || !LOGIN_RATE_LIMIT_ENABLED;
 
 // Dynamic imports to avoid loading pg when skipping
 let Pool: any;

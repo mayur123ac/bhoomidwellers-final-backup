@@ -725,8 +725,8 @@ export async function POST(req: Request) {
           `SELECT pg_advisory_xact_lock(hashtext(concat('wiq_', $1::text, '_', $2::text)))`,
           [orgId, String(assignedToUserId)]
         );
-        // Sales Managers bypass the busy rule while it is temporarily disabled;
-        // Site Heads are still checked (see lib/salesManagerAvailability.ts).
+        // Sales Managers and Site Heads are both checked (see
+        // lib/salesManagerAvailability.ts for the single on/off switch).
         const eligible = await isAssigneeEligibleForHandover(client, assignedToUserId, orgId, targetRole);
         isQueuedAssignment = !eligible;
       }

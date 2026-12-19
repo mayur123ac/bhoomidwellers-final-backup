@@ -162,7 +162,9 @@ export async function GET(req: NextRequest) {
                 WHERE w.channel_partner_id = cp.id AND w.organization_id = cp.organization_id${leadScope}) AS lead_count,
               (SELECT COUNT(*) FROM booking_applications b
                 ${bookingScopeJoin}
-                WHERE b.sourced_by_channel_partner_id = cp.id AND b.organization_id = cp.organization_id${bookingScope}) AS booking_count
+                WHERE b.sourced_by_channel_partner_id = cp.id AND b.organization_id = cp.organization_id${bookingScope}) AS booking_count,
+              (SELECT MAX(w2.created_at) FROM walkin_enquiries w2
+                WHERE w2.channel_partner_id = cp.id AND w2.organization_id = cp.organization_id) AS last_lead_at
          FROM channel_partners cp
          LEFT JOIN users sm
            ON sm.id = cp.assigned_sourcing_manager_id AND sm.organization_id = cp.organization_id

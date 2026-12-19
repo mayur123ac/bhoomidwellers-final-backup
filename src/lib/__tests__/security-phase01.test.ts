@@ -10,6 +10,11 @@
 // 5. Rate limit failure policy behavior
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import {
+  LOGIN_RATE_LIMIT_ENABLED,
+  FAILED_LOGIN_THRESHOLD,
+  FAILED_LOGIN_IP_THRESHOLD,
+} from "@/lib/loginSecurity";
 
 // ── Shared hoisted mocks ────────────────────────────────────────────────
 const {
@@ -151,7 +156,10 @@ describe("accept-invite uses canonical scrypt hash (unit)", () => {
 // 3. Rate limiting (atomic insert+count, per-identifier + per-IP)
 // ══════════════════════════════════════════════════════════════════════════
 
-describe("checkLoginRateLimit", () => {
+// Attempts are unlimited: checkLoginRateLimit() short-circuits to null before
+// any DB work, so it can no longer block on either threshold. The contract that
+// replaced these assertions is covered by the suite immediately below.
+describe.skipIf(!LOGIN_RATE_LIMIT_ENABLED)("checkLoginRateLimit", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.resetAllMocks();
@@ -302,6 +310,53 @@ describe("checkLoginRateLimit", () => {
     expect(queries[0]).toContain("pg_advisory_xact_lock");
     expect(queries[1]).toContain("INSERT");
     expect(queries[2]).toContain("COUNT(*)");
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════
+// 3b. Unlimited login attempts (LOGIN_RATE_LIMIT_ENABLED = false)
+//
+// The current contract: no attempt is ever blocked, and the check costs
+// nothing. Guards the switch itself — if someone flips it on without meaning
+// to, the first assertion fails and says so.
+// ══════════════════════════════════════════════════════════════════════════
+
+describe("checkLoginRateLimit with blocking disabled", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("has blocking switched off", () => {
+    expect(LOGIN_RATE_LIMIT_ENABLED).toBe(false);
+  });
+
+  it("never blocks, however many failures are already on record", async () => {
+    // Would have blocked on both thresholds under the old behaviour.
+    mockTransaction.mockImplementation(async () => {
+      throw new Error("transaction() must not be reached when blocking is off");
+    });
+    const { checkLoginRateLimit } = await import("@/lib/loginSecurity");
+
+    for (const attempt of [1, FAILED_LOGIN_THRESHOLD, FAILED_LOGIN_IP_THRESHOLD, 500]) {
+      const result = await checkLoginRateLimit("test@example.com", "1.2.3.4");
+      expect(result, `attempt ${attempt} should not be blocked`).toBeNull();
+    }
+  });
+
+  it("does no database work at all", async () => {
+    const { checkLoginRateLimit } = await import("@/lib/loginSecurity");
+    await checkLoginRateLimit("test@example.com", "1.2.3.4");
+
+    // No transaction, so no advisory locks and no probe INSERT — the NAT
+    // serialization the locks caused is gone from the login path.
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it("returns null even with no IP available", async () => {
+    const { checkLoginRateLimit } = await import("@/lib/loginSecurity");
+    expect(await checkLoginRateLimit("test@example.com")).toBeNull();
+    expect(await checkLoginRateLimit("test@example.com", "")).toBeNull();
   });
 });
 

@@ -17,6 +17,7 @@ import {
 } from "@/lib/cpRbac";
 import { parseAssignee, isActiveAssignableTarget, recordPartnerReassignmentHistory } from "@/lib/sourcingAssignment";
 import { resolvePhone } from "@/lib/phoneAccess";
+import { broadcastToOrg } from "@/lib/supabase/broadcast";
 
 export const dynamic = "force-dynamic";
 
@@ -172,9 +173,9 @@ export async function PATCH(
       }
     }
 
-    if ("status" in body && !["active", "inactive"].includes(body.status)) {
+    if ("status" in body && !["active", "inactive", "expired"].includes(body.status)) {
       return NextResponse.json(
-        { success: false, message: "status must be 'active' or 'inactive'.", code: "INVALID_STATUS" },
+        { success: false, message: "status must be 'active', 'inactive', or 'expired'.", code: "INVALID_STATUS" },
         { status: 400 }
       );
     }
@@ -289,22 +290,25 @@ export async function PATCH(
     values.push(await getOrganizationId());
 
     const updateSql = `UPDATE channel_partners SET ${sets.join(", ")} WHERE id = $${values.length - 1} AND organization_id = $${values.length} RETURNING *`;
-    // An ownership change runs in one transaction with the partner row locked, so
-    // the history written for its inheriting leads records the owner that was
-    // actually replaced, and a failed history insert rolls the reassignment back.
+    let previousSmId: number | null = null;
+    let previousSmName: string | null = null;
     const rows = assignee.kind === "absent"
       ? await query(updateSql, values)
       : await transaction(async (client) => {
         const prev = await client.query(
-          `SELECT assigned_sourcing_manager_id FROM channel_partners
-            WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+          `SELECT cp.assigned_sourcing_manager_id, sm.name AS prev_sm_name
+             FROM channel_partners cp
+             LEFT JOIN users sm ON sm.id = cp.assigned_sourcing_manager_id
+            WHERE cp.id = $1 AND cp.organization_id = $2 FOR UPDATE`,
           [Number(id), values[values.length - 1]]
         );
         if (prev.rows.length === 0) return [];
+        previousSmId = prev.rows[0].assigned_sourcing_manager_id ?? null;
+        previousSmName = prev.rows[0].prev_sm_name ?? null;
         const res = await client.query(updateSql, values);
         const actorIdRaw = Number(auth.session._id ?? (auth.session as any).id);
         await recordPartnerReassignmentHistory(client, {
-          changes: [{ cpId: Number(id), previousId: prev.rows[0].assigned_sourcing_manager_id ?? null }],
+          changes: [{ cpId: Number(id), previousId: previousSmId }],
           newId: assignee.kind === "id" ? assignee.id : null,
           actorUserId: Number.isInteger(actorIdRaw) ? actorIdRaw : null,
           actorName: updatedBy,
@@ -318,6 +322,25 @@ export async function PATCH(
         { success: false, message: `Channel partner ${id} not found.` },
         { status: 404 }
       );
+    }
+
+    // Broadcast CP reassignment notification for live toast
+    if (assignee.kind !== "absent") {
+      const newSmId = assignee.kind === "id" ? assignee.id : null;
+      const actuallyChanged = String(previousSmId ?? "") !== String(newSmId ?? "");
+      if (actuallyChanged && rows[0].organization_id) {
+        const newSmName = newSmId
+          ? (await query<{ name: string }>(`SELECT name FROM users WHERE id = $1`, [newSmId]))?.[0]?.name ?? "Unknown"
+          : null;
+        broadcastToOrg(rows[0].organization_id, "cp.reassigned", {
+          cpId: Number(id),
+          cpName: rows[0].name ?? "Unknown CP",
+          oldSmId: previousSmId,
+          oldSmName: previousSmName,
+          newSmId,
+          newSmName,
+        }).catch(() => {});
+      }
     }
 
     return NextResponse.json({ success: true, data: rows[0] }, { status: 200 });

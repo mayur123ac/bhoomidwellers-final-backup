@@ -1,28 +1,23 @@
 // src/lib/salesManagerAvailability.ts
 //
-// TEMPORARY DISABLE (2026-12-08) — Sales Manager Busy / Available tracking.
+// Sales Manager Busy / Available tracking.
 //
-// The old rule: a Sales Manager is "busy" while they hold a receptionist-handed
-// walk-in lead whose sales form has not been submitted
-// (walkin_enquiries.sales_form_submitted_at IS NULL). While busy, new walk-ins
-// for them were queued in walk_in_assignment_queue instead of assigned.
+// A Sales Manager is "busy" while they hold a receptionist-handed walk-in lead
+// whose Sales Manager Feedback form (lib/siteVisitInsights.ts, the Site Visit &
+// Customer Insights form that replaced the old Sales Form) has not been
+// submitted (walkin_enquiries.sales_form_submitted_at IS NULL — still the same
+// column, stamped by both the old form and the new one). While busy, new
+// walk-ins for them are queued in walk_in_assignment_queue instead of assigned.
+// Once the feedback form is submitted, the Sales Manager shows AVAILABLE again
+// and the next queued lead is handed to them (processQueueForManager).
 //
-// That rule is switched OFF for Sales Managers / Senior Sales Managers only.
-// Site Heads keep the old behaviour unchanged.
+// RE-ENABLED 2026-12-19 — was switched off 2026-12-08 while the Sales Form was
+// mid-replacement by Site Visit Insights; now that the new form is the stable
+// production path and still stamps the same column, the rule applies to it
+// unchanged. Site Heads were never affected by the switch either way.
 //
-// What stays live regardless of this switch:
-//   - walkin_enquiries.sales_form_submitted_at is still stamped by sales-form,
-//     deal-stage and site-visit-report submission.
-//   - the sales_form_submitted deal-stage event and outbox.
-//   - processQueueForManager still drains any queue rows that already exist.
-//   - users.sales_form_exception is still stored and still honoured for Site Heads.
-//
-// TO RESTORE: set SALES_MANAGER_BUSY_TRACKING_ENABLED = true. Nothing else —
-// the legacy SQL and the eligibility query are kept intact below and in
-// walkInQueue.ts.
-
 /** The single switch. false = Sales Manager busy/available tracking is off. */
-export const SALES_MANAGER_BUSY_TRACKING_ENABLED = false;
+export const SALES_MANAGER_BUSY_TRACKING_ENABLED = true;
 
 /** Normalised roles (lower-case, underscores → spaces) the switch applies to. */
 const SALES_MANAGER_ROLES: ReadonlySet<string> = new Set([

@@ -157,6 +157,7 @@ export async function resolvePartnerOwner(
   client: PoolClient,
   partnerId: number
 ): Promise<{ id: number; name: string } | null> {
+  const orgId = await getOrganizationId(client);
   const res = await client.query(
     `SELECT sm.id, sm.name
        FROM channel_partners cp
@@ -164,9 +165,17 @@ export async function resolvePartnerOwner(
          ON sm.id = cp.assigned_sourcing_manager_id AND sm.organization_id = cp.organization_id
       WHERE cp.id = $1
         AND cp.organization_id = $2
+        AND cp.status = 'active'
+        AND COALESCE(
+              (SELECT MAX(w.created_at) FROM walkin_enquiries w
+                WHERE w.channel_partner_id = cp.id
+                  AND w.organization_id = cp.organization_id),
+              cp.assigned_sourcing_manager_at,
+              cp.created_at
+            ) > NOW() - INTERVAL '60 days'
         AND sm.is_active = true
         AND REPLACE(LOWER(TRIM(sm.role)), '_', ' ') = 'sourcing manager'`,
-    [partnerId, await getOrganizationId(client)]
+    [partnerId, orgId]
   );
   return res.rows.length > 0 ? { id: res.rows[0].id, name: res.rows[0].name } : null;
 }
@@ -188,6 +197,7 @@ export async function claimPartnerForSourcingManager(
   sourcingManagerId: number,
   assignedBy: string
 ): Promise<number | null> {
+  const orgId = await getOrganizationId(client);
   const res = await client.query(
     `UPDATE channel_partners
         SET assigned_sourcing_manager_id = $1,
@@ -196,14 +206,22 @@ export async function claimPartnerForSourcingManager(
       WHERE id = $3
         AND organization_id = $4
         AND assigned_sourcing_manager_id IS NULL
+        AND status = 'active'
+        AND COALESCE(
+              (SELECT MAX(w.created_at) FROM walkin_enquiries w
+                WHERE w.channel_partner_id = channel_partners.id
+                  AND w.organization_id = channel_partners.organization_id),
+              assigned_sourcing_manager_at,
+              created_at
+            ) > NOW() - INTERVAL '60 days'
       RETURNING assigned_sourcing_manager_id`,
-    [sourcingManagerId, assignedBy, partnerId, await getOrganizationId(client)]
+    [sourcingManagerId, assignedBy, partnerId, orgId]
   );
   if (res.rows.length > 0) return res.rows[0].assigned_sourcing_manager_id;
 
   const existing = await client.query(
     `SELECT assigned_sourcing_manager_id FROM channel_partners WHERE id = $1 AND organization_id = $2`,
-    [partnerId, await getOrganizationId(client)]
+    [partnerId, orgId]
   );
   return existing.rows[0]?.assigned_sourcing_manager_id ?? null;
 }

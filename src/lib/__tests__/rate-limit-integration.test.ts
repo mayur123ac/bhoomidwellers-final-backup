@@ -8,9 +8,13 @@
 // Run with: DATABASE_URL=... npx vitest run src/lib/__tests__/rate-limit-integration.test.ts
 
 import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
+import { LOGIN_RATE_LIMIT_ENABLED } from "@/lib/loginSecurity";
 
 const DATABASE_URL = process.env.DATABASE_URL;
-const SKIP = !DATABASE_URL;
+// Blocking is switched off (LOGIN_RATE_LIMIT_ENABLED = false), so every
+// assertion below about 429s describes behaviour that no longer happens.
+// Gated rather than deleted: flipping the switch back on revives the coverage.
+const SKIP = !DATABASE_URL || !LOGIN_RATE_LIMIT_ENABLED;
 
 // Raw pool for setup/teardown only — the tests themselves use the real
 // checkLoginRateLimit which goes through db.ts transaction().

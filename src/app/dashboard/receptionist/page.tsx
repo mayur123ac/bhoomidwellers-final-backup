@@ -1489,7 +1489,7 @@ export default function ReceptionistDashboard() {
     setIsFetchingEnquiries(true);
     await fetchPage(clamped, searchRecep, rcpColFilters, rcpColSort);
     setIsFetchingEnquiries(false);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [totalPages, searchRecep, rcpColFilters, rcpColSort]);
 
   /* Re-query from the top when the search term settles. Debounced, because this
@@ -4720,13 +4720,13 @@ export default function ReceptionistDashboard() {
                         className={`w-full rounded-xl px-4 py-3.5 text-[15px] border ${isDark
                           ? "bg-[#242424] border-gray-700 text-white"
                           : "bg-gray-50 border-gray-200 text-gray-900"
-                        }`}
+                          }`}
                       >
                         {siteLocations.find(l => l.is_default)?.display_name ||
-                         siteLocations.find(l => l.is_default)?.name ||
-                         siteLocations[0]?.display_name ||
-                         siteLocations[0]?.name ||
-                         "—"}
+                          siteLocations.find(l => l.is_default)?.name ||
+                          siteLocations[0]?.display_name ||
+                          siteLocations[0]?.name ||
+                          "—"}
                       </div>
                     )}
                   </div>
@@ -4915,17 +4915,15 @@ export default function ReceptionistDashboard() {
                             >
                               {/* Track */}
                               <div
-                                className={`relative w-7 h-[15px] rounded-full transition-colors duration-200 ${
-                                  enquiryForm.budgetRange
+                                className={`relative w-7 h-[15px] rounded-full transition-colors duration-200 ${enquiryForm.budgetRange
                                     ? "bg-[#C5A059]"
                                     : isDark ? "bg-gray-700" : "bg-gray-300"
-                                }`}
+                                  }`}
                               >
                                 {/* Thumb */}
                                 <div
-                                  className={`absolute top-[1.5px] w-3 h-3 rounded-full bg-white shadow-sm transition-all duration-200 ${
-                                    enquiryForm.budgetRange ? "left-[13px]" : "left-[1.5px]"
-                                  }`}
+                                  className={`absolute top-[1.5px] w-3 h-3 rounded-full bg-white shadow-sm transition-all duration-200 ${enquiryForm.budgetRange ? "left-[13px]" : "left-[1.5px]"
+                                    }`}
                                 />
                               </div>
                               <span
@@ -5531,7 +5529,7 @@ export default function ReceptionistDashboard() {
                       <FaHandshake className="eq-accent text-sm" />
                       <h3 className="text-white text-[13px] font-semibold tracking-wider uppercase">5. Channel Partner Details</h3>
                     </div>
-                    <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-6">
+                    <div className="p-6 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-6">
 
                       <div className="md:col-span-2">
                         <label className="eq-accent block text-[12px] mb-2 font-semibold uppercase tracking-wider">CP Contact Number *</label>
@@ -5562,6 +5560,14 @@ export default function ReceptionistDashboard() {
                             <div className="eq-cp-lookup-text mt-0.5"><FaHandshake /></div>
                             <p className="eq-cp-lookup-text text-[13px] leading-relaxed">
                               <b>{cpLookup.partner.name}</b> {cpLookup.partner.company_name ? `(${cpLookup.partner.company_name})` : ""} is a registered partner. This lead auto-routes to their Manager, <b>{cpLookup.partner.assigned_sourcing_manager_name}</b>.
+                            </p>
+                          </div>
+                        )}
+                        {!cpLookupLoading && cpLookup?.found && !cpLookup.routable && (
+                          <div className="mt-3 rounded-xl px-4 py-3 border flex items-start gap-3 bg-amber-500/10 border-amber-500/30">
+                            <div className="text-amber-500 mt-0.5"><FaHandshake /></div>
+                            <p className="text-amber-600 text-[13px] leading-relaxed">
+                              <b>{cpLookup.partner.name}</b> {cpLookup.partner.company_name ? `(${cpLookup.partner.company_name})` : ""} is registered but {cpLookup.partner.status === "expired" ? "expired" : "inactive"} — please assign a Sourcing Manager manually below.
                             </p>
                           </div>
                         )}
@@ -5727,7 +5733,7 @@ export default function ReceptionistDashboard() {
                                           <span className={`inline-block w-1.5 h-1.5 rounded-full ${isOnline ? "bg-emerald-500" : isDark ? "bg-gray-500" : "bg-gray-400"}`} />
                                           {isOnline ? "Online" : "Offline"}
                                         </span>
-                                        {/* null = busy tracking disabled for this role (Sales Managers, temporary) */}
+                                        {/* null only when busy tracking is switched off for this role — see lib/salesManagerAvailability.ts */}
                                         {sel.assignmentAvailability != null && (
                                           <span className={`text-[10px] font-bold ${isBusy ? "text-orange-500" : "text-emerald-600"}`}>
                                             {isBusy ? "BUSY" : "AVAILABLE"}
@@ -5802,7 +5808,7 @@ export default function ReceptionistDashboard() {
                                             }`} />
                                           {m.presence === "ONLINE" ? "Online" : "Offline"}
                                         </span>
-                                        {/* null = busy tracking disabled for this role (Sales Managers, temporary) */}
+                                        {/* null only when busy tracking is switched off for this role — see lib/salesManagerAvailability.ts */}
                                         {m.assignmentAvailability != null && (
                                           <span className={`text-[10px] font-bold ${m.assignmentAvailability === "busy" ? "text-orange-500" : "text-emerald-600"}`}>
                                             {m.assignmentAvailability === "busy" ? "BUSY" : "AVAILABLE"}

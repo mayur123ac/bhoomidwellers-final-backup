@@ -1,8 +1,10 @@
 "use client";
 
 import { useRef, useState, useCallback, useEffect } from "react";
-import { FaPaperPlane, FaPaperclip, FaClock, FaTimes, FaImage, FaFilePdf, FaFileAlt } from "react-icons/fa";
+import { FaPaperPlane, FaPaperclip, FaClock, FaTimes, FaImage, FaFilePdf, FaFileAlt, FaMicrophone, FaTrash, FaCheck } from "react-icons/fa";
 import type { PendingFile } from "@/components/FollowUpAttachmentPicker";
+import { useVoiceRecorder } from "@/lib/hooks/useVoiceRecorder";
+import VoiceNotePlayer, { Waveform, formatDuration, parseVoiceNoteDuration } from "@/components/VoiceNote";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 const MAX_FILES = 5;
@@ -66,6 +68,7 @@ export default function FollowUpComposer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const recorder = useVoiceRecorder();
 
   // Auto-resize textarea
   useEffect(() => {
@@ -106,9 +109,25 @@ export default function FollowUpComposer({
 
   const isCompact = size === "compact";
   const hasFiles = pendingFiles.length > 0;
-  const hasImageFiles = pendingFiles.some(f => f.file.type.startsWith("image/"));
   const imageFiles = pendingFiles.filter(f => f.file.type.startsWith("image/"));
-  const docFiles = pendingFiles.filter(f => !f.file.type.startsWith("image/"));
+  const audioFiles = pendingFiles.filter(f => f.file.type.startsWith("audio/"));
+  const docFiles = pendingFiles.filter(
+    f => !f.file.type.startsWith("image/") && !f.file.type.startsWith("audio/")
+  );
+
+  const handleStopRecording = async () => {
+    const file = await recorder.stop();
+    if (file) onAddFiles([file]);
+  };
+
+  // A recording that hit the length cap stops itself, so the clip arrives
+  // here rather than through handleStopRecording.
+  useEffect(() => {
+    if (!recorder.clip) return;
+    onAddFiles([recorder.clip]);
+    recorder.clearClip();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recorder.clip]);
 
   return (
     <div
@@ -139,6 +158,10 @@ export default function FollowUpComposer({
               ))}
             </div>
           )}
+          {/* Recorded voice notes */}
+          {audioFiles.map(pf => (
+            <PendingVoiceNote key={pf.id} file={pf} onRemove={onRemoveFile} isDark={isDark} />
+          ))}
           {/* Document file cards */}
           {docFiles.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -157,43 +180,73 @@ export default function FollowUpComposer({
         </div>
       )}
 
+      {/* Microphone error */}
+      {recorder.error && (
+        <div className="px-3 py-1 flex items-center gap-2">
+          <p className="text-[10px] text-red-500 flex-1">{recorder.error}</p>
+          <button
+            type="button"
+            onClick={recorder.dismissError}
+            className="text-[10px] text-gray-400 hover:text-gray-600 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Input row */}
       <form
         onSubmit={onSubmit}
         className={`flex gap-2 items-end ${isCompact ? "p-3" : "p-3 sm:p-4"}`}
         style={headerGlass}
       >
-        <textarea
-          ref={inputRef}
-          value={value}
-          onChange={e => onChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={placeholder}
-          rows={1}
-          className={`flex-1 resize-none rounded-xl outline-none transition-colors border ${
-            isCompact ? "px-3 py-2 text-sm" : "px-3 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm"
-          } ${theme.inputInner || theme.inputBg || ""} ${theme.text} ${theme.inputFocus}`}
-          style={{ maxHeight: 120, minHeight: isCompact ? 36 : 40 }}
-        />
-        {/* Attach button */}
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className={`flex-shrink-0 rounded-xl flex items-center justify-center cursor-pointer transition-colors relative ${
-            isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
-          } ${isDark
-            ? "text-gray-400 hover:text-blue-400 hover:bg-white/5"
-            : "text-gray-400 hover:text-blue-600 hover:bg-blue-50"
-          }`}
-          title="Attach files"
-        >
-          <FaPaperclip className={isCompact ? "text-xs" : "text-xs sm:text-sm"} />
-          {hasFiles && (
-            <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-blue-500 text-white text-[8px] font-bold rounded-full flex items-center justify-center">
-              {pendingFiles.length}
+        {recorder.recording || recorder.requesting ? (
+          /* ── Recording bar — replaces the input row, WhatsApp-style ── */
+          <div
+            className={`flex flex-1 items-center gap-3 rounded-xl px-3 ${
+              isCompact ? "h-9" : "h-10 sm:h-11"
+            } ${isDark ? "bg-white/[0.06]" : "bg-black/[0.04]"}`}
+          >
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-70" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-500" />
             </span>
-          )}
-        </button>
+            <span className={`shrink-0 text-xs tabular-nums font-medium ${theme.text || ""}`}>
+              {formatDuration(recorder.elapsed)}
+            </span>
+            {recorder.recording ? (
+              <Waveform
+                values={
+                  recorder.levels.length
+                    ? recorder.levels
+                    : Array.from({ length: 38 }, () => 0.16)
+                }
+                activeColor="#EF4444"
+                idleColor={isDark ? "rgba(235,235,245,0.3)" : "rgba(60,60,67,0.28)"}
+                height={isCompact ? 18 : 22}
+              />
+            ) : (
+              <span className={`flex-1 text-xs ${isDark ? "text-gray-400" : "text-gray-500"}`}>
+                Waiting for the microphone…
+              </span>
+            )}
+          </div>
+        ) : (
+          <textarea
+            ref={inputRef}
+            value={value}
+            onChange={e => onChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            rows={1}
+            className={`flex-1 resize-none rounded-xl outline-none transition-colors border ${
+              isCompact ? "px-3 py-2 text-sm" : "px-3 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm"
+            } ${theme.inputInner || theme.inputBg || ""} ${theme.text} ${theme.inputFocus}`}
+            style={{ maxHeight: 120, minHeight: isCompact ? 36 : 40 }}
+          />
+        )}
+
+        {/* The picker input stays mounted so its ref survives the swap above */}
         <input
           ref={fileInputRef}
           type="file"
@@ -202,31 +255,145 @@ export default function FollowUpComposer({
           onChange={handleFileSelect}
           className="hidden"
         />
-        {/* Reminder button */}
-        <button
-          type="button"
-          title="Set follow-up reminder"
-          onClick={onReminderClick}
-          className={`flex-shrink-0 rounded-xl flex items-center justify-center cursor-pointer transition-colors ${
-            isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
-          } ${isDark
-            ? "text-gray-400 hover:text-purple-400 hover:bg-white/5"
-            : "text-gray-400 hover:text-purple-600 hover:bg-purple-50"
-          }`}
-        >
-          <FaClock className={isCompact ? "text-xs" : "text-xs sm:text-sm"} />
-        </button>
-        {/* Send button */}
-        <button
-          type="submit"
-          className={`flex-shrink-0 text-white rounded-xl flex items-center justify-center cursor-pointer transition-colors shadow-lg ${
-            isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
-          } ${isDark ? "bg-[#9E217B] hover:bg-[#b8268f]" : "bg-[#9E217B] hover:bg-[#8a1d6b]"}`}
-        >
-          <FaPaperPlane className={`ml-[-1px] ${isCompact ? "text-xs" : "text-xs sm:text-sm"}`} />
-        </button>
+
+        {recorder.recording || recorder.requesting ? (
+          <>
+            {/* Discard */}
+            <button
+              type="button"
+              onClick={recorder.cancel}
+              title="Discard recording"
+              aria-label="Discard recording"
+              className={`flex-shrink-0 rounded-xl flex items-center justify-center cursor-pointer transition-colors ${
+                isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
+              } ${isDark
+                ? "text-gray-400 hover:text-red-400 hover:bg-white/5"
+                : "text-gray-400 hover:text-red-600 hover:bg-red-50"
+              }`}
+            >
+              <FaTrash className={isCompact ? "text-xs" : "text-xs sm:text-sm"} />
+            </button>
+            {/* Stop and keep */}
+            <button
+              type="button"
+              onClick={handleStopRecording}
+              disabled={recorder.requesting}
+              title="Stop recording"
+              aria-label="Stop recording"
+              className={`flex-shrink-0 text-white rounded-xl flex items-center justify-center cursor-pointer transition-colors shadow-lg disabled:opacity-50 ${
+                isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
+              } ${isDark ? "bg-[#9E217B] hover:bg-[#b8268f]" : "bg-[#9E217B] hover:bg-[#8a1d6b]"}`}
+            >
+              <FaCheck className={isCompact ? "text-xs" : "text-xs sm:text-sm"} />
+            </button>
+          </>
+        ) : (
+          <>
+            {/* Attach button */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className={`flex-shrink-0 rounded-xl flex items-center justify-center cursor-pointer transition-colors relative ${
+                isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
+              } ${isDark
+                ? "text-gray-400 hover:text-blue-400 hover:bg-white/5"
+                : "text-gray-400 hover:text-blue-600 hover:bg-blue-50"
+              }`}
+              title="Attach files"
+            >
+              <FaPaperclip className={isCompact ? "text-xs" : "text-xs sm:text-sm"} />
+              {hasFiles && (
+                <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-blue-500 text-white text-[8px] font-bold rounded-full flex items-center justify-center">
+                  {pendingFiles.length}
+                </span>
+              )}
+            </button>
+            {/* Voice note button */}
+            {recorder.supported && (
+              <button
+                type="button"
+                onClick={recorder.start}
+                title="Record a voice note"
+                aria-label="Record a voice note"
+                className={`flex-shrink-0 rounded-xl flex items-center justify-center cursor-pointer transition-colors ${
+                  isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
+                } ${isDark
+                  ? "text-gray-400 hover:text-emerald-400 hover:bg-white/5"
+                  : "text-gray-400 hover:text-emerald-600 hover:bg-emerald-50"
+                }`}
+              >
+                <FaMicrophone className={isCompact ? "text-xs" : "text-xs sm:text-sm"} />
+              </button>
+            )}
+            {/* Reminder button */}
+            <button
+              type="button"
+              title="Set follow-up reminder"
+              onClick={onReminderClick}
+              className={`flex-shrink-0 rounded-xl flex items-center justify-center cursor-pointer transition-colors ${
+                isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
+              } ${isDark
+                ? "text-gray-400 hover:text-purple-400 hover:bg-white/5"
+                : "text-gray-400 hover:text-purple-600 hover:bg-purple-50"
+              }`}
+            >
+              <FaClock className={isCompact ? "text-xs" : "text-xs sm:text-sm"} />
+            </button>
+            {/* Send button */}
+            <button
+              type="submit"
+              className={`flex-shrink-0 text-white rounded-xl flex items-center justify-center cursor-pointer transition-colors shadow-lg ${
+                isCompact ? "w-9 h-9" : "w-10 h-10 sm:w-11 sm:h-11"
+              } ${isDark ? "bg-[#9E217B] hover:bg-[#b8268f]" : "bg-[#9E217B] hover:bg-[#8a1d6b]"}`}
+            >
+              <FaPaperPlane className={`ml-[-1px] ${isCompact ? "text-xs" : "text-xs sm:text-sm"}`} />
+            </button>
+          </>
+        )}
       </form>
     </div>
+  );
+}
+
+/* ── Pending Voice Note ─────────────────────────────────────────────────── */
+function PendingVoiceNote({
+  file,
+  onRemove,
+  isDark,
+}: {
+  file: PendingFile;
+  onRemove: (id: string) => void;
+  isDark: boolean;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const u = URL.createObjectURL(file.file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file.file]);
+
+  const resolveSrc = useCallback(async () => url, [url]);
+
+  return (
+    <VoiceNotePlayer
+      compact
+      seed={file.id}
+      durationSec={parseVoiceNoteDuration(file.file.name)}
+      resolveSrc={resolveSrc}
+      isDark={isDark}
+      trailing={
+        <button
+          type="button"
+          onClick={() => onRemove(file.id)}
+          title="Remove voice note"
+          aria-label="Remove voice note"
+          className="shrink-0 text-gray-400 hover:text-red-500 transition-colors cursor-pointer"
+        >
+          <FaTimes className="text-[10px]" />
+        </button>
+      }
+    />
   );
 }
 

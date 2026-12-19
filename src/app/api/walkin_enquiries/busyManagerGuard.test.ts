@@ -92,8 +92,9 @@ vi.mock("@/lib/visitChain", () => ({
 }));
 
 vi.mock("@/lib/walkInQueue", async () => {
-  // Real role bypass (Sales Managers skip the busy check while it is disabled),
-  // delegating to the mocked isManagerEligible for every other role.
+  // Real role-bypass logic (a no-op while SALES_MANAGER_BUSY_TRACKING_ENABLED
+  // is true — see lib/salesManagerAvailability.ts), delegating to the mocked
+  // isManagerEligible for every role.
   const { isBusyTrackingBypassedForRole } = await vi.importActual<
     typeof import("@/lib/salesManagerAvailability")
   >("@/lib/salesManagerAvailability");
@@ -275,20 +276,21 @@ describe("BUSY manager guard — POST /api/walkin_enquiries backend", () => {
     POST = mod.POST;
   });
 
-  // TEMPORARY (2026-12-08): Sales Manager busy tracking is disabled
-  // (lib/salesManagerAvailability.ts). The backend guard still applies to Site Heads.
+  // RE-ENABLED (2026-12-19): Sales Manager busy tracking
+  // (lib/salesManagerAvailability.ts) applies to Sales Managers again, same as
+  // it always has for Site Heads.
 
-  // Test 7a — SM that would be BUSY under the old rule is assigned immediately
-  it("[G7a] direct API POST to an SM with an open unsubmitted lead → assigned, not queued", async () => {
+  // Test 7a — a BUSY SM (open lead, Sales Manager Feedback form not yet
+  // submitted) is queued, not assigned, same as a BUSY Site Head.
+  it("[G7a] direct API POST to a BUSY SM with an open unsubmitted lead → queued, not assigned", async () => {
     mockGetSession.mockResolvedValueOnce(receptionistSession());
-    mockIsEligible.mockResolvedValue(false); // old rule: BUSY
+    mockIsEligible.mockResolvedValue(false); // BUSY
 
     const res = await POST(makeRequest());
     expect(res.status).toBe(201);
     const json = await res.json();
-    expect(json.assignmentStatus).toBe("assigned");
-    expect((globalThis as any).__queueInserted).toBe(false);
-    expect(mockIsEligible).not.toHaveBeenCalled();
+    expect(json.assignmentStatus).toBe("pending");
+    expect(mockIsEligible).toHaveBeenCalled();
   });
 
   // Test 7 — Direct API request to BUSY Site Head: backend eligibility check fires regardless
@@ -309,28 +311,31 @@ describe("BUSY manager guard — POST /api/walkin_enquiries backend", () => {
     expect(json.pendingSmName).toBe("Amit SM");
   });
 
-  // Test 8a — Two walk-ins to the same SM: both assigned, each its OWN lead row.
-  // The SM now holds two open leads; nothing is duplicated.
-  it("[G8a] two receptionist submissions to same SM → both assigned, two distinct inserts, no queue", async () => {
+  // Test 8a — Two walk-ins to the same SM: first lands while they're free and
+  // is assigned; the second finds them BUSY (lead's feedback form unsubmitted)
+  // and is queued instead — the same rule Site Heads already follow (G8).
+  it("[G8a] two receptionist submissions to same SM → first assigned, second queued while BUSY", async () => {
     const inserts: any[][] = [];
     const client = () => makeClient((sql, params) => {
       if (sql.includes("INSERT INTO walkin_enquiries")) { inserts.push(params); return { rows: [{ id: 700 + inserts.length }] }; }
       if (sql.includes("SELECT * FROM walkin_enquiries WHERE id")) return { rows: [{ id: 700 + inserts.length, organization_id: "org-test" }] };
     });
     mockTransaction.mockImplementation(async (fn: any) => fn(client()));
-    mockIsEligible.mockResolvedValue(false);
 
     mockGetSession.mockResolvedValueOnce(receptionistSession());
+    mockIsEligible.mockResolvedValueOnce(true); // free for the first submission
     const r1 = await (await POST(makeRequest({ name: "Client A", phone: "9000000001" }))).json();
+
     mockGetSession.mockResolvedValueOnce(receptionistSession());
+    mockIsEligible.mockResolvedValueOnce(false); // now BUSY (feedback form unsubmitted)
     const r2 = await (await POST(makeRequest({ name: "Client B", phone: "9000000002" }))).json();
 
     expect(r1.assignmentStatus).toBe("assigned");
-    expect(r2.assignmentStatus).toBe("assigned");
-    expect(inserts).toHaveLength(2);                       // one row per walk-in
+    expect(r2.assignmentStatus).toBe("pending");
+    // Both submissions still write a walkin_enquiries row; the second one is
+    // simply unassigned (Pending Assignment) until the SM frees up.
+    expect(inserts).toHaveLength(2);
     expect(inserts.map((p) => p[1])).toEqual(["9000000001", "9000000002"]);
-    expect(inserts.every((p) => p[33] === 99)).toBe(true); // both on the same SM
-    expect((globalThis as any).__queueInserted).toBe(false);
   });
 
   // Test 8 — Concurrent submissions: advisory lock + FIFO queue prevents double-assignment (Site Head)
@@ -376,14 +381,15 @@ describe("BUSY manager guard — POST /api/walkin_enquiries backend", () => {
     expect(mockIsEligible).toHaveBeenCalledOnce();
   });
 
-  it("[G9a] isManagerEligible is NOT called for Sales Managers; advisory lock still taken", async () => {
+  it("[G9a] isManagerEligible IS called for Sales Managers too; advisory lock taken", async () => {
     let locked = false;
     mockGetSession.mockResolvedValueOnce(receptionistSession());
+    mockIsEligible.mockResolvedValueOnce(true);
     mockTransaction.mockImplementationOnce(async (fn: any) =>
       fn(makeClient((sql) => { if (sql.includes("pg_advisory_xact_lock")) { locked = true; return { rows: [] }; } })));
 
     await POST(makeRequest());
-    expect(mockIsEligible).not.toHaveBeenCalled();
+    expect(mockIsEligible).toHaveBeenCalledOnce();
     expect(locked).toBe(true);
   });
 });

@@ -65,6 +65,19 @@ const real = (v: any) => (v && v !== "N/A" && v !== "Pending" ? v : null);
 const profileComplete = (p: any) =>
   !!(p.office_address && p.gst_number && p.rera_registration_no && p.owner_contact_person);
 
+/** Compute expiry timeline from a partner row. */
+function getExpiryInfo(p: Record<string, any>) {
+  const baseline = p.last_lead_at || p.assigned_sourcing_manager_at || p.created_at;
+  if (!baseline) return { daysLeft: 60, color: "green" as const, label: "60d left" };
+  const ms = Date.now() - new Date(baseline).getTime();
+  const daysSince = Math.floor(ms / 86_400_000);
+  const daysLeft = Math.max(0, 60 - daysSince);
+  if (p.status === "expired") return { daysLeft: 0, color: "gray" as const, label: "Expired" };
+  if (daysLeft > 30) return { daysLeft, color: "green" as const, label: `${daysLeft}d left` };
+  if (daysLeft > 10) return { daysLeft, color: "orange" as const, label: `${daysLeft}d left` };
+  return { daysLeft, color: "red" as const, label: `${daysLeft}d left` };
+}
+
 /** One partner row, as this table reads it. */
 type PartnerRow = Record<string, any>;
 
@@ -86,6 +99,7 @@ const COL_WIDTHS_MAP: Record<string, number> = {
   _profile: 68,
   status: 56,
   assigned_sourcing_manager_at: 88,
+  expiry_timeline: 80,
 };
 
 // The signed-in user is never passed in: "assigned to me" is resolved server-side
@@ -169,6 +183,7 @@ function AssignedChannelPartnersView({
     { key: "lead_count", label: "Leads", type: "number" },
     { key: "booking_count", label: "Bookings", type: "number" },
     { key: "_profile", label: "Profile" },
+    { key: "expiry_timeline", label: "Expiry Timeline" },
     { key: "status", label: "Status" },
     { key: "assigned_sourcing_manager_at", label: "Assigned On", type: "date" },
   ], []);
@@ -187,8 +202,13 @@ function AssignedChannelPartnersView({
     switch (colKey) {
       case "_profile":
         return profileComplete(row) ? "Complete" : "Incomplete";
-      case "status":
-        return row.status === "active" ? "Active" : "Inactive";
+      case "expiry_timeline":
+        return getExpiryInfo(row).label;
+      case "status": {
+        if (row.status !== "active") return "Inactive";
+        const ei = getExpiryInfo(row);
+        return ei.daysLeft <= 0 ? "Inactive" : "Active";
+      }
       case "lead_count":
         return String(Number(row.lead_count || 0));
       case "booking_count":
@@ -599,17 +619,37 @@ function AssignedChannelPartnersView({
                           )}
                         </td>
                       );
-                    case 'status':
+                    case 'expiry_timeline': {
+                      const ei = getExpiryInfo(p);
+                      const pillCls = ei.color === "green"
+                        ? "bg-emerald-500/15 text-emerald-500"
+                        : ei.color === "orange"
+                          ? "bg-amber-500/15 text-amber-600"
+                          : ei.color === "red"
+                            ? "bg-red-500/15 text-red-500"
+                            : isDark ? "bg-gray-500/20 text-gray-400" : "bg-gray-500/15 text-gray-500";
                       return (
                         <td key={col.key} className="px-3 py-3 whitespace-nowrap">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-semibold tracking-wide ${p.status === "active"
-                            ? isDark ? "bg-emerald-500/20 text-emerald-400" : "bg-emerald-500/10 text-emerald-700"
-                            : isDark ? "bg-gray-500/20 text-gray-400" : "bg-gray-500/10 text-gray-700"
-                            }`}>
-                            {p.status === "active" ? "Active" : "Inactive"}
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pillCls}`}>
+                            {ei.label}
                           </span>
                         </td>
                       );
+                    }
+                    case 'status': {
+                      const statusEi = getExpiryInfo(p);
+                      const isActive = p.status === "active" && statusEi.daysLeft > 0;
+                      return (
+                        <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-semibold tracking-wide ${isActive
+                            ? isDark ? "bg-emerald-500/20 text-emerald-400" : "bg-emerald-500/10 text-emerald-700"
+                            : isDark ? "bg-red-500/20 text-red-400" : "bg-red-500/10 text-red-700"
+                            }`}>
+                            {isActive ? "Active" : "Inactive"}
+                          </span>
+                        </td>
+                      );
+                    }
                     case 'assigned_sourcing_manager_at':
                       return <td key={col.key} className={cell}>{fmtDate(p.assigned_sourcing_manager_at) || dash(t)}</td>;
                     default:
@@ -732,58 +772,58 @@ function AssignedChannelPartnersView({
                           }).map((e: any) => {
                             const unreadCount = feedbackUnread.byLead[e.id] ?? 0;
                             return (
-                            <div key={e.id}
-                              onClick={() => { setFollowUpLeadId(e.id); setDetailTab("followups"); }}
-                              className={`relative rounded-xl p-4 border cursor-pointer transition-colors ${t.modalBlock} ${isDark ? "hover:border-[#d946a8]/40" : "hover:border-[#9E217B]/40"} ${unreadCount > 0 ? (isDark ? "border-red-500/40" : "border-red-400/50") : ""}`}
-                              style={t.modalBlockGl}
-                            >
-                              {unreadCount > 0 && (
-                                <span className="absolute top-3 right-3 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-bold">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                                  {unreadCount} new
-                                </span>
-                              )}
-                              <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
-                                <div>
-                                  <p className={`text-sm font-bold ${t.text}`}>
-                                    #{String(e.sr_no || e.id).padStart(3, "0")} · {e.client_name}
-                                  </p>
-                                  <p className={`text-[11px] ${t.textMuted}`}>
-                                    <FaPhone className="inline text-[8px] mr-1" />
-                                    {e.client_phone ? String(e.client_phone) : "No phone"}
-                                    {real(e.email) ? ` · ${e.email}` : ""}
-                                  </p>
-                                </div>
-                                <div className="text-right">
-                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${t.statusAssigned}`}>
-                                    {e.status || "Assigned"}
+                              <div key={e.id}
+                                onClick={() => { setFollowUpLeadId(e.id); setDetailTab("followups"); }}
+                                className={`relative rounded-xl p-4 border cursor-pointer transition-colors ${t.modalBlock} ${isDark ? "hover:border-[#d946a8]/40" : "hover:border-[#9E217B]/40"} ${unreadCount > 0 ? (isDark ? "border-red-500/40" : "border-red-400/50") : ""}`}
+                                style={t.modalBlockGl}
+                              >
+                                {unreadCount > 0 && (
+                                  <span className="absolute top-3 right-3 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-bold">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                    {unreadCount} new
                                   </span>
-                                  <p className={`text-[10px] mt-1 ${t.textFaint}`}>{fmtDate(e.created_at)}</p>
-                                </div>
-                              </div>
-                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                {([
-                                  ["Preferred Location", e.preferred_location],
-                                  ["Budget", real(e.budget)],
-                                  ["Configuration", real(e.configuration)],
-                                  ["Purpose", real(e.purpose)],
-                                  ["City", e.city],
-                                  ["Pin Code", e.pin_code],
-                                  ["Sales Owner", e.assigned_to],
-                                  ["Logged By", e.assigned_receptionist],
-                                ] as [string, any][]).map(([label, value]) => (
-                                  <div key={label}>
-                                    <p className={`text-[10px] ${t.textFaint}`}>{label}</p>
-                                    <p className={`text-[11px] font-semibold ${t.text}`}>
-                                      {value ? String(value) : <span className={t.textFaint}>N/A</span>}
+                                )}
+                                <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
+                                  <div>
+                                    <p className={`text-sm font-bold ${t.text}`}>
+                                      #{String(e.sr_no || e.id).padStart(3, "0")} · {e.client_name}
+                                    </p>
+                                    <p className={`text-[11px] ${t.textMuted}`}>
+                                      <FaPhone className="inline text-[8px] mr-1" />
+                                      {e.client_phone ? String(e.client_phone) : "No phone"}
+                                      {real(e.email) ? ` · ${e.email}` : ""}
                                     </p>
                                   </div>
-                                ))}
+                                  <div className="text-right">
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${t.statusAssigned}`}>
+                                      {e.status || "Assigned"}
+                                    </span>
+                                    <p className={`text-[10px] mt-1 ${t.textFaint}`}>{fmtDate(e.created_at)}</p>
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                  {([
+                                    ["Preferred Location", e.preferred_location],
+                                    ["Budget", real(e.budget)],
+                                    ["Configuration", real(e.configuration)],
+                                    ["Purpose", real(e.purpose)],
+                                    ["City", e.city],
+                                    ["Pin Code", e.pin_code],
+                                    ["Sales Owner", e.assigned_to],
+                                    ["Logged By", e.assigned_receptionist],
+                                  ] as [string, any][]).map(([label, value]) => (
+                                    <div key={label}>
+                                      <p className={`text-[10px] ${t.textFaint}`}>{label}</p>
+                                      <p className={`text-[11px] font-semibold ${t.text}`}>
+                                        {value ? String(value) : <span className={t.textFaint}>N/A</span>}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+                                <p className={`text-[10px] font-medium mt-2 text-right ${isDark ? "text-[#d946a8]/70" : "text-[#9E217B]/70"}`}>
+                                  View activity →
+                                </p>
                               </div>
-                              <p className={`text-[10px] font-medium mt-2 text-right ${isDark ? "text-[#d946a8]/70" : "text-[#9E217B]/70"}`}>
-                                View activity →
-                              </p>
-                            </div>
                             );
                           })}
                           {detail.truncated.enquiries && (

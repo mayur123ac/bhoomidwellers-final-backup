@@ -183,15 +183,20 @@ export default function ChannelPartnerFormModal({
   const [salesManagersLoading, setSalesManagersLoading] = useState(true);
   const [salesManagersError, setSalesManagersError] = useState<string | null>(null);
 
-  // ── Duplicate phone check ──
+  // ── Duplicate check (phone, or name + company) ──
   // channel_partners.id is what the commission engine attributes leads and
-  // bookings to, so a second row for a number that already exists splits one
-  // partner's history in two. Checked while the number is being typed, so it is a
-  // red error on the field rather than a rejection after filling the whole form.
+  // bookings to, so a second row for a partner who already exists splits their
+  // history in two. Checked while Name, Company Name or Phone are being typed,
+  // so it is a red warning on the form rather than a rejection after filling
+  // the whole thing — or worse, a silent duplicate the registry never surfaces.
+  // `matchedBy` on the response tells phone-key matches (strong, mergeable)
+  // apart from name/company matches (weaker signal — common names exist — so
+  // merging isn't offered, only the warning).
   const [dupCheck, setDupCheck] = useState<any>(null);
   const [dupChecking, setDupChecking] = useState(false);
   // Set only when the operator confirms the prompt; sent as allow_merge so the
-  // server tops up the existing partner instead of refusing.
+  // server tops up the existing partner instead of refusing. Only meaningful
+  // for a phone match — the server has no name-based dedup to merge into.
   const [mergeConfirmed, setMergeConfirmed] = useState(false);
 
   // ── Pincode auto-fill ──
@@ -319,13 +324,20 @@ export default function ChannelPartnerFormModal({
     [salesManagers]
   );
 
-  // Debounced so a number typed at speed costs one request, not ten. `exclude_id`
-  // keeps a partner's own number from being flagged while editing them.
+  // Debounced so typing at speed costs one request, not ten. `exclude_id` keeps a
+  // partner's own record from being flagged while editing them. Runs off Phone
+  // (once it's a full 10 digits) OR Name (once it's more than a stray first
+  // letter) — whichever the operator has filled in first; the server checks
+  // phone first and only falls back to name+company if that comes up empty.
   useEffect(() => {
     if (!isOpen) { setDupCheck(null); return; }
     const digits = form.phone.replace(/\D/g, "");
-    if (digits.length < 10) {
-      // A partial number is not "available" — it simply hasn't been asked yet.
+    const name = form.name.trim();
+    const company = form.company_name.trim();
+    const hasPhone = digits.length === 10;
+    const hasName = name.length >= 2;
+    if (!hasPhone && !hasName) {
+      // Nothing typed yet that's worth asking about.
       setDupCheck(null);
       setDupChecking(false);
       setMergeConfirmed(false);
@@ -335,13 +347,16 @@ export default function ChannelPartnerFormModal({
     setDupChecking(true);
     const timer = setTimeout(async () => {
       try {
-        const p = new URLSearchParams({ phone: digits });
+        const p = new URLSearchParams();
+        if (hasPhone) p.set("phone", digits);
+        if (hasName) p.set("name", name);
+        if (company) p.set("company_name", company);
         if (isEdit && partner?.id) p.set("exclude_id", String(partner.id));
         const res = await fetch(`/api/channel-partners/phone-check?${p.toString()}`);
         const json = await res.json();
         if (cancelled) return;
         setDupCheck(res.ok && json.success ? json : null);
-        // Changing the number invalidates any prior confirmation — the operator
+        // Changing the fields invalidates any prior confirmation — the operator
         // agreed to update one specific partner, not whichever comes next.
         if (!(res.ok && json.success && json.exists)) setMergeConfirmed(false);
       } catch {
@@ -353,7 +368,7 @@ export default function ChannelPartnerFormModal({
       }
     }, 400);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [isOpen, form.phone, isEdit, partner?.id]);
+  }, [isOpen, form.phone, form.name, form.company_name, isEdit, partner?.id]);
 
   // Pincode → city + territory owner. Debounced like the phone check.
   useEffect(() => {
@@ -484,16 +499,35 @@ export default function ChannelPartnerFormModal({
   const assignmentRequired = false;
   const assignmentError: string | null = null;
 
-  // ── Duplicate phone ──
-  // Blocks the save. Cleared only by changing the number or by explicitly choosing
-  // to update the existing partner instead, which is a different operation and is
-  // labelled as one.
-  const duplicatePhone = !!(dupCheck?.exists && !mergeConfirmed);
-  const duplicateError = duplicatePhone
+  // ── Duplicate phone / duplicate name+company ──
+  // Both block the save. The phone match is cleared only by changing the number
+  // or by explicitly choosing to update the existing partner instead (a
+  // different operation, labelled as one). The name+company match has no such
+  // shortcut — the server has no name-based dedup to merge into — so it only
+  // clears when the operator changes what they typed.
+  const duplicatePhone = !!(dupCheck?.exists && dupCheck?.matchedBy === "phone" && !mergeConfirmed);
+  const duplicateNameMatch = !!(dupCheck?.exists && dupCheck?.matchedBy === "name");
+  const phoneDuplicateError = duplicatePhone
     ? (dupCheck.partner
       ? `This Channel Partner phone number already exists — registered to "${dupCheck.partner.name}".`
       : "This Channel Partner phone number already exists.")
     : null;
+  const nameDuplicateError = duplicateNameMatch
+    ? (dupCheck.partner
+      ? `A Channel Partner already exists with this name${dupCheck.partner.company_name ? ` and company ("${dupCheck.partner.name}", ${dupCheck.partner.company_name})` : ` ("${dupCheck.partner.name}")`
+      } — assigned to ${dupCheck.partner.assigned_sourcing_manager_name || "no one yet"}. This partner will not be registered again.`
+      // Owned by a different Sourcing Manager, so RBAC hides their identity from
+      // this operator — but hiding that it's owned at all would let a Sourcing
+      // Manager re-register a colleague's CP as their own, which is exactly the
+      // poaching this check exists to stop. Say so plainly even without a name.
+      : dupCheck.ownedByOther
+        ? "This Channel Partner is already registered — and assigned to another Sourcing Manager. It cannot be registered again under you; ask an Admin if you believe this is a different partner."
+        : "A Channel Partner already exists with this name. This partner will not be registered again.")
+    : null;
+  // Combined, for the submit-blocking check below — the field-level messages
+  // above are what the operator actually sees; this just needs to be non-null
+  // when either one is.
+  const duplicateError = phoneDuplicateError || nameDuplicateError;
 
   const blockingError = nameError || rateError || officeVisitError || assignmentError || duplicateError;
   const canSubmit = !busy && allowed && !blockingError;
@@ -677,9 +711,9 @@ export default function ChannelPartnerFormModal({
         />
       </div>
 
-      {duplicateError ? (
+      {phoneDuplicateError ? (
         <>
-          <p className="text-[10px] mt-1 font-bold text-red-500">{duplicateError}</p>
+          <p className="text-[10px] mt-1 font-bold text-red-500">{phoneDuplicateError}</p>
           {/* A dead end would just make the operator invent a fake number. Where the
               partner is one they may act on, updating that record is offered as the
               deliberate alternative — the same top-up the registry backlog needs. */}
@@ -865,7 +899,7 @@ export default function ChannelPartnerFormModal({
           >
             <div className="flex items-start justify-between mb-5">
               <div>
-                <h2 className={`text-lg font-bold ${t.text}`}>{title}</h2>
+                <h4 className={`sm:text-[18px] text-lg font-bold ${t.text}`}>{title}</h4>
                 {isEdit ? (
                   <p className={`text-[11px] mt-0.5 ${t.textMuted}`}>
                     {partner!.name}
@@ -933,14 +967,23 @@ export default function ChannelPartnerFormModal({
               <div className="sm:col-span-2">
                 <label className={labelCls}>CP Name *</label>
                 <input type="text" value={form.name} onChange={e => set({ name: e.target.value })}
-                  className={`${inputCls} ${nameError && form.name !== "" ? "border-red-500" : ""}`}
+                  className={`${inputCls} ${(nameError && form.name !== "") || duplicateNameMatch ? "border-red-500" : ""}`}
                   placeholder="Full name of Channel Partner" />
+                {nameDuplicateError && (
+                  <p className="text-[10px] mt-1 font-bold text-red-500">
+                    CP already exists{dupCheck?.partner
+                      ? ` — "${dupCheck.partner.name}"${dupCheck.partner.company_name ? ` (${dupCheck.partner.company_name})` : ""}, assigned to ${dupCheck.partner.assigned_sourcing_manager_name || "no one yet"}.`
+                      : dupCheck?.ownedByOther
+                        ? " — already registered to another Sourcing Manager."
+                        : "."} This CP will not be assigned again — ask an Admin if you believe this is a different partner.
+                  </p>
+                )}
               </div>
 
               <div>
                 <label className={labelCls}>CP Company Name</label>
                 <input type="text" value={form.company_name} onChange={e => set({ company_name: e.target.value })}
-                  className={inputCls} placeholder="Company / firm" />
+                  className={`${inputCls} ${duplicateNameMatch ? "border-red-500" : ""}`} placeholder="Company / firm" />
               </div>
 
               {phoneField}

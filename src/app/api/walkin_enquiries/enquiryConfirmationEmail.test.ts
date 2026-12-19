@@ -94,8 +94,9 @@ vi.mock("@/lib/visitChain", () => ({
 }));
 
 vi.mock("@/lib/walkInQueue", async () => {
-  // Real role bypass (Sales Managers skip the busy check while it is disabled),
-  // delegating to the mocked isManagerEligible for every other role.
+  // Real role-bypass logic (a no-op while SALES_MANAGER_BUSY_TRACKING_ENABLED
+  // is true — see lib/salesManagerAvailability.ts), delegating to the mocked
+  // isManagerEligible for every role.
   const { isBusyTrackingBypassedForRole } = await vi.importActual<
     typeof import("@/lib/salesManagerAvailability")
   >("@/lib/salesManagerAvailability");

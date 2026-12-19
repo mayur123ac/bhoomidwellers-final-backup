@@ -8,6 +8,8 @@ import { useCrmTheme } from "@/lib/hooks/useCrmTheme";
 import { useOrgName } from "@/lib/hooks/useOrgName";
 import { buildTheme } from "@/lib/crmTheme";
 import { motion, AnimatePresence } from "framer-motion";
+import { useRealtimeOrg } from "@/lib/supabase/useRealtimeOrg";
+import CpReassignmentToast, { type CpReassignmentNotification } from "@/components/CpReassignmentToast";
 
 // Using Io5 for a consistent, recognizable, system-style icon family
 import {
@@ -93,6 +95,75 @@ export default function SourcingManagerDashboard() {
     }
   }, []);
 
+  // ── CP reassignment live toasts (realtime + polling fallback) ──
+  const [cpToasts, setCpToasts] = useState<CpReassignmentNotification[]>([]);
+  const dismissToast = useCallback((id: string) => {
+    setCpToasts(prev => prev.filter(n => n.id !== id));
+  }, []);
+  const seenCpToastIds = useRef<Set<string>>(new Set());
+
+  const addCpToast = useCallback((key: string, toast: CpReassignmentNotification) => {
+    if (seenCpToastIds.current.has(key)) return;
+    seenCpToastIds.current.add(key);
+    setCpToasts(prev => [...prev, toast]);
+  }, []);
+
+  // Realtime: instant delivery when Supabase channel is connected
+  const realtimeEvents = useMemo(() => ({
+    "cp.reassigned": (payload: Record<string, unknown>) => {
+      const myId = user?._id ?? user?.id;
+      const newSmId = payload.newSmId as number | null;
+      if (!myId || !newSmId || String(newSmId) !== String(myId)) return;
+      const key = `rt-${payload.cpId}-${payload.oldSmId}`;
+      addCpToast(key, {
+        id: `cp-reassign-${payload.cpId}-${Date.now()}`,
+        cpName: (payload.cpName as string) || "Unknown CP",
+        oldSmName: (payload.oldSmName as string) || null,
+        newSmName: (payload.newSmName as string) || user?.name || "You",
+        timestamp: Date.now(),
+      });
+      fetchPartners();
+      setPartnersVersion(v => v + 1);
+    },
+  }), [user, fetchPartners, addCpToast]);
+
+  useRealtimeOrg({
+    organizationId: user?.org || null,
+    events: realtimeEvents,
+    enabled: !!user?.org,
+  });
+
+  // Polling fallback: picks up reassignments even if realtime misses them
+  useEffect(() => {
+    if (!user?.org) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch("/api/channel-partners/recent-reassignments");
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        if (!json.success || !Array.isArray(json.data)) return;
+        for (const r of json.data) {
+          const key = `poll-${r.cp_id}`;
+          addCpToast(key, {
+            id: `cp-reassign-poll-${r.cp_id}-${Date.now()}`,
+            cpName: r.cp_name || "Unknown CP",
+            oldSmName: r.assigned_by ? `Assigned by ${r.assigned_by}` : null,
+            newSmName: r.new_sm_name || user?.name || "You",
+            timestamp: new Date(r.assigned_sourcing_manager_at).getTime(),
+          });
+        }
+        if (json.data.length > 0 && !cancelled) {
+          fetchPartners();
+          setPartnersVersion(v => v + 1);
+        }
+      } catch { /* non-blocking */ }
+    };
+    const timer = setInterval(poll, 8000);
+    const initialDelay = setTimeout(poll, 3000);
+    return () => { cancelled = true; clearInterval(timer); clearTimeout(initialDelay); };
+  }, [user?.org, user?.name, fetchPartners, addCpToast]);
+
   /* PERF: a `currentTime` state was ticked here once a second and never read by
      anything — the header's live clock is HeaderClock, which owns its own tick.
      It re-rendered this whole page every second, and with it CP Enquiries and
@@ -146,6 +217,13 @@ export default function SourcingManagerDashboard() {
     .filter(p => Number(p.lead_count || 0) > 0)
     .sort((a, b) => Number(b.lead_count || 0) - Number(a.lead_count || 0))
     .slice(0, 5);
+  const expiringCps = parsed.filter(p => {
+    if (p.status !== "active") return false;
+    const baseline = p.last_lead_at || p.assigned_sourcing_manager_at || p.created_at;
+    if (!baseline) return false;
+    const daysSince = Math.floor((Date.now() - new Date(baseline).getTime()) / 86_400_000);
+    return daysSince >= 50 && daysSince < 60;
+  });
 
   // ── Theme Design Tokens ──
   const bgApp = isDark ? "bg-[#000000]" : "bg-[#F5F5F7]";
@@ -339,6 +417,23 @@ export default function SourcingManagerDashboard() {
                   <p className={`text-xs md:text-sm ${textSecondary}`}>Your Channel Partner activity overview.</p>
                 </div>
                 <div className="flex items-center gap-2">
+                  {/* TODO: remove test button */}
+                  <button
+                    onClick={() => {
+                      const id = `test-${Date.now()}`;
+                      setCpToasts(prev => [...prev, {
+                        id,
+                        cpName: "Sagar (Happy Hector)",
+                        oldSmName: "Rahul Sharma",
+                        newSmName: user?.name || "You",
+                        timestamp: Date.now(),
+                      }]);
+                    }}
+                    className={`w-8 h-8 md:w-9 md:h-9 flex items-center justify-center rounded-full transition-colors text-[10px] font-bold ${bgSubtle}`}
+                    title="Test notification"
+                  >
+                    🔔
+                  </button>
                   <button onClick={fetchPartners} className={`w-8 h-8 md:w-9 md:h-9 flex items-center justify-center rounded-full transition-colors ${bgSubtle}`}>
                     <IoRefreshOutline size={16} />
                   </button>
@@ -371,6 +466,21 @@ export default function SourcingManagerDashboard() {
                   </div>
                 ))}
               </div>
+
+              {/* Expiring CPs danger banner */}
+              {expiringCps.length > 0 && (
+                <button
+                  onClick={() => setActiveTab("my-cps")}
+                  className="w-full mb-4 rounded-2xl px-5 py-3 text-left cursor-pointer transition-colors bg-red-500/10 border border-red-500/30 hover:bg-red-500/15"
+                >
+                  <p className="text-sm font-bold text-red-500">
+                    {"\u26A0\uFE0F"} {expiringCps.length} CP{expiringCps.length > 1 ? "s" : ""} expiring soon
+                  </p>
+                  <p className={`text-xs mt-0.5 ${textSecondary}`}>
+                    {expiringCps.map(c => c.name).join(", ")} — no leads generated. Tap to view.
+                  </p>
+                </button>
+              )}
 
               {/* Detail Panels */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
@@ -520,6 +630,7 @@ export default function SourcingManagerDashboard() {
         onConfirm={handleLogout}
       />
       <PushNotificationInit user={user} />
+      <CpReassignmentToast notifications={cpToasts} onDismiss={dismissToast} isDark={isDark} />
     </div>
   );
 }

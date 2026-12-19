@@ -45,6 +45,8 @@ import PermanentLeadDeleteDialog from "@/components/PermanentLeadDeleteDialog";
 import BulkDeleteLeadsDialog from "@/components/BulkDeleteLeadsDialog";
 import LogoutConfirmDialog from "@/components/LogoutConfirmDialog";
 import PushNotificationInit from "@/components/PushNotificationInit";
+import { useRealtimeOrg } from "@/lib/supabase/useRealtimeOrg";
+import CpReassignmentToast, { type CpReassignmentNotification } from "@/components/CpReassignmentToast";
 import LoanDealView from "@/components/LoanDealView";
 import ChannelPartnerListView from "@/components/ChannelPartnerListView";
 import CpChatPanel from "@/components/CpChatPanel";
@@ -872,6 +874,32 @@ function AdminAtlasDashboardContent() {
   // after this flag flips to true trigger transient toasts.
   const popupFeedInitialized = useRef(false);
   const [notifCount, setNotifCount] = useState(0);
+
+  // ── CP reassignment live toasts ──
+  const [cpToasts, setCpToasts] = useState<CpReassignmentNotification[]>([]);
+  const dismissCpToast = useCallback((id: string) => {
+    setCpToasts(prev => prev.filter(n => n.id !== id));
+  }, []);
+  const cpRealtimeEvents = useMemo(() => ({
+    "cp.reassigned": (payload: Record<string, unknown>) => {
+      setCpToasts(prev => [
+        ...prev,
+        {
+          id: `cp-reassign-${payload.cpId}-${Date.now()}`,
+          cpName: (payload.cpName as string) || "Unknown CP",
+          oldSmName: (payload.oldSmName as string) || null,
+          newSmName: (payload.newSmName as string) || "Unknown",
+          timestamp: Date.now(),
+        },
+      ]);
+    },
+  }), []);
+  useRealtimeOrg({
+    organizationId: user?.org || null,
+    events: cpRealtimeEvents,
+    enabled: !!user?.org,
+  });
+
   const theme = useMemo(() => buildTheme(isDark), [isDark]);
   const { overdueReminders, visible: showOverduePopup, dismissAll: dismissOverduePopup, markComplete: markReminderComplete, pushReminder } = useOverdueReminders();
   const { managers, receptionists, siteHeads, allLeads, followUps, isLoading, refetch, appendFollowUp, reconcileFollowUp, removeFollowUp, mergeLeadFollowUps } = useAdminData(pushReminder);
@@ -1580,6 +1608,7 @@ function AdminAtlasDashboardContent() {
         onConfirm={handleLogout}
       />
       <PushNotificationInit user={user} />
+      <CpReassignmentToast notifications={cpToasts} onDismiss={dismissCpToast} isDark={isDark} />
     </div>
   );
 }

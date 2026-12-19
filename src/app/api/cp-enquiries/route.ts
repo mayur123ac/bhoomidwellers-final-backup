@@ -69,6 +69,13 @@ const CP_PHONE_FIELDS_STANDALONE = ["partner_phone"];
 const SELECT_SQL_LEAD_PRIMARY = `
   SELECT
     w.id, w.sr_no, w.created_at, w.enquiry_date, w.status,
+    -- Current deal stage: highest stage reached by this lead.
+    -- Uses idx_dsh_lead_ordinal(lead_id, stage_ordinal DESC) — indexed.
+    (SELECT dsh.stage
+       FROM deal_stage_history dsh
+      WHERE dsh.lead_id = w.id
+      ORDER BY dsh.stage_ordinal DESC
+      LIMIT 1) AS current_deal_stage,
     w.name  AS client_name,
     w.phone AS client_phone,
     w.alt_phone, w.email, w.address,
@@ -131,6 +138,13 @@ const SELECT_SQL_CP_PRIMARY = `
     w.id, w.sr_no,
     COALESCE(w.created_at, cp.created_at) AS created_at,
     w.enquiry_date, w.status,
+    -- Current deal stage: highest stage reached by this lead. NULL (and so no
+    -- stage shown) for a CP row with no matching enquiry, since w.id is NULL.
+    (SELECT dsh.stage
+       FROM deal_stage_history dsh
+      WHERE dsh.lead_id = w.id
+      ORDER BY dsh.stage_ordinal DESC
+      LIMIT 1) AS current_deal_stage,
     w.name  AS client_name,
     w.phone AS client_phone,
     w.alt_phone, w.email, w.address,
@@ -216,7 +230,9 @@ const SELECT_SQL_CP_STANDALONE = `
     slm.email    AS sales_manager_email,
     slm.whatsapp_number AS sales_manager_phone,
     cp.registered_by_user_id,
-    reg.name AS registered_by_name
+    reg.name AS registered_by_name,
+    (SELECT MAX(w2.created_at) FROM walkin_enquiries w2
+      WHERE w2.channel_partner_id = cp.id AND w2.organization_id = cp.organization_id) AS last_lead_at
   FROM channel_partners cp
   LEFT JOIN users sm
     ON sm.id = cp.assigned_sourcing_manager_id

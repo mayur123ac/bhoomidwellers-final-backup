@@ -20,6 +20,27 @@ import { query, transaction } from "@/lib/db";
 export const FAILED_LOGIN_THRESHOLD = 5;
 export const FAILED_LOGIN_WINDOW_MINUTES = 15;
 
+/**
+ * Master switch for blocking sign-ins after repeated failures.
+ *
+ * false (current) — login attempts are UNLIMITED. checkLoginRateLimit() returns
+ * null without touching the database, so no attempt is ever answered with a 429.
+ *
+ * Disabled deliberately on 2026-12-19 at the business's request. What this gives
+ * up is the only automated brake on password guessing: an attacker can now make
+ * unlimited attempts against any account, at whatever rate the network allows,
+ * and nothing in the application will slow them down.
+ *
+ * What still works, and is now the ONLY defence:
+ *   - every failure is still recorded in failed_login_attempts
+ *   - the burst alert email still fires at FAILED_LOGIN_THRESHOLD (see
+ *     recordFailedLogin) so the account holder is told someone is guessing
+ *
+ * Detection without prevention. Set this back to true to restore blocking —
+ * nothing else needs to change, both thresholds and both call sites are intact.
+ */
+export const LOGIN_RATE_LIMIT_ENABLED = false;
+
 /** How long a "Was this you?" link stays usable. */
 const DEVICE_CONFIRM_TTL_HOURS = 72;
 
@@ -233,6 +254,13 @@ export async function checkLoginRateLimit(
   identifier: string,
   ip?: string,
 ): Promise<{ blocked: true; retryAfterSeconds: number; reason: "identifier" | "ip" } | null> {
+  // Unlimited attempts: return before any DB work. Skipping the probe INSERT
+  // also skips both advisory locks, which were serializing every concurrent
+  // sign-in behind a shared NAT — so this path is strictly faster.
+  // recordFailedLogin() handles the missing probe row on its own (it falls back
+  // to a fresh INSERT), so failure tracking and the burst alert are unaffected.
+  if (!LOGIN_RATE_LIMIT_ENABLED) return null;
+
   const clean = identifier.trim().toLowerCase().slice(0, 255);
   const cleanIp = ip ? ip.split(",")[0].trim().slice(0, 64) : null;
 

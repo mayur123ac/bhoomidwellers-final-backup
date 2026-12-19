@@ -17,7 +17,7 @@
 // header here is prefixed CP / Client so a row can never be misread.
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FaSearch, FaTimes, FaUserTie, FaExchangeAlt, FaHandshake, FaEllipsisV, FaTrash, FaPen, FaSlidersH } from "react-icons/fa";
+import { FaSearch, FaTimes, FaUserTie, FaExchangeAlt, FaHandshake, FaEllipsisV, FaTrash, FaPen, FaSlidersH, FaUndo } from "react-icons/fa";
 import SearchableSelect, { SelectOption } from "./SearchableSelect";
 import ColumnFilterDropdown, { FilterableColumnHeader, useColumnFilters, type FilterableColumn } from "@/components/ColumnFilterDropdown";
 import { useTablePreferences, SR_NO_KEY, type TableColumnDef } from "@/hooks/useTablePreferences";
@@ -97,7 +97,8 @@ const COLUMN_BAR_WIDTHS: Record<string, number> = {
   "CP Phone": 84, "Office Address": 150, "Primary Contact": 96, GST: 108, RERA: 96,
   "CP City": 62, "CP Pin": 48, "Client Name": 104, "Client Phone": 84, "Alt Phone": 84,
   "Client Email": 128, "Preferred Location": 108, Budget: 70, Requirement: 96,
-  "Registered By": 96, "Sourcing Manager": 96, "Sales Manager": 96, Status: 62,
+  "Registered By": 96, "Sourcing Manager": 96, "Sales Manager": 96, "Expiry Timeline": 80, Status: 62,
+  "Deal Stage": 78,
 };
 
 const requirementOf = (r: EnquiryRowData) => {
@@ -134,6 +135,8 @@ const FILTERABLE_COLS_FULL: TableColumnDef[] = [
   { key: "registered_by", label: "Registered By" },
   { key: "sourcing_manager", label: "Sourcing Manager" },
   { key: "sales_manager", label: "Sales Manager" },
+  // "status" here is the lead's deal stage (Fresh → … → Booked), not the CP's
+  // own active/inactive state — see getDisplayValue's standalone branch.
   { key: "status", label: "Status" },
 ];
 
@@ -148,14 +151,43 @@ const FILTERABLE_COLS_STANDALONE: TableColumnDef[] = [
   { key: "rera", label: "RERA" },
   { key: "cp_city", label: "CP City" },
   { key: "cp_pin", label: "CP Pin" },
+  { key: "expiry_timeline", label: "Expiry Timeline" },
   { key: "registered_by", label: "Registered By" },
   { key: "sourcing_manager", label: "Sourcing Manager" },
   { key: "sales_manager", label: "Sales Manager" },
   { key: "status", label: "Status" },
 ];
 
-/** Map a row + column key to the display string shown in the filter dropdown. */
-const getDisplayValue = (row: EnquiryRowData, colKey: string): string => {
+function getCpExpiryInfo(r: EnquiryRowData) {
+  const baseline = r.last_lead_at || r.assigned_sourcing_manager_at || r.created_at;
+  if (!baseline) return { daysLeft: 60, color: "green" as const, label: "60d left" };
+  const ms = Date.now() - new Date(baseline).getTime();
+  const daysSince = Math.floor(ms / 86_400_000);
+  const daysLeft = Math.max(0, 60 - daysSince);
+  const status = r.cp_status || r.status;
+  if (status === "expired") return { daysLeft: 0, color: "gray" as const, label: "Expired" };
+  if (daysLeft > 30) return { daysLeft, color: "green" as const, label: `${daysLeft}d left` };
+  if (daysLeft > 10) return { daysLeft, color: "orange" as const, label: `${daysLeft}d left` };
+  return { daysLeft, color: "red" as const, label: `${daysLeft}d left` };
+}
+
+// 6 stages: Fresh → Contacted → Site Visit → Negotiation → Sales → Booked.
+// Mirrors STAGE_STYLES in Enquiryoverviewsection.tsx so a lead's stage reads
+// the same color here as it does on the main leads table.
+const DEAL_STAGE_STYLES: Record<string, { dark: string; light: string }> = {
+  Fresh: { dark: "bg-white/[0.05] text-gray-400 border-white/15", light: "bg-gray-50 text-gray-500 border-gray-200" },
+  Contacted: { dark: "bg-blue-500/10 text-blue-300 border-blue-500/30", light: "bg-blue-50 text-blue-700 border-blue-200" },
+  "Site Visit": { dark: "bg-orange-500/10 text-orange-300 border-orange-500/30", light: "bg-orange-50 text-orange-700 border-orange-200" },
+  Negotiation: { dark: "bg-amber-500/10 text-amber-300 border-amber-500/30", light: "bg-amber-50 text-amber-700 border-amber-200" },
+  Sales: { dark: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30", light: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  Booked: { dark: "bg-violet-500/10 text-violet-300 border-violet-500/30", light: "bg-violet-50 text-violet-700 border-violet-200" },
+};
+
+/** Map a row + column key to the display string shown in the filter dropdown.
+ *  `standalone` distinguishes the pure-CP-registry table (where "status" means
+ *  the partner's own active/inactive/expired state) from the lead-linked table
+ *  (where "status" means the lead's current deal stage). */
+const getDisplayValue = (row: EnquiryRowData, colKey: string, standalone = false): string => {
   switch (colKey) {
     case "lead_no": return row.sr_no || row.id ? `#${String(row.sr_no || row.id).padStart(3, "0")}` : "";
     case "created_at": return fmtDate(row.created_at) || "";
@@ -178,7 +210,18 @@ const getDisplayValue = (row: EnquiryRowData, colKey: string): string => {
     case "registered_by": return row.registered_by_name || "";
     case "sourcing_manager": return row.sourcing_manager_name || "";
     case "sales_manager": return row.sales_manager_name || "";
-    case "status": return row.cp_status || row.status || "Active";
+    case "expiry_timeline": return getCpExpiryInfo(row).label;
+    case "status": {
+      if (!standalone) {
+        // Lead-linked table: this is the lead's deal stage, not the CP's own
+        // status. A CP row with no matching enquiry (w.id null) has no stage.
+        return row.id ? (row.current_deal_stage || "Fresh") : "";
+      }
+      const rawSt = (row.cp_status || row.status || "active").toLowerCase();
+      if (rawSt !== "active") return "Inactive";
+      const ei = getCpExpiryInfo(row);
+      return ei.daysLeft <= 0 ? "Inactive" : "Active";
+    }
     default: return "";
   }
 };
@@ -214,7 +257,7 @@ const EnquiryRow = React.memo(function EnquiryRow({
   /** Toggle the kebab menu for this row. */
   onMenuToggle?: (row: EnquiryRowData, e: React.MouseEvent) => void;
   /** Fire an action from the kebab menu. */
-  onAction?: (row: EnquiryRowData, action: "reassign" | "delete" | "edit") => void;
+  onAction?: (row: EnquiryRowData, action: "reassign" | "delete" | "edit" | "reactivate") => void;
   /** Ordered visible columns from useTablePreferences. */
   orderedVisibleCols: TableColumnDef[];
   /** Sr. No. value helper from useTablePreferences. */
@@ -303,14 +346,53 @@ const EnquiryRow = React.memo(function EnquiryRow({
                 )}
               </td>
             );
-          case "status":
+          case "expiry_timeline": {
+            const ei = getCpExpiryInfo(r);
+            const pillCls = ei.color === "green"
+              ? "bg-emerald-500/15 text-emerald-500"
+              : ei.color === "orange"
+                ? "bg-amber-500/15 text-amber-600"
+                : ei.color === "red"
+                  ? "bg-red-500/15 text-red-500"
+                  : isDark ? "bg-gray-500/20 text-gray-400" : "bg-gray-500/15 text-gray-500";
             return (
               <td key={col.key} className="px-3 py-3 whitespace-nowrap">
-                <span className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${t.statusAssigned}`}>
-                  {r.cp_status || r.status || "Active"}
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pillCls}`}>
+                  {ei.label}
                 </span>
               </td>
             );
+          }
+          case "status": {
+            if (!standalone) {
+              // Lead-linked table: show the lead's current deal stage, not the
+              // CP's own active/inactive state. A CP-only row (no matching
+              // enquiry) has nothing to show here.
+              if (!r.id) return <td key={col.key} className={cell}>{dash(t)}</td>;
+              const stage = r.current_deal_stage || "Fresh";
+              const style = DEAL_STAGE_STYLES[stage] ?? DEAL_STAGE_STYLES.Fresh;
+              return (
+                <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${isDark ? style.dark : style.light}`}>
+                    {stage}
+                  </span>
+                </td>
+              );
+            }
+            const stRaw = (r.cp_status || r.status || "active").toLowerCase();
+            const stExpiry = getCpExpiryInfo(r);
+            const isActive = stRaw === "active" && stExpiry.daysLeft > 0;
+            const stCls = isActive
+              ? isDark ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30" : "bg-emerald-500/10 text-emerald-700 border-emerald-500/20"
+              : isDark ? "bg-gray-500/20 text-gray-400 border-gray-500/30" : "bg-gray-500/10 text-gray-600 border-gray-500/20";
+            return (
+              <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${stCls}`}>
+                  {isActive ? "Active" : "Inactive"}
+                </span>
+              </td>
+            );
+          }
           default:
             return <td key={col.key} className={cell}>{dash(t)}</td>;
         }
@@ -367,6 +449,14 @@ const EnquiryRow = React.memo(function EnquiryRow({
                 >
                   <FaPen className="inline text-[9px] mr-2 opacity-60" />Edit
                 </button>
+                {(r.cp_status === "expired" || r.status === "expired") && (
+                  <button
+                    onClick={() => onAction?.(r, "reactivate")}
+                    className="block w-full text-left px-3.5 py-2 text-[11px] cursor-pointer transition-colors text-emerald-500 hover:bg-emerald-500/10"
+                  >
+                    <FaUndo className="inline text-[9px] mr-2 opacity-60" />Reactivate
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -578,19 +668,27 @@ function ChannelPartnerEnquiriesTable({
         r.id, r.sr_no, r.client_name, r.partner_name, r.cp_name,
         r.partner_company, r.cp_company, r.owner_contact_person,
         r.gst_number, r.rera_registration_no, r.preferred_location,
-        r.registered_by_name, r.sourcing_manager_name, r.sales_manager_name, r.status, r.budget, r.configuration,
+        r.registered_by_name, r.sourcing_manager_name, r.sales_manager_name,
+        r.status, r.current_deal_stage, r.budget, r.configuration,
       ].some(v => String(v ?? "").toLowerCase().includes(q)) ||
       (digits.length >= 3 && [r.client_phone, r.alt_phone, r.partner_phone, r.cp_phone]
         .some(v => String(v ?? "").replace(/\D/g, "").includes(digits)))
     );
   }, [rows, deferredSearch]);
 
+  // Bound to this table's mode so every caller below agrees on what "status"
+  // means — the CP's own state (standalone) or the lead's deal stage (not).
+  const getDisplayValueBound = useCallback(
+    (row: EnquiryRowData, colKey: string) => getDisplayValue(row, colKey, standalone),
+    [standalone]
+  );
+
   // Apply column filters, then column sort, after the existing search filter.
   const finalVisible = useMemo(() => {
-    let result = filterRows(visible, getDisplayValue);
-    result = sortRows(result, getDisplayValue);
+    let result = filterRows(visible, getDisplayValueBound);
+    result = sortRows(result, getDisplayValueBound);
     return result;
-  }, [visible, filterRows, sortRows]);
+  }, [visible, filterRows, sortRows, getDisplayValueBound]);
 
   // Pre-compute display-value rows for the dropdown's unique-value extraction.
   // The dropdown expects `Record<string, unknown>[]` keyed by `column.key`.
@@ -598,12 +696,12 @@ function ChannelPartnerEnquiriesTable({
     return visible.map(row => {
       const out: Record<string, unknown> = {};
       for (const col of filterableCols) {
-        const v = getDisplayValue(row, col.key);
+        const v = getDisplayValueBound(row, col.key);
         out[col.key] = v === "" ? null : v;
       }
       return out;
     });
-  }, [visible, filterableCols]);
+  }, [visible, filterableCols, getDisplayValueBound]);
 
   const hasAnyColFilter = useMemo(
     () => Object.values(colFilters).some(v => v !== null && v !== undefined),
@@ -647,7 +745,7 @@ function ChannelPartnerEnquiriesTable({
     setActiveMenuId(prev => prev === row.channel_partner_id ? null : row.channel_partner_id);
   }, []);
 
-  const onKebabAction = useCallback((row: EnquiryRowData, action: "reassign" | "delete" | "edit") => {
+  const onKebabAction = useCallback(async (row: EnquiryRowData, action: "reassign" | "delete" | "edit" | "reactivate") => {
     setActiveMenuId(null);
     if (action === "reassign") {
       setReassignCpError(null);
@@ -659,8 +757,30 @@ function ChannelPartnerEnquiriesTable({
     } else if (action === "edit") {
       setEditTarget(row);
       setEditModalOpen(true);
+    } else if (action === "reactivate") {
+      try {
+        const cpId = row.channel_partner_id || row.id;
+        const res = await fetch(`/api/channel-partners/${cpId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "active" }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setNotice(`${row.partner_name || row.name || "CP"} reactivated.`);
+          setTimeout(() => setNotice(null), 5000);
+          invalidateCpCache("/api/cp-enquiries");
+          refetchRows();
+        } else {
+          setNotice(`Reactivation failed: ${json.message || "Unknown error"}`);
+          setTimeout(() => setNotice(null), 5000);
+        }
+      } catch (err: any) {
+        setNotice(`Reactivation failed: ${err?.message || "Network error"}`);
+        setTimeout(() => setNotice(null), 5000);
+      }
     }
-  }, []);
+  }, [refetchRows]);
 
   /** Map the standalone API row shape to ChannelPartner for the edit modal. */
   const rowToCp = useCallback((row: EnquiryRowData): ChannelPartner => ({
@@ -1162,7 +1282,19 @@ function ChannelPartnerEnquiriesTable({
                     ["CP City", detail.partner_city],
                     ["CP Pin Code", detail.partner_pin_code],
                     ["Registered By", detail.registered_by_name],
-                    ...(standalone ? [["Status", detail.cp_status]] : []),
+                    ...(standalone ? (() => {
+                      const ei = getCpExpiryInfo(detail);
+                      const isAct = (detail.cp_status || "active").toLowerCase() === "active" && ei.daysLeft > 0;
+                      const baseline = detail.last_lead_at || detail.assigned_sourcing_manager_at || detail.created_at;
+                      const expiredAt = baseline ? new Date(new Date(baseline).getTime() + 60 * 86_400_000) : null;
+                      return [
+                        ["Status", isAct ? "Active" : "Inactive"],
+                        ["Expiry Timeline", ei.label],
+                        ...(detail.last_lead_at ? [["Last Lead At", fmtDate(detail.last_lead_at, true)]] : []),
+                        ...(!isAct && expiredAt ? [["Inactive Since", fmtDate(expiredAt.toISOString(), true)]] : []),
+                        ...(isAct ? [["Active Since", fmtDate(detail.assigned_sourcing_manager_at || detail.created_at, true)]] : []),
+                      ];
+                    })() : []),
                   ],
                 },
                 {
@@ -1188,6 +1320,7 @@ function ChannelPartnerEnquiriesTable({
                     ["Purpose", detail.purpose !== "N/A" ? detail.purpose : null],
                     ["Loan Planned", detail.loan_planned !== "Pending" ? detail.loan_planned : null],
                     ["Current Status", detail.status],
+                    ["Deal Stage", detail.current_deal_stage || "Fresh"],
                     ["Assigned To (Sales)", detail.assigned_to],
                     ["Logged By", detail.assigned_receptionist],
                   ],

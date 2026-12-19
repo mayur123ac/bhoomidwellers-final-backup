@@ -35,9 +35,8 @@ export async function GET() {
                 ) THEN 'ONLINE'
                 ELSE 'OFFLINE'
               END AS presence,
-              -- Busy/Available is temporarily disabled for Sales Managers: this is
-              -- NULL ("not tracked") while the switch in salesManagerAvailability.ts
-              -- is off. The legacy CASE expression lives there for restoration.
+              -- Busy/Available for Sales Managers, same rule as Site Heads:
+              -- see lib/salesManagerAvailability.ts for the single on/off switch.
               ${salesManagerAvailabilitySql()} AS "assignmentAvailability"
          FROM users u
         WHERE REPLACE(LOWER(TRIM(u.role)), '_', ' ') IN ('sales manager', 'senior sales manager')

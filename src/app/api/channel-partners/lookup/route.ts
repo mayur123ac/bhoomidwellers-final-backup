@@ -46,7 +46,13 @@ const PARTNER_SELECT = `
          -- put the lead somewhere no panel displays.
          (REPLACE(LOWER(TRIM(sm.role)), '_', ' ') = 'sourcing manager') AS assigned_sourcing_manager_is_sm,
          (SELECT COUNT(*) FROM walkin_enquiries w
-           WHERE w.channel_partner_id = cp.id AND w.organization_id = cp.organization_id) AS lead_count
+           WHERE w.channel_partner_id = cp.id AND w.organization_id = cp.organization_id) AS lead_count,
+         COALESCE(
+           (SELECT MAX(w2.created_at) FROM walkin_enquiries w2
+             WHERE w2.channel_partner_id = cp.id AND w2.organization_id = cp.organization_id),
+           cp.assigned_sourcing_manager_at,
+           cp.created_at
+         ) AS expiry_baseline
     FROM channel_partners cp
     LEFT JOIN users sm
            ON sm.id = cp.assigned_sourcing_manager_id AND sm.organization_id = cp.organization_id
@@ -135,20 +141,25 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         success: true,
         found: candidates.length > 0,
-        candidates: candidates.map((p: any) => ({
-          id: p.id,
-          name: p.name,
-          company_name: p.company_name,
-          phone: p.phone,
-          rera_registration_no: p.rera_registration_no,
-          status: p.status,
-          assigned_sourcing_manager_id: p.assigned_sourcing_manager_id,
-          assigned_sourcing_manager_name: p.assigned_sourcing_manager_name,
-          routable:
-            p.assigned_sourcing_manager_id != null &&
-            p.assigned_sourcing_manager_active === true &&
-            p.assigned_sourcing_manager_is_sm === true,
-        })),
+        candidates: candidates.map((p: any) => {
+          const bMs = p.expiry_baseline ? new Date(p.expiry_baseline).getTime() : 0;
+          const expired = p.status === "expired" || (bMs > 0 && (Date.now() - bMs) >= 60 * 86_400_000);
+          return {
+            id: p.id,
+            name: p.name,
+            company_name: p.company_name,
+            phone: p.phone,
+            rera_registration_no: p.rera_registration_no,
+            status: p.status,
+            assigned_sourcing_manager_id: p.assigned_sourcing_manager_id,
+            assigned_sourcing_manager_name: p.assigned_sourcing_manager_name,
+            routable:
+              !expired &&
+              p.assigned_sourcing_manager_id != null &&
+              p.assigned_sourcing_manager_active === true &&
+              p.assigned_sourcing_manager_is_sm === true,
+          };
+        }),
       });
     }
 
@@ -206,7 +217,13 @@ export async function GET(req: NextRequest) {
     // "Routable" is stricter than "assigned": a partner whose owner has since been
     // deactivated or moved to another role is treated as unowned, so the lead falls
     // back to a manual pick instead of vanishing onto a dead account.
+    // Also false for expired CPs or those past the 60-day inactivity baseline,
+    // even before the daily cron formally sets status = 'expired'.
+    const baselineMs = partner.expiry_baseline ? new Date(partner.expiry_baseline).getTime() : 0;
+    const isExpiredByTime = baselineMs > 0 && (Date.now() - baselineMs) >= 60 * 86_400_000;
     const routable =
+      partner.status !== "expired" &&
+      !isExpiredByTime &&
       partner.assigned_sourcing_manager_id != null &&
       partner.assigned_sourcing_manager_active === true &&
       partner.assigned_sourcing_manager_is_sm === true;

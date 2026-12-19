@@ -9,9 +9,9 @@
 //     is assigned immediately (assignmentStatus = "assigned").
 //   • If not eligible, the lead is queued (assignmentStatus = "pending",
 //     status = "Pending Assignment", assigned_to = null).
-//   • TEMPORARY (2026-12-08): the busy check is disabled for Sales Managers /
-//     Senior Sales Managers (lib/salesManagerAvailability.ts) — they are always
-//     assigned immediately. Site Heads are still queued when busy.
+//   • RE-ENABLED (2026-12-19): the busy check (lib/salesManagerAvailability.ts)
+//     applies equally to Sales Managers / Senior Sales Managers and Site Heads
+//     — any of them with an open, unsubmitted lead is queued when busy.
 //   • The first Site Visit Report on a receptionist_submitted lead advances the
 //     queue (integration-tested in site-visit-reports); the retired
 //     /api/sales-form-submit answers 410 and never touches it.
@@ -131,8 +131,9 @@ vi.mock("@/lib/visitChain", () => ({
 }));
 
 vi.mock("@/lib/walkInQueue", async () => {
-  // Real role bypass (Sales Managers skip the busy check while it is disabled),
-  // delegating to the mocked isManagerEligible for every other role.
+  // Real role-bypass logic (a no-op while SALES_MANAGER_BUSY_TRACKING_ENABLED
+  // is true — see lib/salesManagerAvailability.ts), delegating to the mocked
+  // isManagerEligible for every role.
   const { isBusyTrackingBypassedForRole } = await vi.importActual<
     typeof import("@/lib/salesManagerAvailability")
   >("@/lib/salesManagerAvailability");
@@ -305,25 +306,26 @@ describe("Sequential walk-in assignment — POST /api/walkin_enquiries", () => {
     expect(qp[3]).toBe("Amit SM");                    // target_sm_name
   });
 
-  // T2b — Busy-rule bypass: an SM who WOULD be busy under the old rule is
-  // assigned immediately. isManagerEligible is never consulted, no queue row.
-  it("[T2b] receptionist assigns to SM with an open unsubmitted lead → assigned immediately, not queued", async () => {
+  // T2b — Busy Sales Manager: an SM with an open, unsubmitted lead is queued,
+  // exactly like a busy Site Head in T2. The busy check is no longer bypassed
+  // for this role.
+  it("[T2b] receptionist assigns to SM with an open unsubmitted lead → queued, not assigned", async () => {
     mockGetSession.mockResolvedValueOnce(makeReceptionistSession());
-    mockIsEligible.mockResolvedValue(false); // old rule would say BUSY
+    mockIsEligible.mockResolvedValue(false); // BUSY
 
     const res = await POST(makeWalkInRequest());
     expect(res.status).toBe(201);
     const json = await res.json();
-    expect(json.assignmentStatus).toBe("assigned");
-    expect(json.pendingSmName).toBeNull();
+    expect(json.assignmentStatus).toBe("pending");
+    expect(json.pendingSmName).toBe("Amit SM");
 
     const params: any[] = (globalThis as any).__lastInsertParams;
-    expect(params[17]).toBe("Amit SM");               // $18 assigned_to
-    expect(params[19]).not.toBe("Pending Assignment"); // $20 status
-    expect(params[33]).toBe(99);                       // $34 assigned_to_user_id
-    expect(params[37]).toBe(true);                     // receptionist_submitted still stamped
-    expect((globalThis as any).__queueInserted).toBe(false);
-    expect(mockIsEligible).not.toHaveBeenCalled();
+    expect(params[17]).toBeNull();                 // $18 assigned_to = null
+    expect(params[19]).toBe("Pending Assignment");  // $20 status
+    expect(params[33]).toBeNull();                  // $34 assigned_to_user_id = null
+    expect(params[37]).toBe(true);                  // receptionist_submitted still stamped
+    expect((globalThis as any).__queueInserted).toBe(true);
+    expect(mockIsEligible).toHaveBeenCalledOnce();
     // Advisory lock still serialises concurrent hand-overs to the same SM.
     expect((globalThis as any).__advisoryLockCalled).toBe(true);
   });

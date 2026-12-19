@@ -52,11 +52,11 @@ export async function isManagerEligible(
 /**
  * Role-aware entry point used by the receptionist hand-over path.
  *
- * TEMPORARY: while Sales Manager busy tracking is disabled (see
- * lib/salesManagerAvailability.ts), Sales Managers / Senior Sales Managers are
- * always eligible — the outstanding-sales-form check is skipped and the lead is
- * assigned immediately instead of queued. Every other role (Site Head) still
- * goes through isManagerEligible unchanged.
+ * Sales Managers / Senior Sales Managers and Site Heads all go through
+ * isManagerEligible — an outstanding, unsubmitted lead makes the target busy
+ * and the new one is queued instead of assigned. The role-bypass check here is
+ * a no-op while SALES_MANAGER_BUSY_TRACKING_ENABLED is true (see
+ * lib/salesManagerAvailability.ts for the single on/off switch).
  *
  * `normalizedRole` is the target user's role, lower-cased with '_' → ' '.
  */

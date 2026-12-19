@@ -50,6 +50,14 @@ export const ALLOWED_MIME_TYPES = new Set([
   // Text
   "text/plain",
   "text/csv",
+  // Audio — voice notes recorded in the follow-up composer. Which container
+  // arrives depends on the browser: Chrome/Firefox give webm/opus, Safari mp4.
+  "audio/webm",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/aac",
+  "audio/mpeg",
+  "audio/wav",
 ]);
 
 /** Allowed file extensions (lowercase, with dot). */
@@ -58,6 +66,7 @@ const ALLOWED_EXTENSIONS = new Set([
   ".pdf",
   ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
   ".txt", ".csv",
+  ".webm", ".ogg", ".m4a", ".mp3", ".wav",
 ]);
 
 /** Maximum file size: 10 MB per file. */
@@ -74,8 +83,10 @@ export function validateFile(
   if (size > MAX_FILE_SIZE) {
     return `File "${fileName}" exceeds the 10 MB limit.`;
   }
-  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-    return `File type "${mimeType}" is not supported.`;
+  // Recorded audio arrives as `audio/webm;codecs=opus` — compare the base type.
+  const baseMime = mimeType.split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_MIME_TYPES.has(baseMime)) {
+    return `File type "${baseMime || mimeType}" is not supported.`;
   }
   const ext = fileName.lastIndexOf(".") >= 0
     ? fileName.substring(fileName.lastIndexOf(".")).toLowerCase()

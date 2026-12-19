@@ -11,6 +11,14 @@
     {
       "path": "/api/reminders/process",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/channel-partners/expire",
+      "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/channel-partners/expiry-alerts",
+      "schedule": "0 7 * * *"
     }
   ]
 }

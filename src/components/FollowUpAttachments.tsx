@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FaFileAlt, FaFilePdf, FaImage, FaDownload, FaTrash, FaExternalLinkAlt } from "react-icons/fa";
 import { getStoredCrmUser } from "@/lib/authSession";
+import VoiceNotePlayer, { isAudioMime, parseVoiceNoteDuration } from "@/components/VoiceNote";
 
 interface Attachment {
   id: number;
@@ -141,11 +142,23 @@ export default function FollowUpAttachments({
   if (loading || attachments.length === 0) return null;
 
   const imageAtts = attachments.filter(a => a.mime_type.startsWith("image/"));
-  const docAtts = attachments.filter(a => !a.mime_type.startsWith("image/"));
+  const audioAtts = attachments.filter(a => isAudioMime(a.mime_type));
+  const docAtts = attachments.filter(
+    a => !a.mime_type.startsWith("image/") && !isAudioMime(a.mime_type)
+  );
 
   return (
     <>
       <div className="mt-1.5 space-y-1.5">
+        {/* Voice notes */}
+        {audioAtts.map(att => (
+          <VoiceNoteAttachment
+            key={att.id}
+            att={att}
+            onDelete={() => setConfirmDelete(att)}
+          />
+        ))}
+
         {/* Image thumbnails grid */}
         {imageAtts.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -226,6 +239,7 @@ export default function FollowUpAttachments({
 
       {confirmDelete && (
         <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 animate-fadeIn">
+
           <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden mx-4">
             <div className="px-5 py-4 border-b border-gray-100">
               <h3 className="font-bold text-sm text-gray-900">Delete attachment?</h3>
@@ -262,5 +276,43 @@ export default function FollowUpAttachments({
         </div>
       )}
     </>
+  );
+}
+
+/* ── Voice note ─────────────────────────────────────────────────────────── */
+function VoiceNoteAttachment({
+  att,
+  onDelete,
+}: {
+  att: Attachment;
+  onDelete: () => void;
+}) {
+  // Presigned URLs expire, so fetch one lazily on the first play rather than
+  // for every clip in the timeline.
+  const resolveSrc = useCallback(async () => {
+    const res = await fetch(`/api/followups/attachments/${att.id}`);
+    const json = await res.json();
+    return json?.success && json.url ? (json.url as string) : null;
+  }, [att.id]);
+
+  return (
+    <div className="group max-w-[300px]">
+      <VoiceNotePlayer
+        seed={`fua-${att.id}`}
+        durationSec={parseVoiceNoteDuration(att.file_name)}
+        resolveSrc={resolveSrc}
+        trailing={
+          <button
+            type="button"
+            onClick={onDelete}
+            title="Delete voice note"
+            aria-label="Delete voice note"
+            className="shrink-0 text-red-400 opacity-0 transition-opacity hover:text-red-600 group-hover:opacity-100 cursor-pointer"
+          >
+            <FaTrash className="text-[9px]" />
+          </button>
+        }
+      />
+    </div>
   );
 }

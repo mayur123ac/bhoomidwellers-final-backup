@@ -3,10 +3,11 @@
 // Tests for manager assignment availability.
 //
 // Business rules under test:
-//   • TEMPORARY (2026-12-08): Sales Manager busy/available tracking is disabled
-//     (lib/salesManagerAvailability.ts). GET /api/users/sales-manager returns
-//     assignmentAvailability: null for every SM/SSM and its SQL no longer reads
-//     walkin_enquiries.sales_form_submitted_at.
+//   • RE-ENABLED (2026-12-19): Sales Manager busy/available tracking
+//     (lib/salesManagerAvailability.ts) is back on. GET /api/users/sales-manager
+//     returns assignmentAvailability: "available" | "busy" for every SM/SSM,
+//     BUSY = an active receptionist_submitted lead whose Sales Manager Feedback
+//     form (walkin_enquiries.sales_form_submitted_at) is not yet submitted.
 //   • GET /api/users/site-head is UNCHANGED: assignmentAvailability is
 //     "available" | "busy", BUSY = an active receptionist_submitted lead whose
 //     sales form is not yet submitted.
@@ -75,33 +76,33 @@ const lastSql = () => String(mockQuery.mock.calls.at(-1)?.[0] ?? "");
 
 // ── Central switch ────────────────────────────────────────────────────────────
 
-describe("salesManagerAvailability — temporary disable switch", () => {
-  it("[T-S1] switch is off", () => {
-    expect(SALES_MANAGER_BUSY_TRACKING_ENABLED).toBe(false);
+describe("salesManagerAvailability — central switch", () => {
+  it("[T-S1] switch is on", () => {
+    expect(SALES_MANAGER_BUSY_TRACKING_ENABLED).toBe(true);
   });
 
-  it("[T-S2] bypass applies to Sales Manager and Senior Sales Manager in any spelling", () => {
+  it("[T-S2] bypass does NOT apply to Sales Manager / Senior Sales Manager while the switch is on", () => {
     for (const r of ["sales manager", "Sales Manager", "sales_manager", "SENIOR_SALES_MANAGER", " senior sales manager "]) {
-      expect(isBusyTrackingBypassedForRole(r)).toBe(true);
+      expect(isBusyTrackingBypassedForRole(r)).toBe(false);
     }
   });
 
-  it("[T-S3] bypass does NOT apply to Site Head or other roles", () => {
+  it("[T-S3] bypass does NOT apply to Site Head or other roles either", () => {
     for (const r of ["site head", "site_head", "Site Head", "receptionist", "admin", "", null, undefined]) {
       expect(isBusyTrackingBypassedForRole(r as any)).toBe(false);
     }
   });
 
-  it("[T-S4] legacy busy SQL is preserved for restoration", () => {
+  it("[T-S4] legacy busy SQL is the live SQL", () => {
     expect(LEGACY_ASSIGNMENT_AVAILABILITY_SQL).toContain("sales_form_submitted_at  IS NULL");
     expect(LEGACY_ASSIGNMENT_AVAILABILITY_SQL).toContain("THEN 'busy'");
-    expect(salesManagerAvailabilitySql()).toBe("NULL::text");
+    expect(salesManagerAvailabilitySql()).toBe(LEGACY_ASSIGNMENT_AVAILABILITY_SQL);
   });
 });
 
 // ── GET /api/users/sales-manager ──────────────────────────────────────────────
 
-describe("GET /api/users/sales-manager — busy tracking disabled", () => {
+describe("GET /api/users/sales-manager — busy tracking enabled", () => {
   let GET: () => Promise<Response>;
 
   beforeEach(async () => {
@@ -111,23 +112,22 @@ describe("GET /api/users/sales-manager — busy tracking disabled", () => {
     GET = mod.GET;
   });
 
-  it("[T-A1] SQL returns NULL availability and never reads sales_form_submitted_at", async () => {
+  it("[T-A1] SQL reads sales_form_submitted_at and classifies busy/available", async () => {
     mockQuery.mockResolvedValueOnce([makeManagerRow()] as any);
 
     const res = await GET();
     expect(res.status).toBe(200);
     const sql = lastSql();
-    expect(sql).toContain(`NULL::text AS "assignmentAvailability"`);
-    expect(sql).not.toContain("sales_form_submitted_at");
-    expect(sql).not.toContain("'busy'");
+    expect(sql).toContain("sales_form_submitted_at  IS NULL");
+    expect(sql).toContain("THEN 'busy'");
   });
 
-  it("[T-A2] manager is reported with null availability (no BUSY/AVAILABLE badge)", async () => {
-    mockQuery.mockResolvedValueOnce([makeManagerRow()] as any);
+  it("[T-A2] manager is reported with a real availability (BUSY/AVAILABLE badge shown)", async () => {
+    mockQuery.mockResolvedValueOnce([makeManagerRow({ assignmentAvailability: "available" })] as any);
 
     const json = await (await GET()).json();
     expect(json.success).toBe(true);
-    expect(json.data[0].assignmentAvailability).toBeNull();
+    expect(json.data[0].assignmentAvailability).toBe("available");
   });
 
   it("[T-A3] presence is still computed independently", async () => {
