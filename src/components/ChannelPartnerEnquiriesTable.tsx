@@ -158,12 +158,13 @@ const FILTERABLE_COLS_STANDALONE: TableColumnDef[] = [
   { key: "status", label: "Status" },
 ];
 
-function getCpExpiryInfo(r: EnquiryRowData) {
+/** `periodDays` is the org's configured expiry window, default 60 while it loads. */
+function getCpExpiryInfo(r: EnquiryRowData, periodDays = 60) {
   const baseline = r.last_lead_at || r.assigned_sourcing_manager_at || r.created_at;
-  if (!baseline) return { daysLeft: 60, color: "green" as const, label: "60d left" };
+  if (!baseline) return { daysLeft: periodDays, color: "green" as const, label: `${periodDays}d left` };
   const ms = Date.now() - new Date(baseline).getTime();
   const daysSince = Math.floor(ms / 86_400_000);
-  const daysLeft = Math.max(0, 60 - daysSince);
+  const daysLeft = Math.max(0, periodDays - daysSince);
   const status = r.cp_status || r.status;
   if (status === "expired") return { daysLeft: 0, color: "gray" as const, label: "Expired" };
   if (daysLeft > 30) return { daysLeft, color: "green" as const, label: `${daysLeft}d left` };
@@ -187,7 +188,7 @@ const DEAL_STAGE_STYLES: Record<string, { dark: string; light: string }> = {
  *  `standalone` distinguishes the pure-CP-registry table (where "status" means
  *  the partner's own active/inactive/expired state) from the lead-linked table
  *  (where "status" means the lead's current deal stage). */
-const getDisplayValue = (row: EnquiryRowData, colKey: string, standalone = false): string => {
+const getDisplayValue = (row: EnquiryRowData, colKey: string, standalone = false, cpExpiryDays = 60): string => {
   switch (colKey) {
     case "lead_no": return row.sr_no || row.id ? `#${String(row.sr_no || row.id).padStart(3, "0")}` : "";
     case "created_at": return fmtDate(row.created_at) || "";
@@ -210,7 +211,7 @@ const getDisplayValue = (row: EnquiryRowData, colKey: string, standalone = false
     case "registered_by": return row.registered_by_name || "";
     case "sourcing_manager": return row.sourcing_manager_name || "";
     case "sales_manager": return row.sales_manager_name || "";
-    case "expiry_timeline": return getCpExpiryInfo(row).label;
+    case "expiry_timeline": return getCpExpiryInfo(row, cpExpiryDays).label;
     case "status": {
       if (!standalone) {
         // Lead-linked table: this is the lead's deal stage, not the CP's own
@@ -219,7 +220,7 @@ const getDisplayValue = (row: EnquiryRowData, colKey: string, standalone = false
       }
       const rawSt = (row.cp_status || row.status || "active").toLowerCase();
       if (rawSt !== "active") return "Inactive";
-      const ei = getCpExpiryInfo(row);
+      const ei = getCpExpiryInfo(row, cpExpiryDays);
       return ei.daysLeft <= 0 ? "Inactive" : "Active";
     }
     default: return "";
@@ -238,7 +239,7 @@ const getDisplayValue = (row: EnquiryRowData, colKey: string, standalone = false
 const EnquiryRow = React.memo(function EnquiryRow({
   row: r, rowIdx, isDark, t, canReassign, standalone, onOpen, onReassign,
   showActions, isMenuOpen, onMenuToggle, onAction,
-  orderedVisibleCols, getSrNo,
+  orderedVisibleCols, getSrNo, cpExpiryDays = 60,
 }: {
   row: EnquiryRowData;
   /** 0-based index of this row in the visible list. */
@@ -260,6 +261,8 @@ const EnquiryRow = React.memo(function EnquiryRow({
   onAction?: (row: EnquiryRowData, action: "reassign" | "delete" | "edit" | "reactivate") => void;
   /** Ordered visible columns from useTablePreferences. */
   orderedVisibleCols: TableColumnDef[];
+  /** The org's configured CP expiry window (organization_settings.cp_expiry_days). */
+  cpExpiryDays?: number;
   /** Sr. No. value helper from useTablePreferences. */
   getSrNo: (rowIndex: number) => number;
 }) {
@@ -347,7 +350,7 @@ const EnquiryRow = React.memo(function EnquiryRow({
               </td>
             );
           case "expiry_timeline": {
-            const ei = getCpExpiryInfo(r);
+            const ei = getCpExpiryInfo(r, cpExpiryDays);
             const pillCls = ei.color === "green"
               ? "bg-emerald-500/15 text-emerald-500"
               : ei.color === "orange"
@@ -380,7 +383,7 @@ const EnquiryRow = React.memo(function EnquiryRow({
               );
             }
             const stRaw = (r.cp_status || r.status || "active").toLowerCase();
-            const stExpiry = getCpExpiryInfo(r);
+            const stExpiry = getCpExpiryInfo(r, cpExpiryDays);
             const isActive = stRaw === "active" && stExpiry.daysLeft > 0;
             const stCls = isActive
               ? isDark ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30" : "bg-emerald-500/10 text-emerald-700 border-emerald-500/20"
@@ -584,6 +587,12 @@ function ChannelPartnerEnquiriesTable({
     { initial: NO_ROWS }
   );
 
+  // The org's configured expiry window (default 60 while this loads).
+  const { data: expirySettings } = useCpResource<{ days: number }>("/api/settings/cp-expiry-period", {
+    initial: { days: 60 },
+  });
+  const cpExpiryDays = expirySettings.days;
+
   // Re-fetch the manager list when employee session state changes so the
   // ONLINE / OFFLINE badge in the reassignment dropdown stays current.
   const onPresenceChange = useCallback(() => {
@@ -679,8 +688,8 @@ function ChannelPartnerEnquiriesTable({
   // Bound to this table's mode so every caller below agrees on what "status"
   // means — the CP's own state (standalone) or the lead's deal stage (not).
   const getDisplayValueBound = useCallback(
-    (row: EnquiryRowData, colKey: string) => getDisplayValue(row, colKey, standalone),
-    [standalone]
+    (row: EnquiryRowData, colKey: string) => getDisplayValue(row, colKey, standalone, cpExpiryDays),
+    [standalone, cpExpiryDays]
   );
 
   // Apply column filters, then column sort, after the existing search filter.
@@ -1158,6 +1167,7 @@ function ChannelPartnerEnquiriesTable({
                 onAction={onKebabAction}
                 orderedVisibleCols={orderedVisibleCols}
                 getSrNo={getSrNo}
+                cpExpiryDays={cpExpiryDays}
               />
             ))}
           </tbody>
@@ -1283,10 +1293,10 @@ function ChannelPartnerEnquiriesTable({
                     ["CP Pin Code", detail.partner_pin_code],
                     ["Registered By", detail.registered_by_name],
                     ...(standalone ? (() => {
-                      const ei = getCpExpiryInfo(detail);
+                      const ei = getCpExpiryInfo(detail, cpExpiryDays);
                       const isAct = (detail.cp_status || "active").toLowerCase() === "active" && ei.daysLeft > 0;
                       const baseline = detail.last_lead_at || detail.assigned_sourcing_manager_at || detail.created_at;
-                      const expiredAt = baseline ? new Date(new Date(baseline).getTime() + 60 * 86_400_000) : null;
+                      const expiredAt = baseline ? new Date(new Date(baseline).getTime() + cpExpiryDays * 86_400_000) : null;
                       return [
                         ["Status", isAct ? "Active" : "Inactive"],
                         ["Expiry Timeline", ei.label],

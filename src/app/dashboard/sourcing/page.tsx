@@ -81,6 +81,9 @@ export default function SourcingManagerDashboard() {
   const [loadingStats, setLoadingStats] = useState(true);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [partnersVersion, setPartnersVersion] = useState(0);
+  // The org's configured CP expiry window (organization_settings.cp_expiry_days),
+  // default 60 while this loads.
+  const [cpExpiryDays, setCpExpiryDays] = useState(60);
 
   const fetchPartners = useCallback(async () => {
     setLoadingStats(true);
@@ -93,6 +96,20 @@ export default function SourcingManagerDashboard() {
     } finally {
       setLoadingStats(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/settings/cp-expiry-period");
+        const json = await res.json();
+        if (!cancelled && json.success && typeof json.data?.days === "number") setCpExpiryDays(json.data.days);
+      } catch {
+        // Non-blocking — the banner just falls back to the 60-day default.
+      }
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   // ── CP reassignment live toasts (realtime + polling fallback) ──
@@ -222,7 +239,7 @@ export default function SourcingManagerDashboard() {
     const baseline = p.last_lead_at || p.assigned_sourcing_manager_at || p.created_at;
     if (!baseline) return false;
     const daysSince = Math.floor((Date.now() - new Date(baseline).getTime()) / 86_400_000);
-    return daysSince >= 50 && daysSince < 60;
+    return daysSince >= cpExpiryDays - 10 && daysSince < cpExpiryDays;
   });
 
   // ── Theme Design Tokens ──

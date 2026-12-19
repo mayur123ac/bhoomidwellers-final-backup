@@ -33,19 +33,28 @@ export async function GET(req: NextRequest) {
                     AND w.organization_id = channel_partners.organization_id),
                 assigned_sourcing_manager_at,
                 created_at
-              ) < NOW() - INTERVAL '60 days'
+              ) < NOW() - (
+                COALESCE(
+                  (SELECT os.cp_expiry_days FROM organization_settings os
+                    WHERE os.organization_id = channel_partners.organization_id),
+                  60
+                ) || ' days'
+              )::interval
     RETURNING id, name, organization_id, assigned_sourcing_manager_id`,
     );
 
-    for (const cp of expired) {
-      if (!cp.assigned_sourcing_manager_id) continue;
-      sendPushToUser(cp.assigned_sourcing_manager_id, cp.organization_id, {
-        notificationId: `cp-expired-${cp.id}-${Date.now()}`,
-        title: "CP Expired",
-        body: `${cp.name} has been expired — no leads generated in 60 days`,
-        deepLink: "/dashboard/sourcing",
-      });
-    }
+    await Promise.allSettled(
+      expired
+        .filter((cp) => cp.assigned_sourcing_manager_id)
+        .map((cp) =>
+          sendPushToUser(cp.assigned_sourcing_manager_id!, cp.organization_id, {
+            notificationId: `cp-expired-${cp.id}-${Date.now()}`,
+            title: "CP Expired",
+            body: `${cp.name} has been expired — no leads generated`,
+            deepLink: "/dashboard/sourcing",
+          })
+        )
+    );
 
     return NextResponse.json({
       success: true,

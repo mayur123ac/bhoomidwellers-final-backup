@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
       organization_id: string;
       assigned_sourcing_manager_id: number | null;
       days_since: number;
+      expiry_days: number;
     }>(
       `SELECT cp.id, cp.name, cp.organization_id, cp.assigned_sourcing_manager_id,
               EXTRACT(DAY FROM NOW() - COALESCE(
@@ -31,7 +32,12 @@ export async function GET(req: NextRequest) {
                     AND w.organization_id = cp.organization_id),
                 cp.assigned_sourcing_manager_at,
                 cp.created_at
-              ))::int AS days_since
+              ))::int AS days_since,
+              COALESCE(
+                (SELECT os.cp_expiry_days FROM organization_settings os
+                  WHERE os.organization_id = cp.organization_id),
+                60
+              ) AS expiry_days
          FROM channel_partners cp
         WHERE cp.status = 'active'
           AND EXTRACT(DAY FROM NOW() - COALESCE(
@@ -40,21 +46,35 @@ export async function GET(req: NextRequest) {
                     AND w.organization_id = cp.organization_id),
                 cp.assigned_sourcing_manager_at,
                 cp.created_at
-              )) IN (50, 55)`,
+              )) IN (
+                COALESCE(
+                  (SELECT os.cp_expiry_days FROM organization_settings os
+                    WHERE os.organization_id = cp.organization_id),
+                  60
+                ) - 10,
+                COALESCE(
+                  (SELECT os.cp_expiry_days FROM organization_settings os
+                    WHERE os.organization_id = cp.organization_id),
+                  60
+                ) - 5
+              )`,
     );
 
     let sent = 0;
-    for (const cp of alerts) {
-      if (!cp.assigned_sourcing_manager_id) continue;
-      const daysLeft = 60 - cp.days_since;
-      sendPushToUser(cp.assigned_sourcing_manager_id, cp.organization_id, {
-        notificationId: `cp-expiry-alert-${cp.id}-d${cp.days_since}`,
-        title: "\u26A0\uFE0F CP Expiring Soon",
-        body: `${cp.name} will expire in ${daysLeft} days — no leads generated`,
-        deepLink: "/dashboard/sourcing",
-      });
-      sent++;
-    }
+    await Promise.allSettled(
+      alerts
+        .filter((cp) => cp.assigned_sourcing_manager_id)
+        .map((cp) => {
+          const daysLeft = cp.expiry_days - cp.days_since;
+          sent++;
+          return sendPushToUser(cp.assigned_sourcing_manager_id!, cp.organization_id, {
+            notificationId: `cp-expiry-alert-${cp.id}-d${cp.days_since}`,
+            title: "\u26A0\uFE0F CP Expiring Soon",
+            body: `${cp.name} will expire in ${daysLeft} days — no leads generated`,
+            deepLink: "/dashboard/sourcing",
+          });
+        })
+    );
 
     return NextResponse.json({
       success: true,

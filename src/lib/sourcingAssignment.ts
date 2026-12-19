@@ -172,7 +172,13 @@ export async function resolvePartnerOwner(
                   AND w.organization_id = cp.organization_id),
               cp.assigned_sourcing_manager_at,
               cp.created_at
-            ) > NOW() - INTERVAL '60 days'
+            ) > NOW() - (
+              COALESCE(
+                (SELECT os.cp_expiry_days FROM organization_settings os
+                  WHERE os.organization_id = cp.organization_id),
+                60
+              ) || ' days'
+            )::interval
         AND sm.is_active = true
         AND REPLACE(LOWER(TRIM(sm.role)), '_', ' ') = 'sourcing manager'`,
     [partnerId, orgId]
@@ -213,7 +219,13 @@ export async function claimPartnerForSourcingManager(
                   AND w.organization_id = channel_partners.organization_id),
               assigned_sourcing_manager_at,
               created_at
-            ) > NOW() - INTERVAL '60 days'
+            ) > NOW() - (
+              COALESCE(
+                (SELECT os.cp_expiry_days FROM organization_settings os
+                  WHERE os.organization_id = channel_partners.organization_id),
+                60
+              ) || ' days'
+            )::interval
       RETURNING assigned_sourcing_manager_id`,
     [sourcingManagerId, assignedBy, partnerId, orgId]
   );

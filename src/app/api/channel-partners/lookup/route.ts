@@ -52,7 +52,12 @@ const PARTNER_SELECT = `
              WHERE w2.channel_partner_id = cp.id AND w2.organization_id = cp.organization_id),
            cp.assigned_sourcing_manager_at,
            cp.created_at
-         ) AS expiry_baseline
+         ) AS expiry_baseline,
+         COALESCE(
+           (SELECT os.cp_expiry_days FROM organization_settings os
+             WHERE os.organization_id = cp.organization_id),
+           60
+         ) AS cp_expiry_days
     FROM channel_partners cp
     LEFT JOIN users sm
            ON sm.id = cp.assigned_sourcing_manager_id AND sm.organization_id = cp.organization_id
@@ -143,7 +148,8 @@ export async function GET(req: NextRequest) {
         found: candidates.length > 0,
         candidates: candidates.map((p: any) => {
           const bMs = p.expiry_baseline ? new Date(p.expiry_baseline).getTime() : 0;
-          const expired = p.status === "expired" || (bMs > 0 && (Date.now() - bMs) >= 60 * 86_400_000);
+          const periodMs = Number(p.cp_expiry_days ?? 60) * 86_400_000;
+          const expired = p.status === "expired" || (bMs > 0 && (Date.now() - bMs) >= periodMs);
           return {
             id: p.id,
             name: p.name,
@@ -217,10 +223,12 @@ export async function GET(req: NextRequest) {
     // "Routable" is stricter than "assigned": a partner whose owner has since been
     // deactivated or moved to another role is treated as unowned, so the lead falls
     // back to a manual pick instead of vanishing onto a dead account.
-    // Also false for expired CPs or those past the 60-day inactivity baseline,
-    // even before the daily cron formally sets status = 'expired'.
+    // Also false for expired CPs or those past the org's configured inactivity
+    // window (organization_settings.cp_expiry_days, default 60), even before
+    // the daily cron formally sets status = 'expired'.
     const baselineMs = partner.expiry_baseline ? new Date(partner.expiry_baseline).getTime() : 0;
-    const isExpiredByTime = baselineMs > 0 && (Date.now() - baselineMs) >= 60 * 86_400_000;
+    const periodMs = Number(partner.cp_expiry_days ?? 60) * 86_400_000;
+    const isExpiredByTime = baselineMs > 0 && (Date.now() - baselineMs) >= periodMs;
     const routable =
       partner.status !== "expired" &&
       !isExpiredByTime &&

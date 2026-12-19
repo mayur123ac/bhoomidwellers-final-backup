@@ -8,10 +8,10 @@
 // The wrapper does NOT touch the chat implementation — it only controls
 // which partner-list URL CpChatPanel receives.
 
-import React, { useState, useDeferredValue, useMemo } from "react";
-import { FaSearch, FaUserTie } from "react-icons/fa";
+import React, { useState, useDeferredValue, useMemo, useEffect } from "react";
+import { FaSearch, FaUserTie, FaCog } from "react-icons/fa";
 import { IoChevronForwardOutline } from "react-icons/io5";
-import { useCpResource } from "@/lib/hooks/useCpResource";
+import { useCpResource, invalidateCpCache } from "@/lib/hooks/useCpResource";
 import CpChatPanel from "./CpChatPanel";
 
 type SourcingManager = {
@@ -31,9 +31,63 @@ export default function AdminCpChatWrapper({
   const [selectedMgr, setSelectedMgr] = useState<SourcingManager | null>(null);
   const [search, setSearch] = useState("");
 
+  // This wrapper is reachable by every role with canViewPartners (Sales
+  // Manager, Sourcing Manager, Site Head, Receptionist), but only Admin/
+  // super_admin may change the expiry period (same gate the API enforces) —
+  // so the control to change it is hidden rather than shown-then-rejected.
+  const canEditExpiry = ["admin", "super_admin"].includes(
+    String(user?.role ?? "").trim().toLowerCase().replace(/_/g, " ")
+  );
+
   const {
     data: managers, loading, error, refetch,
   } = useCpResource<SourcingManager[]>("/api/users/sourcing-manager", { initial: NO_MANAGERS });
+
+  // ── Expiry period setting ──────────────────────────────────────────────
+  // How many days a Channel Partner may go without a new lead before it
+  // expires (organization_settings.cp_expiry_days, default 60). Every cron
+  // and UI timeline that computes CP expiry reads this same value.
+  const { data: expirySettings, refetch: refetchExpiry } = useCpResource<{ days: number }>(
+    "/api/settings/cp-expiry-period",
+    { initial: { days: 60 } }
+  );
+  const [expiryOpen, setExpiryOpen] = useState(false);
+  const [expiryInput, setExpiryInput] = useState("");
+  const [expirySaving, setExpirySaving] = useState(false);
+  const [expiryError, setExpiryError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (expiryOpen) setExpiryInput(String(expirySettings.days));
+  }, [expiryOpen, expirySettings.days]);
+
+  const saveExpiryDays = async () => {
+    const days = Number(expiryInput);
+    if (!Number.isInteger(days) || days < 7 || days > 365) {
+      setExpiryError("Enter a whole number between 7 and 365.");
+      return;
+    }
+    setExpirySaving(true);
+    setExpiryError(null);
+    try {
+      const res = await fetch("/api/settings/cp-expiry-period", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setExpiryError(json.message || "Could not save.");
+        return;
+      }
+      invalidateCpCache("/api/settings/cp-expiry-period");
+      refetchExpiry();
+      setExpiryOpen(false);
+    } catch (e: any) {
+      setExpiryError(e?.message || "Network error.");
+    } finally {
+      setExpirySaving(false);
+    }
+  };
 
   const deferredSearch = useDeferredValue(search);
   const filtered = useMemo(() => {
@@ -71,11 +125,53 @@ export default function AdminCpChatWrapper({
   return (
     <div className={`h-full flex flex-col ${bgApp} font-sans`}>
       <div className="px-6 pt-6 pb-4">
-        <div className="flex items-center gap-3 mb-1">
-          <FaUserTie className={`text-lg ${isDark ? "text-[#9E217B]" : "text-[#9E217B]"}`} />
-          <h2 className={`text-xl font-semibold tracking-tight ${textPrimary}`}>
-            CP Chat
-          </h2>
+        <div className="flex items-center justify-between gap-3 mb-1">
+          <div className="flex items-center gap-3">
+            <FaUserTie className={`text-lg ${isDark ? "text-[#9E217B]" : "text-[#9E217B]"}`} />
+            <h2 className={`text-xl font-semibold tracking-tight ${textPrimary}`}>
+              CP Chat
+            </h2>
+          </div>
+          {canEditExpiry && (
+          <div className="relative">
+            <button
+              onClick={() => setExpiryOpen(o => !o)}
+              title="Channel Partner expiry settings"
+              className={`p-2 rounded-xl cursor-pointer transition-colors ${bgSubtle} ${textSecondary} ${isDark ? "hover:bg-[#38383A]" : "hover:bg-[#E5E5EA]"}`}
+            >
+              <FaCog size={13} />
+            </button>
+            {expiryOpen && (
+              <div
+                className={`absolute right-0 top-full mt-2 z-50 w-72 rounded-2xl border p-4 shadow-xl ${borderSubtle} ${bgCard}`}
+              >
+                <p className={`text-[12px] font-semibold mb-2 ${textPrimary}`}>Channel Partner expiry</p>
+                <p className={`text-[11px] mb-3 ${textSecondary}`}>
+                  Auto-expire a Channel Partner after this many days without a new lead.
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={7}
+                    max={365}
+                    value={expiryInput}
+                    onChange={e => setExpiryInput(e.target.value)}
+                    className={`w-20 px-2.5 py-1.5 rounded-lg text-[13px] text-center focus:outline-none ${bgSubtle} ${textPrimary}`}
+                  />
+                  <span className={`text-[12px] ${textSecondary}`}>days</span>
+                  <button
+                    onClick={saveExpiryDays}
+                    disabled={expirySaving}
+                    className="ml-auto px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[#9E217B] text-white hover:bg-[#8A1C6B] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {expirySaving ? "Saving…" : "Save"}
+                  </button>
+                </div>
+                {expiryError && <p className="text-[11px] text-red-500 mt-2">{expiryError}</p>}
+              </div>
+            )}
+          </div>
+          )}
         </div>
         <p className={`text-[13px] mb-4 ${textSecondary}`}>
           Select a Sourcing Manager to view their channel partner conversations.

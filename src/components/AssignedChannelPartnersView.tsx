@@ -65,13 +65,17 @@ const real = (v: any) => (v && v !== "N/A" && v !== "Pending" ? v : null);
 const profileComplete = (p: any) =>
   !!(p.office_address && p.gst_number && p.rera_registration_no && p.owner_contact_person);
 
-/** Compute expiry timeline from a partner row. */
-function getExpiryInfo(p: Record<string, any>) {
+/**
+ * Compute expiry timeline from a partner row. `periodDays` is the org's
+ * configured expiry window (organization_settings.cp_expiry_days via
+ * /api/settings/cp-expiry-period), default 60 while it loads.
+ */
+function getExpiryInfo(p: Record<string, any>, periodDays = 60) {
   const baseline = p.last_lead_at || p.assigned_sourcing_manager_at || p.created_at;
-  if (!baseline) return { daysLeft: 60, color: "green" as const, label: "60d left" };
+  if (!baseline) return { daysLeft: periodDays, color: "green" as const, label: `${periodDays}d left` };
   const ms = Date.now() - new Date(baseline).getTime();
   const daysSince = Math.floor(ms / 86_400_000);
-  const daysLeft = Math.max(0, 60 - daysSince);
+  const daysLeft = Math.max(0, periodDays - daysSince);
   if (p.status === "expired") return { daysLeft: 0, color: "gray" as const, label: "Expired" };
   if (daysLeft > 30) return { daysLeft, color: "green" as const, label: `${daysLeft}d left` };
   if (daysLeft > 10) return { daysLeft, color: "orange" as const, label: `${daysLeft}d left` };
@@ -119,6 +123,12 @@ function AssignedChannelPartnersView({
     initial: NO_ROWS,
     refreshKey,
   });
+
+  // The org's configured expiry window (default 60 while this loads).
+  const { data: expirySettings } = useCpResource<{ days: number }>("/api/settings/cp-expiry-period", {
+    initial: { days: 60 },
+  });
+  const cpExpiryDays = expirySettings.days;
 
   const fetchRows = useCallback(() => {
     invalidateCpCache("/api/channel-partners");
@@ -203,10 +213,10 @@ function AssignedChannelPartnersView({
       case "_profile":
         return profileComplete(row) ? "Complete" : "Incomplete";
       case "expiry_timeline":
-        return getExpiryInfo(row).label;
+        return getExpiryInfo(row, cpExpiryDays).label;
       case "status": {
         if (row.status !== "active") return "Inactive";
-        const ei = getExpiryInfo(row);
+        const ei = getExpiryInfo(row, cpExpiryDays);
         return ei.daysLeft <= 0 ? "Inactive" : "Active";
       }
       case "lead_count":
@@ -218,7 +228,7 @@ function AssignedChannelPartnersView({
       default:
         return row[colKey] != null ? String(row[colKey]) : "";
     }
-  }, []);
+  }, [cpExpiryDays]);
 
   /** Rows with display values pre-mapped for the filter dropdown's data prop. */
   const filterDisplayRows = useMemo(() =>
@@ -620,7 +630,7 @@ function AssignedChannelPartnersView({
                         </td>
                       );
                     case 'expiry_timeline': {
-                      const ei = getExpiryInfo(p);
+                      const ei = getExpiryInfo(p, cpExpiryDays);
                       const pillCls = ei.color === "green"
                         ? "bg-emerald-500/15 text-emerald-500"
                         : ei.color === "orange"
@@ -637,7 +647,7 @@ function AssignedChannelPartnersView({
                       );
                     }
                     case 'status': {
-                      const statusEi = getExpiryInfo(p);
+                      const statusEi = getExpiryInfo(p, cpExpiryDays);
                       const isActive = p.status === "active" && statusEi.daysLeft > 0;
                       return (
                         <td key={col.key} className="px-3 py-3 whitespace-nowrap">
